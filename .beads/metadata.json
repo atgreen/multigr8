@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "multigr8",
+  "project_id": "6140ea48-166f-439b-914e-6f439fd6686d"
+}
