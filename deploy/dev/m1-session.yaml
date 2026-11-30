@@ -1,0 +1,69 @@
+# Milestone 1 by hand, in any namespace you can make Pods in (no multigr8
+# install needed): one session on a stock image, with tmux and the session
+# scripts from the development toolkit ConfigMap (scripts/dev-toolkit.sh).
+#
+#   scripts/dev-toolkit.sh /tmp/toolkit.txz
+#   kubectl create configmap multigr8-toolkit --from-file=toolkit.txz=/tmp/toolkit.txz
+#   kubectl apply -f deploy/dev/m1-session.yaml
+#   kubectl exec -it m1-session -c agent -- /home/agent/.multigr8/toolkit/bin/tmux -S /tmp/multigr8.tmux attach
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: m1-session
+  labels: {multigr8/session: m1-session}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: m1-session
+  labels: {multigr8/session: m1-session, multigr8/agent: bash}
+  annotations:
+    multigr8/title: "Milestone 1"
+    multigr8/repo: "https://github.com/atgreen/gr8"
+    multigr8/branch: "multigr8/m1"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  initContainers:
+  - name: clone
+    image: registry.fedoraproject.org/fedora-toolbox:44
+    command: [sh, -c, 'mkdir -p /tmp/tk && tar -C /tmp/tk -xJf /toolkit/toolkit.txz && exec /tmp/tk/bin/multigr8-clone']
+    env:
+    - {name: HOME, value: /home/agent}
+    - {name: MULTIGR8_TOOLKIT, value: /toolkit/toolkit.txz}
+    - {name: MULTIGR8_REPO, value: "https://github.com/atgreen/gr8"}
+    - {name: MULTIGR8_BRANCH, value: "multigr8/m1"}
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+    volumeMounts:
+    - {name: home, mountPath: /home/agent}
+    - {name: toolkit, mountPath: /toolkit, readOnly: true}
+  containers:
+  - name: agent
+    image: registry.fedoraproject.org/fedora-toolbox:44
+    command: [/home/agent/.multigr8/toolkit/bin/multigr8-session, bash]
+    workingDir: /home/agent
+    env:
+    - {name: HOME, value: /home/agent}
+    - {name: TERM, value: xterm-256color}
+    stdin: true
+    tty: true
+    securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+    resources:
+      requests: {cpu: 250m, memory: 256Mi}
+      limits: {cpu: "1", memory: 1Gi}
+    volumeMounts:
+    - {name: home, mountPath: /home/agent}
+  volumes:
+  - name: home
+    persistentVolumeClaim: {claimName: m1-session}
+  - name: toolkit
+    configMap: {name: multigr8-toolkit}

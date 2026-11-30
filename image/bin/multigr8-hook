@@ -1,0 +1,20 @@
+#!/bin/sh
+# multigr8-hook STATE: tell the GUI this session's agent changed state.
+#
+# STATE is working, needs-input or finished. An agent's hook may pipe its event
+# (JSON) on stdin; it goes to the GUI as the body, for the notification's text.
+# The token is this session's own, so a session can report only for itself.
+# Never fails the agent: a GUI that is down just misses the update.
+state=${1:?usage: multigr8-hook STATE}
+[ -n "${MULTIGR8_HOOK_URL:-}" ] && [ -n "${MULTIGR8_SESSION:-}" ] || exit 0
+if [ -t 0 ]; then
+  body=
+else
+  body=$(head -c 16384)
+fi
+printf '%s' "$body" | curl -fsS -m 5 -X POST \
+  -H "Authorization: Bearer ${MULTIGR8_HOOK_TOKEN:-}" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- \
+  "$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION?state=$state" >/dev/null 2>&1 || true
+exit 0

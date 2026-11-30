@@ -1,0 +1,44 @@
+#!/bin/sh
+# multigr8-clone: the session Pod's init container.
+#
+# Clones MULTIGR8_REPO into the work directory on the session's volume and
+# checks out a new branch, MULTIGR8_BRANCH, from MULTIGR8_BASE (default: the
+# remote's default branch). A volume that already holds the clone, as when a
+# stopped session starts again, is left as it is.
+#
+# A development cluster can also hand the Pod a toolkit (tmux and these
+# scripts, as a tar.xz in MULTIGR8_TOOLKIT); it is unpacked onto the volume.
+set -eu
+
+home=${HOME:-/home/agent}
+state=$home/.multigr8
+workdir=${MULTIGR8_WORKDIR:-$home/work}
+mkdir -p "$state"
+
+if [ -n "${MULTIGR8_TOOLKIT:-}" ] && [ -r "$MULTIGR8_TOOLKIT" ]; then
+  rm -rf "$state/toolkit"
+  mkdir -p "$state/toolkit"
+  tar -C "$state/toolkit" -xJf "$MULTIGR8_TOOLKIT"
+fi
+
+dir=$(dirname "$0")
+. "$dir/multigr8-trust"
+
+if [ -d "$workdir/.git" ]; then
+  echo "multigr8-clone: $workdir already holds a clone"
+  exit 0
+fi
+if [ -z "${MULTIGR8_REPO:-}" ]; then
+  mkdir -p "$workdir"
+  echo "multigr8-clone: no repository; $workdir starts empty"
+  exit 0
+fi
+
+git clone ${MULTIGR8_BASE:+--branch "$MULTIGR8_BASE"} -- "$MULTIGR8_REPO" "$workdir"
+cd "$workdir"
+if [ -n "${MULTIGR8_BRANCH:-}" ]; then
+  git checkout -b "$MULTIGR8_BRANCH"
+fi
+git config user.name "${MULTIGR8_GIT_NAME:-multigr8 agent}"
+git config user.email "${MULTIGR8_GIT_EMAIL:-agent@multigr8.invalid}"
+echo "multigr8-clone: $MULTIGR8_REPO on ${MULTIGR8_BRANCH:-its default branch}"

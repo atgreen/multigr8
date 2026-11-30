@@ -1,0 +1,43 @@
+#!/bin/sh
+# multigr8-hooks AGENT: configure AGENT to report its state with multigr8-hook.
+#
+# Claude Code: Stop (a turn is done), Notification (a permission prompt, or
+# waiting for input) and UserPromptSubmit (working again). Codex: notify, run
+# when a turn completes. Other agents get nothing here; the GUI falls back to
+# watching their terminal for silence. Existing settings are kept: the hooks
+# are added once, beside whatever the user configured.
+set -eu
+agent=${1:?usage: multigr8-hooks AGENT}
+hook=$(command -v multigr8-hook)
+home=${HOME:-/home/agent}
+
+case $agent in
+  claude)
+    mkdir -p "$home/.claude"
+    settings=$home/.claude/settings.json
+    [ -e "$settings" ] && grep -q multigr8-hook "$settings" && exit 0
+    python3 - "$settings" "$hook" <<'EOF'
+import json, os, sys
+path, hook = sys.argv[1], sys.argv[2]
+settings = {}
+if os.path.exists(path):
+    with open(path) as f:
+        settings = json.load(f)
+hooks = settings.setdefault("hooks", {})
+for event, state in (("Stop", "finished"), ("Notification", "needs-input"),
+                     ("UserPromptSubmit", "working")):
+    hooks.setdefault(event, []).append(
+        {"hooks": [{"type": "command", "command": f"{hook} {state}"}]})
+with open(path, "w") as f:
+    json.dump(settings, f, indent=2)
+EOF
+    ;;
+  codex)
+    mkdir -p "$home/.codex"
+    config=$home/.codex/config.toml
+    [ -e "$config" ] && grep -q '^notify' "$config" && exit 0
+    # notify must be a top-level key, so it goes before any table.
+    { printf 'notify = ["%s", "finished"]\n' "$hook"; [ -e "$config" ] && cat "$config"; } > "$config.new"
+    mv "$config.new" "$config"
+    ;;
+esac

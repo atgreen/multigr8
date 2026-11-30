@@ -1,0 +1,25 @@
+# Sourced by multigr8-session and multigr8-clone: trust the gr8s egress proxy.
+#
+# The proxy terminates TLS for hosts it injects credentials into, with leaves
+# from the cluster's egress CA, which the Pod gets as a projected
+# ClusterTrustBundle. Tools are pointed at one bundle holding the system roots
+# and that CA, as gr8 does; SSL_CERT_FILE naming the CA alone would break every
+# host the proxy passes through. Node adds to its own roots, so it gets the CA
+# alone.
+trust_ca=${MULTIGR8_TRUST:-/run/multigr8/trust/egress-ca.pem}
+if [ -s "$trust_ca" ]; then
+  trust_bundle=/tmp/multigr8-ca-bundle.pem
+  for roots in /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/certs/ca-certificates.crt; do
+    if [ -r "$roots" ]; then
+      cat "$roots" > "$trust_bundle"
+      break
+    fi
+  done
+  cat "$trust_ca" >> "$trust_bundle"
+  SSL_CERT_FILE=$trust_bundle
+  REQUESTS_CA_BUNDLE=$trust_bundle
+  CURL_CA_BUNDLE=$trust_bundle
+  GIT_SSL_CAINFO=$trust_bundle
+  NODE_EXTRA_CA_CERTS=$trust_ca
+  export SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO NODE_EXTRA_CA_CERTS
+fi

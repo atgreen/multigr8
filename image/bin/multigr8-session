@@ -1,0 +1,62 @@
+#!/bin/sh
+# multigr8-session AGENT: the session Pod's main process.
+#
+# Starts a tmux server with the agent in its first window and waits for the
+# tmux session to end. The browser attaches with `tmux attach`, so the agent
+# outlives every terminal that views it. When the agent exits, its window
+# drops to a shell, so its last screen stays readable; the session ends when
+# that shell does.
+#
+# Environment (all optional):
+#   MULTIGR8_PROMPT   first prompt, given to the agent on its first start only
+#   MULTIGR8_WORKDIR  where the agent runs (default /home/agent/work)
+set -eu
+
+agent=${1:-claude}
+home=${HOME:-/home/agent}
+state=$home/.multigr8
+workdir=${MULTIGR8_WORKDIR:-$home/work}
+socket=${MULTIGR8_TMUX_SOCKET:-/tmp/multigr8.tmux}
+mkdir -p "$state" "$workdir"
+
+# Tools a development cluster puts on the volume (see image/README.md).
+if [ -d "$state/toolkit" ]; then
+  PATH=$state/toolkit/bin:$PATH
+  export PATH
+fi
+
+. multigr8-trust
+
+multigr8-hooks "$agent" || echo "multigr8-session: could not configure $agent's hooks" >&2
+
+# The first start gets the prompt; every later start (a new Pod on the same
+# volume, after a stop or a node reboot) resumes the last conversation.
+if [ -e "$state/started" ]; then
+  case $agent in
+    claude) command="claude --continue" ;;
+    codex)  command="codex resume --last" ;;
+    *)      command=$agent ;;
+  esac
+else
+  command=$agent
+  if [ -n "${MULTIGR8_PROMPT:-}" ]; then
+    printf '%s' "$MULTIGR8_PROMPT" > "$state/prompt"
+    command="$agent \"\$(cat '$state/prompt')\""
+  fi
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$state/started"
+fi
+
+cd "$workdir"
+tmux -S "$socket" -f /dev/null new-session -d -s main -x 200 -y 50 \
+  "$command; echo; echo \"multigr8: $agent exited (\$?). This shell ends the session.\"; exec bash -l"
+tmux -S "$socket" set-option -g history-limit 50000 >/dev/null
+tmux -S "$socket" set-option -g mouse on >/dev/null
+chmod 600 "$socket"
+
+multigr8-hook working >/dev/null 2>&1 || true
+
+# The Pod lives as long as the tmux session does.
+while tmux -S "$socket" has-session -t main 2>/dev/null; do
+  sleep 5
+done
+multigr8-hook finished >/dev/null 2>&1 || true
