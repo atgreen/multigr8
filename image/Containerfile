@@ -1,16 +1,55 @@
-# The image every session runs: the agents, tmux, git and common build tools.
+# The image every session runs: the agents, tmux and git, and what it takes to
+# build and test in C (libffi among it), Common Lisp, Python, Java and JavaScript,
+# and to work a Kubernetes cluster.
 # Home is the session's volume, so everything installed lives outside it.
 FROM registry.fedoraproject.org/fedora:44
+
 RUN dnf install -y --setopt=install_weak_deps=False \
-      tmux git openssh-clients python3 curl ca-certificates nodejs npm \
-      less vim-minimal procps-ng findutils which file diffutils patch tar xz unzip \
-      make gcc gcc-c++ jq ripgrep gh \
+      `# the session: terminal, git, everyday tools` \
+      tmux git git-lfs openssh-clients curl wget ca-certificates gnupg2 \
+      less vim-minimal nano procps-ng findutils which file diffutils patch \
+      tar xz gzip bzip2 zstd unzip zip jq yq ripgrep fd-find tree gh rsync \
+      `# C and C++, and libffi's build and testsuite` \
+      make gcc gcc-c++ clang lld gdb valgrind strace ltrace cmake ninja-build \
+      pkgconf-pkg-config autoconf automake libtool texinfo dejagnu expect \
+      `# Common Lisp` \
+      sbcl \
+      `# Python` \
+      python3 python3-devel python3-pip python3-pytest python3-virtualenv uv \
+      `# Java` \
+      java-25-openjdk-devel maven \
+      `# JavaScript` \
+      nodejs24 nodejs24-npm \
+      `# Kubernetes` \
+      kubernetes1.37-client helm \
  && dnf clean all
-RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code @openai/codex \
+
+# ocicl, the Common Lisp package manager, from its release.
+ARG OCICL_VERSION=2.21.0
+ARG OCICL_SHA256=a395043d1fe9cdb946a9434340b5965889ad7c8f99e42ce2cebc32038cf692e5
+RUN curl -fsSL -o /tmp/ocicl.tar.gz \
+      https://github.com/ocicl/ocicl/releases/download/v${OCICL_VERSION}/ocicl-${OCICL_VERSION}-linux-amd64.tar.gz \
+ && echo "${OCICL_SHA256}  /tmp/ocicl.tar.gz" | sha256sum -c - \
+ && tar xzf /tmp/ocicl.tar.gz -C /usr/local/bin ./ocicl \
+ && rm /tmp/ocicl.tar.gz
+
+# ICL, the Common Lisp REPL, from its release. (Its dnf repository's signing key
+# is missing, so dnf can't check it.)
+ARG ICL_VERSION=1.26.0
+ARG ICL_SHA256=bca2b4dfde0dd89197867e45b042ac2a6dc8f88402621fa05a739fabf11f908c
+RUN curl -fsSL -o /tmp/icl.rpm \
+      https://github.com/atgreen/icl/releases/download/v${ICL_VERSION}/icl-${ICL_VERSION}-1.fc45.x86_64.rpm \
+ && echo "${ICL_SHA256}  /tmp/icl.rpm" | sha256sum -c - \
+ && dnf install -y --setopt=install_weak_deps=False /tmp/icl.rpm \
+ && dnf clean all && rm /tmp/icl.rpm
+
+RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code @openai/codex typescript \
  && npm cache clean --force
+
 RUN useradd --uid 1000 --create-home --home-dir /home/agent agent
 COPY bin/ /usr/local/bin/
 ENV HOME=/home/agent \
+    JAVA_HOME=/usr/lib/jvm/java-25-openjdk \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 USER 1000

@@ -30,6 +30,12 @@ fi
 
 multigr8-hooks "$agent" || echo "multigr8-session: could not configure $agent's hooks" >&2
 
+# ocicl keeps its runtime in home, the session's volume: set it up once, and have
+# SBCL load it, so a project's ocicl.csv systems load without a word from the agent.
+if command -v ocicl >/dev/null 2>&1 && ! grep -qs ocicl-runtime "$home/.sbclrc"; then
+  ocicl setup >> "$home/.sbclrc" 2>/dev/null || echo "multigr8-session: ocicl setup failed" >&2
+fi
+
 # A stored login (multigr8-dfw): its file with placeholders where the tokens were,
 # which gr8s replaces on the agent's requests. One the agent already has is kept,
 # unless it is an older placeholder copy.

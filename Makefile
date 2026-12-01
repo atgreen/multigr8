@@ -1,4 +1,4 @@
-.PHONY: deps test build toolkit e2e images clean
+.PHONY: deps test build toolkit e2e images check-image clean
 
 deps:
 	scripts/fetch-deps.sh
@@ -22,6 +22,10 @@ e2e:
 images:
 	podman build -t ghcr.io/atgreen/multigr8:latest .
 	podman build -t ghcr.io/atgreen/multigr8-agent:latest image
+
+# The session image runs what it promises.
+check-image:
+	scripts/check-image.sh ghcr.io/atgreen/multigr8-agent:latest
 
 clean:
 	rm -rf build

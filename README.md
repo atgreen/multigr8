@@ -109,7 +109,7 @@ The GUI reads its environment.
 | Variable | Default | Meaning |
 |---|---|---|
 | `MULTIGR8_NAMESPACE` | `multigr8-agents` in a cluster | Where sessions run |
-| `MULTIGR8_IMAGE` | `ghcr.io/atgreen/multigr8-agent:latest` | The session image |
+| `MULTIGR8_IMAGE` | `ghcr.io/atgreen/multigr8-agent:latest` | The session image: Fedora 44 with Claude Code, Codex, git, gh, kubectl, helm, SBCL, ocicl, icl, Python 3.14 (pip, uv, pytest), OpenJDK 25 (Maven), Node.js 24 (TypeScript), and C and C++ toolchains (gcc, clang, gdb, autotools, DejaGnu: enough to build and test libffi); `make images check-image` |
 | `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions, declaring each one's run as a Gr8Run that gr8s builds the policy from (a gr8s that knows Gr8Run); `none` leaves them to the namespace |
 | `MULTIGR8_GR8_IMAGE` | | The gr8 image, pinned by digest: each session's agent runs under `gr8 --in-pod` (Landlock, PID 1, gr8's sandbox context) |
 | `MULTIGR8_GR8_MOUNT` | `copy` | `copy`: an init container copies gr8 into an emptyDir (Pod Security `restricted` allows no image volume); `image`: mount the image as a volume |
