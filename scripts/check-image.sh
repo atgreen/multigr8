@@ -27,4 +27,5 @@ check clang   clang --version
 check gdb     gdb --version
 check runtest runtest --version
 check gh      gh --version
+check emacs   emacs --version
 '
