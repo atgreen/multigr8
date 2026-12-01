@@ -571,30 +571,74 @@ a request it stopped."
           (remove host (session-approvals record) :key #'car :test #'string-equal)))
   (if allow "allowed" "refused"))
 
+(defparameter *flows-quiet-seconds* 120
+  "A flow watch that hears nothing for this long is taken for stalled and reopened: a
+namespace with sessions resolves names every few seconds. On 2026-12-01 the GUI's
+flow watch went quiet with no error, so no approval reached the inbox
+(multigr8-dgg).")
+
+(defparameter *flows-remembered* 20000
+  "How many flow lines the GUI remembers, to skip when a reopened watch replays them.
+gr8s replays its recent flows, from every node, not in time order: a line is
+recognized whole.")
+
+(defvar *seen-flows* (make-hash-table :test 'equal))
+(defvar *seen-flow-order* (make-array 0 :adjustable t :fill-pointer t))
+
+(defun new-flow-line-p (line)
+  "True the first time LINE, a flow event, is seen among the last *flows-remembered*."
+  (with-state
+    (unless (gethash line *seen-flows*)
+      (setf (gethash line *seen-flows*) t)
+      (vector-push-extend line *seen-flow-order*)
+      (when (> (length *seen-flow-order*) (* 2 *flows-remembered*))
+        ;; Forget the older half at once, rather than one line at a time.
+        (let ((forget (- (length *seen-flow-order*) *flows-remembered*)))
+          (loop for i below forget do (remhash (aref *seen-flow-order* i) *seen-flows*))
+          (replace *seen-flow-order* *seen-flow-order* :start2 forget)
+          (setf (fill-pointer *seen-flow-order*) *flows-remembered*)))
+      t)))
+
 (defun watch-flows ()
-  "Follow the namespace's flow events for as long as the GUI runs."
+  "Follow the namespace's flow events for as long as the GUI runs, reopening the
+watch when it ends, fails or goes quiet."
   (loop while *running*
         do (handler-case
                (multiple-value-bind (stream socket)
                    (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
-                 (unwind-protect
-                      (progn
-                        (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" (flows-path))
-                                    (append `(("Host" . ,(host-header (kube-server *kube*)))
-                                              ("Accept" . "application/json"))
-                                            (kube-headers *kube*)))
-                        (force-output stream)
-                        (multiple-value-bind (status headers) (read-status stream)
-                          (unless (= status 200)
-                            (error 'kube-error :status status :message "flows refused"))
-                          (loop with next = (make-line-reader stream headers)
-                                for line = (funcall next)
-                                while (and line *running*)
-                                when (plusp (length line))
-                                  do (when-let (flow (ignore-errors (parse-json line)))
-                                       (flow-event flow)))))
-                   (ignore-errors (close stream))
-                   (ignore-errors (usocket:socket-close socket))))
+                 (let ((path (flows-path)) (open t))
+                   (setf (gethash path *watch-seen*) (get-universal-time))
+                   ;; Closing the socket ends a read that would wait forever.
+                   (spawn "flows watchdog"
+                          (lambda ()
+                            (loop while (and open *running*)
+                                  do (sleep 5)
+                                     (when (and open (> (- (get-universal-time) (gethash path *watch-seen* 0))
+                                                        *flows-quiet-seconds*))
+                                       (log-warn "flows: nothing for ~Ds; reopening" *flows-quiet-seconds*)
+                                       (ignore-errors (usocket:socket-close socket))
+                                       (return)))))
+                   (unwind-protect
+                        (progn
+                          (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" path)
+                                      (append `(("Host" . ,(host-header (kube-server *kube*)))
+                                                ("Accept" . "application/json"))
+                                              (kube-headers *kube*)))
+                          (force-output stream)
+                          (multiple-value-bind (status headers) (read-status stream)
+                            (unless (= status 200)
+                              (error 'kube-error :status status :message "flows refused"))
+                            (loop with next = (make-line-reader stream headers)
+                                  for line = (funcall next)
+                                  while (and line *running*)
+                                  when (plusp (length line))
+                                    do (setf (gethash path *watch-seen*) (get-universal-time))
+                                       (when-let (flow (and (new-flow-line-p line)
+                                                            (ignore-errors (parse-json line))))
+                                         (flow-event flow)))))
+                     (setf open nil)
+                     (ignore-errors (close stream))
+                     (ignore-errors (usocket:socket-close socket)))))
              (error (e)
                (log-warn "flows: ~A" e)
                (sleep 10)))))

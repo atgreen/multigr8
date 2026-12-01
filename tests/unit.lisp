@@ -1473,3 +1473,15 @@
                     "http-intake.logs.us5.datadoghq.com" "browser-intake-us5-datadoghq.com"))
       (is (member host hosts :test #'string=) "claude needs ~A" host))
     (is (every #'multigr8::valid-hostname-p hosts))))
+
+;; A reopened flow watch replays recent flows, in no time order; each is handled once.
+(test reopened-flow-watch-skips-what-it-handled
+  (let ((multigr8::*seen-flows* (make-hash-table :test 'equal))
+        (multigr8::*seen-flow-order* (make-array 0 :adjustable t :fill-pointer t))
+        (multigr8::*flows-remembered* 3))
+    (is (multigr8::new-flow-line-p "{\"time\":\"21:01\",\"node\":\"gr8s2\"}"))
+    (is (multigr8::new-flow-line-p "{\"time\":\"20:46\",\"node\":\"gvision\"}") "older, from another node")
+    (is (not (multigr8::new-flow-line-p "{\"time\":\"21:01\",\"node\":\"gr8s2\"}")) "replayed")
+    (dotimes (i 10) (multigr8::new-flow-line-p (format nil "line ~D" i)))
+    (is (<= (hash-table-count multigr8::*seen-flows*) 6) "remembers a bounded number")
+    (is (not (multigr8::new-flow-line-p "line 9")) "the newest are remembered")))
