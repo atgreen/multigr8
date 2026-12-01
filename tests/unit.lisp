@@ -303,3 +303,55 @@
       (is (not (multigr8::valid-login-cookie-p "user.99999999999.forged")))
       (let ((multigr8::*config* (multigr8::make-config :secret (multigr8::utf8 "other"))))
         (is (not (multigr8::valid-login-cookie-p cookie)))))))
+
+;;; Later: sizes, queue, schedule, AgentSession
+
+(test sizes
+  (let ((sizes (multigr8::parse-sizes
+                "{\"large\": {\"cpu\": \"8\", \"memory\": \"16Gi\", \"cpuRequest\": \"2\",
+                  \"nodeSelector\": {\"kubernetes.io/hostname\": \"big\"}}}")))
+    (with-config (:sizes sizes)
+      (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash" "size" "large")))
+             (resources (multigr8::jget pod "spec" "containers" 0 "resources")))
+        (is (equal "big" (multigr8::jget pod "spec" "nodeSelector" "kubernetes.io/hostname")))
+        (is (equal "8" (multigr8::jget resources "limits" "cpu")))
+        (is (equal "2" (multigr8::jget resources "requests" "cpu")))
+        (is (equal "16Gi" (multigr8::jget resources "requests" "memory"))))
+      (let ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash"))))
+        (is (null (multigr8::jget pod "spec" "nodeSelector")))
+        (is (equal "2" (multigr8::jget pod "spec" "containers" 0 "resources" "limits" "cpu"))))
+      (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "size" "huge")))
+      (is (multigr8::validate-spec (multigr8::obj "agent" "bash" "size" "large"))))))
+
+(test schedule
+  (is (multigr8::start-due-p (multigr8::obj)))
+  (is (multigr8::start-due-p (multigr8::obj "startAt" "")))
+  (is (multigr8::start-due-p (multigr8::obj "startAt" "2020-01-01T00:00:00Z")))
+  (is (not (multigr8::start-due-p (multigr8::obj "startAt" "2999-01-01T00:00:00Z"))))
+  (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "startAt" "tomorrow")))
+  (is (= (encode-universal-time 0 30 9 1 12 2026 0) (multigr8::parse-iso-time "2026-12-01T09:30:00Z"))))
+
+(test queued-state
+  (is (string= "queued" (multigr8::session-state (record :phase nil :desired "queued"))))
+  (with-config ()
+    (let ((claim (multigr8::build-claim "s-x" (multigr8::obj "agent" "bash" "startAt" "2999-01-01T00:00:00Z"
+                                                             "desired" "queued"))))
+      (is (equal "queued" (multigr8::annotation claim "multigr8.gr8s.io/desired")))
+      (is (search "2999" (multigr8::queue-detail claim))))))
+
+(test agent-sessions
+  (let ((object (multigr8::parse-json
+                 "{\"apiVersion\": \"multigr8.gr8s.io/v1alpha1\", \"kind\": \"AgentSession\",
+                   \"metadata\": {\"name\": \"Fix Flaky\", \"uid\": \"u1\"},
+                   \"spec\": {\"agent\": \"codex\", \"repo\": \"https://github.com/a/b\", \"running\": false}}")))
+    (is (string= "s-fix-flaky" (multigr8::agent-session-session-name object)))
+    (is (not (multigr8::agent-session-wants-running-p object)))
+    (let ((spec (multigr8::agent-session-spec object)))
+      (is (string= "codex" (multigr8::jget spec "agent")))
+      (is (string= "Fix Flaky" (multigr8::jget spec "agentSession")))
+      (is (multigr8::validate-spec spec)))
+    (with-config ()
+      (let ((claim (multigr8::build-claim "s-fix-flaky" (multigr8::agent-session-spec object) :owner object)))
+        (is (equal "AgentSession" (multigr8::jget claim "metadata" "ownerReferences" 0 "kind")))
+        (is (equal "u1" (multigr8::jget claim "metadata" "ownerReferences" 0 "uid"))))))
+  (is (multigr8::agent-session-wants-running-p (multigr8::parse-json "{\"spec\": {}}"))))

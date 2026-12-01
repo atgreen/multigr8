@@ -1,0 +1,13 @@
+# Starting values for one mid-sized machine.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sessions
+  namespace: multigr8-agents
+spec:
+  hard:
+    pods: "12"
+    limits.cpu: "16"
+    limits.memory: 32Gi
+    persistentvolumeclaims: "30"
+    requests.storage: 300Gi

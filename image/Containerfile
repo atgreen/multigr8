@@ -1,0 +1,18 @@
+# The image every session runs: the agents, tmux, git and common build tools.
+# Home is the session's volume, so everything installed lives outside it.
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf install -y --setopt=install_weak_deps=False \
+      tmux git openssh-clients python3 curl ca-certificates nodejs npm \
+      less vim-minimal procps-ng findutils which file diffutils patch tar xz unzip \
+      make gcc gcc-c++ jq ripgrep gh \
+ && dnf clean all
+RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code @openai/codex \
+ && npm cache clean --force
+RUN useradd --uid 1000 --create-home --home-dir /home/agent agent
+COPY bin/ /usr/local/bin/
+ENV HOME=/home/agent \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+USER 1000
+WORKDIR /home/agent
+CMD ["multigr8-session", "bash"]

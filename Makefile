@@ -1,0 +1,27 @@
+.PHONY: deps test build toolkit e2e images clean
+
+deps:
+	scripts/fetch-deps.sh
+
+test: deps
+	scripts/lisp --eval '(require :asdf)' --eval '(asdf:test-system :multigr8)'
+
+build: deps
+	scripts/lisp --load scripts/build.lisp
+
+# The development toolkit, for a cluster without the agent image.
+toolkit:
+	scripts/dev-toolkit.sh build/toolkit.txz
+	kubectl create configmap multigr8-toolkit --from-file=toolkit.txz=build/toolkit.txz \
+	  --dry-run=client -o yaml | kubectl apply --server-side -f -
+
+# Against a GUI started with scripts/dev-serve.sh.
+e2e:
+	node tests/e2e.mjs
+
+images:
+	podman build -t ghcr.io/atgreen/multigr8:latest .
+	podman build -t ghcr.io/atgreen/multigr8-agent:latest image
+
+clean:
+	rm -rf build

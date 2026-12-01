@@ -55,11 +55,14 @@ since running session Pods hold tokens made from it."
            :git-email (env "MULTIGR8_GIT_EMAIL" "agent@multigr8.invalid")
            :data-directory data
            :port (parse-integer (env "MULTIGR8_PORT" "8080"))
+           :hook-port (let ((port (env "MULTIGR8_HOOK_PORT"))) (and port (parse-integer port)))
            :address address
            :password-hash (env-file-or-value "MULTIGR8_PASSWORD_HASH")
            :origin (env "MULTIGR8_ORIGIN")
            :notify-url (env "MULTIGR8_NOTIFY_URL")
-           :public-url (env "MULTIGR8_PUBLIC_URL")))
+           :public-url (env "MULTIGR8_PUBLIC_URL")
+           :max-running (let ((n (env "MULTIGR8_MAX_RUNNING"))) (and n (parse-integer n)))
+           :sizes (let ((sizes (env "MULTIGR8_SIZES"))) (and sizes (parse-sizes sizes)))))
     (setf *credentials-source*
           (when-let (source (env "MULTIGR8_CREDENTIALS"))
             (let ((slash (position #\/ source)))
@@ -84,6 +87,8 @@ since running session Pods hold tokens made from it."
             +version+ (sessions-namespace) (kube-server *kube*) (config-egress *config*)
             (config-toolkit *config*))
   (start-watches)
+  (when (config-hook-port *config*)
+    (start-listener (config-address *config*) (config-hook-port *config*) :hooks-only t))
   (start-listener (config-address *config*) (config-port *config*)))
 
 (defun stop ()

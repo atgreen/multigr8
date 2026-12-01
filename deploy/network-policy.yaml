@@ -1,0 +1,44 @@
+# Session Pods reach nothing by default. A Pod that is not a gr8 sandbox is
+# otherwise allowed everywhere: gr8s decides by Admin rules, then the Pod's
+# NetworkPolicy, then Baseline rules, then allow. Each session's own
+# ClusterNetworkPolicy (Admin tier) accepts its hosts before this applies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sessions-default-deny
+  namespace: multigr8-agents
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The GUI's hook port, and nothing else of it.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: multigr8}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: multigr8}
+      ports:
+        - {protocol: TCP, port: 8081}
+---
+# The GUI takes connections on its page port from anywhere the Gateway sends
+# them, and on its hook port only from session Pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: multigr8-ingress
+  namespace: multigr8
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: multigr8}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: multigr8-agents}
+      ports:
+        - {protocol: TCP, port: 8081}

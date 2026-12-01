@@ -1,0 +1,49 @@
+# The GUI may write ClusterNetworkPolicies only for its own sessions: named
+# multigr8-*, Admin tier at priority 20 or above (an administrator's rules at
+# lower numbers still decide first), selecting Pods in multigr8-agents alone,
+# and accepting hostnames only, never address ranges or a deny of its own.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: multigr8-session-policies
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["policy.networking.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["clusternetworkpolicies"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+  matchConditions:
+    - name: from-multigr8
+      expression: request.userInfo.username == "system:serviceaccount:multigr8:multigr8"
+  validations:
+    - expression: >-
+        (request.operation == "DELETE" ? oldObject : object).metadata.name.startsWith("multigr8-s-")
+      message: multigr8 manages only ClusterNetworkPolicies named multigr8-s-*
+    - expression: >-
+        request.operation == "DELETE" ||
+        (object.spec.tier == "Admin" && object.spec.priority >= 20)
+      message: session policies are Admin tier at priority 20 or above
+    - expression: >-
+        request.operation == "DELETE" ||
+        (has(object.spec.subject.pods) && !has(object.spec.subject.namespaces) &&
+         object.spec.subject.pods.namespaceSelector.matchLabels == {"kubernetes.io/metadata.name": "multigr8-agents"} &&
+         has(object.spec.subject.pods.podSelector.matchLabels) &&
+         "multigr8.gr8s.io/session" in object.spec.subject.pods.podSelector.matchLabels)
+      message: session policies select one session's Pods in multigr8-agents
+    - expression: >-
+        request.operation == "DELETE" ||
+        ((!has(object.spec.ingress) || size(object.spec.ingress) == 0) &&
+         (!has(object.spec.egress) || object.spec.egress.all(rule,
+            rule.action == "Accept" &&
+            rule.to.all(peer, has(peer.domainNames) && size(peer) == 1))))
+      message: session policies only accept hostnames
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: multigr8-session-policies
+spec:
+  policyName: multigr8-session-policies
+  validationActions: ["Deny"]

@@ -31,6 +31,8 @@
   ;; Where the GUI keeps flow history and its key.
   (data-directory nil)
   (port 8080)
+  ;; The port session Pods post hooks to; NIL serves them on PORT too.
+  (hook-port nil)
   (address "0.0.0.0")
   (password-hash nil)
   ;; The GUI's own origin, for the WebSocket Origin check.
@@ -38,9 +40,38 @@
   ;; An ntfy topic or webhook to post notifications to.
   (notify-url nil)
   ;; Where notifications link to.
-  (public-url nil))
+  (public-url nil)
+  ;; At most this many sessions run at once; more wait in a queue. NIL: no limit.
+  (max-running nil)
+  ;; Size classes beyond the standard one: a list of SIZE structures.
+  (sizes '()))
+
+(defstruct size
+  "A class of session: its resources, and the nodes it may run on (a heavier
+class can be pinned to a bigger second node)."
+  name cpu-request memory-request cpu-limit memory-limit node-selector)
+
+(defun parse-sizes (json)
+  "Size classes from MULTIGR8_SIZES: {\"large\": {\"cpu\": \"8\", \"memory\": \"16Gi\",
+\"nodeSelector\": {...}}, ...}. A class's requests equal its limits unless it
+names cpuRequest or memoryRequest."
+  (let ((table (parse-json json)) (sizes '()))
+    (maphash (lambda (name class)
+               (push (make-size :name name
+                                :cpu-limit (jget class "cpu") :memory-limit (jget class "memory")
+                                :cpu-request (or (jget class "cpuRequest") (jget class "cpu"))
+                                :memory-request (or (jget class "memoryRequest") (jget class "memory"))
+                                :node-selector (jget class "nodeSelector"))
+                     sizes))
+             table)
+    (sort sizes #'string< :key #'size-name)))
+
 
 (defvar *config* (make-config))
+
+(defun find-size (name)
+  (and name (plusp (length name))
+       (find name (config-sizes *config*) :key #'size-name :test #'string=)))
 
 (defparameter +label-managed+ "app.kubernetes.io/managed-by")
 (defparameter +label-session+ "multigr8.gr8s.io/session")
@@ -124,6 +155,12 @@ a session adds its project's registries.")
       (bad-request "~S is not a branch name multigr8 will make" branch))
     (when (> (length title) 200) (bad-request "the title is too long"))
     (when (> (length (or (jget spec "prompt") "")) 20000) (bad-request "the prompt is too long"))
+    (let ((size (jget spec "size")))
+      (unless (or (null size) (string= size "") (string= size "standard") (find-size size))
+        (bad-request "unknown size ~S" size)))
+    (let ((start-at (jget spec "startAt")))
+      (unless (or (null start-at) (string= start-at "") (parse-iso-time start-at))
+        (bad-request "startAt must be a UTC time such as 2026-12-01T09:00:00Z")))
     (dolist (host (jlist spec "hosts"))
       (unless (and (stringp host) (valid-hostname-p host))
         (bad-request "~S is not a hostname" host)))
@@ -155,8 +192,11 @@ storage, and different for every session."
        (note "agent") (jget spec "agent")
        (note "prompt") (or (jget spec "prompt") "")
        (note "hosts") (to-json (coerce (jlist spec "hosts") 'vector))
+       (note "size") (or (jget spec "size") "")
+       (note "start-at") (or (jget spec "startAt") "")
+       (note "agent-session") (or (jget spec "agentSession") "")
        (note "created") (iso-time)
-       (note "desired") "running"))
+       (note "desired") (or (jget spec "desired") "running")))
 
 (defun claim-spec (claim)
   "The session spec recorded on CLAIM."
@@ -165,13 +205,21 @@ storage, and different for every session."
          "title" (a "title") "repo" (a "repo") "branch" (a "branch") "base" (a "base")
          "agent" (a "agent") "prompt" (a "prompt")
          "hosts" (or (ignore-errors (parse-json (a "hosts"))) #())
+         "size" (a "size") "startAt" (a "start-at") "agentSession" (a "agent-session")
          "created" (a "created") "desired" (a "desired"))))
 
-(defun build-claim (name spec)
+(defun build-claim (name spec &key owner)
+  "The claim of session NAME. OWNER, an AgentSession, makes the claim go with it."
   (obj "apiVersion" "v1" "kind" "PersistentVolumeClaim"
        "metadata" (obj "name" name
                        "labels" (session-labels name (jget spec "agent"))
-                       "annotations" (spec-annotations spec))
+                       "annotations" (spec-annotations spec)
+                       "ownerReferences"
+                       (if owner
+                           (arr (obj "apiVersion" (jget owner "apiVersion") "kind" (jget owner "kind")
+                                     "name" (object-name owner) "uid" (jget owner "metadata" "uid")
+                                     "blockOwnerDeletion" nil))
+                           :omit))
        "spec" (obj "accessModes" (arr "ReadWriteOnce")
                    "storageClassName" (or (config-storage-class *config*) :omit)
                    "resources" (obj "requests" (obj "storage" (config-storage *config*))))))
@@ -216,6 +264,7 @@ variables (stand-ins, from egress.lisp)."
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
                             credentials))
+         (size (find-size (jget spec "size")))
          (home-mount (obj "name" "home" "mountPath" +home+))
          (trust-mount (obj "name" "egress-trust" "mountPath" "/run/multigr8/trust" "readOnly" t))
          (mounts (append (list home-mount) (and fenced (list trust-mount))))
@@ -227,6 +276,7 @@ variables (stand-ins, from egress.lisp)."
                          "annotations" (obj (note "title") (or (jget spec "title") "")))
          "spec"
          (obj "restartPolicy" "Never"
+              "nodeSelector" (or (and size (size-node-selector size)) :omit)
               "automountServiceAccountToken" nil
               "enableServiceLinks" nil
               "terminationGracePeriodSeconds" 10
@@ -253,10 +303,14 @@ variables (stand-ins, from egress.lisp)."
                         "env" (coerce agent-env 'vector)
                         "stdin" t "tty" t
                         "securityContext" (restricted-security-context)
-                        "resources" (obj "requests" (obj "cpu" (config-cpu-request *config*)
-                                                         "memory" (config-memory-request *config*))
-                                         "limits" (obj "cpu" (config-cpu-limit *config*)
-                                                       "memory" (config-memory-limit *config*)))
+                        "resources" (obj "requests" (obj "cpu" (or (and size (size-cpu-request size))
+                                                                    (config-cpu-request *config*))
+                                                         "memory" (or (and size (size-memory-request size))
+                                                                      (config-memory-request *config*)))
+                                         "limits" (obj "cpu" (or (and size (size-cpu-limit size))
+                                                                 (config-cpu-limit *config*))
+                                                       "memory" (or (and size (size-memory-limit size))
+                                                                    (config-memory-limit *config*))))
                         "volumeMounts" (coerce mounts 'vector)))
               "volumes"
               (coerce (append (list (obj "name" "home" "persistentVolumeClaim" (obj "claimName" name)))
@@ -288,18 +342,53 @@ variables (stand-ins, from egress.lisp)."
     (kube-request "POST" (ns-path (sessions-namespace) "pods")
                   :body (build-pod name spec :credentials credentials))))
 
-(defun create-session (spec)
-  "Make a session from SPEC; its name."
+(defun start-due-p (spec &optional (now (get-universal-time)))
+  "True unless SPEC asks to start later than NOW."
+  (let ((at (and (jget spec "startAt") (parse-iso-time (jget spec "startAt")))))
+    (or (null at) (<= at now))))
+
+(defun create-session (spec &key name owner (start t))
+  "Make a session from SPEC; its name. It waits in the queue when it should start
+later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped."
   (validate-spec spec)
-  (let* ((name (session-name-for spec))
+  (let* ((name (or name (session-name-for spec)))
+         (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p)))))
+         (spec (let ((copy (alexandria:copy-hash-table spec)))
+                 (setf (gethash "desired" copy) (cond ((not start) "stopped") (queued "queued") (t "running")))
+                 copy))
          (claim (kube-request "POST" (ns-path (sessions-namespace) "persistentvolumeclaims")
-                              :body (build-claim name spec))))
-    (handler-bind ((error (lambda (e)
-                            (log-warn "session ~A: ~A; removing its claim" name e)
-                            (ignore-errors (delete-session name)))))
-      (create-pod-for claim))
-    (log-info "session ~A created (~A, ~A)" name (jget spec "agent") (or (jget spec "repo") "no repository"))
+                              :body (build-claim name spec :owner owner))))
+    ;; Known at once, not when the watch catches up.
+    (claim-event "ADDED" claim)
+    (when (and start (not queued))
+      (handler-bind ((error (lambda (e)
+                              (log-warn "session ~A: ~A; removing its claim" name e)
+                              (ignore-errors (delete-session name)))))
+        (create-pod-for claim)))
+    (log-info "session ~A ~:[created~;queued~] (~A, ~A)" name queued (jget spec "agent")
+              (or (jget spec "repo") "no repository"))
     name))
+
+(defun room-to-run-p ()
+  "True when one more session may run now."
+  (let ((max (config-max-running *config*)))
+    (or (null max) (< (running-count) max))))
+
+(defun start-queued (claims)
+  "Start the queued sessions among CLAIMS that are due, oldest first, while
+there is room. Returns the names started."
+  (let ((queued (sort (remove-if-not (lambda (c) (and (equal (annotation c (note "desired")) "queued")
+                                                      (start-due-p (claim-spec c))))
+                                     claims)
+                      #'string< :key (lambda (c) (or (annotation c (note "created")) ""))))
+        (started '()))
+    (dolist (claim queued)
+      (when (room-to-run-p)
+        (set-desired (object-name claim) "running")
+        (create-pod-for claim)
+        (note-started (object-name claim))
+        (push (object-name claim) started)))
+    (nreverse started)))
 
 (defun set-desired (name desired)
   (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)

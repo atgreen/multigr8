@@ -71,7 +71,8 @@ button.danger { color: var(--danger); }
   display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
   border: 1px solid currentColor; white-space: nowrap;
 }
-.badge.starting { color: var(--muted); }
+.badge.starting, .badge.queued { color: var(--muted); }
+.badge.queued { border-style: dashed; }
 .badge.working { color: var(--working); }
 .badge.needs-you { color: var(--needs); background: color-mix(in srgb, var(--needs) 15%, transparent); }
 .badge.finished { color: var(--finished); }

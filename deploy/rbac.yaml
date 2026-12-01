@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: multigr8
+  namespace: multigr8
+---
+# Where the sessions run: what the GUI does there, and no more. It can write
+# Secrets (a session's stand-in credentials) but never read them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: multigr8-sessions
+  namespace: multigr8-agents
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    # patch: hook state annotations, and the label that refuses a host
+    verbs: ["create", "get", "list", "watch", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    # patch: whether a session should run, and the hosts approved for it
+    verbs: ["create", "get", "list", "watch", "delete", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete", "deletecollection"]
+  - apiGroups: ["agents.kruise.io"]
+    resources: ["securityprofiles"]
+    verbs: ["create", "get", "patch", "delete"]
+  - apiGroups: ["gr8s.io"]
+    resources: ["flows"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["agentsessions"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["agentsessions/status"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: multigr8-sessions
+  namespace: multigr8-agents
+subjects:
+  - kind: ServiceAccount
+    name: multigr8
+    namespace: multigr8
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: multigr8-sessions
+---
+# The real tokens, which the GUI copies into each session's Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: multigr8-credentials
+  namespace: multigr8
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["multigr8-credentials"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: multigr8-credentials
+  namespace: multigr8
+subjects:
+  - kind: ServiceAccount
+    name: multigr8
+    namespace: multigr8
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: multigr8-credentials
+---
+# Each session's allowed hosts. ClusterNetworkPolicies are cluster-wide, and
+# gr8s scopes only gr8 users' ones, so admission-policy.yaml holds the GUI to
+# policies for its own sessions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multigr8-egress
+rules:
+  - apiGroups: ["policy.networking.k8s.io"]
+    resources: ["clusternetworkpolicies"]
+    verbs: ["create", "get", "patch", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: multigr8-egress
+subjects:
+  - kind: ServiceAccount
+    name: multigr8
+    namespace: multigr8
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: multigr8-egress

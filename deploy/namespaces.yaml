@@ -1,0 +1,17 @@
+# The GUI and the agents live apart: the GUI's own Secrets never sit where a
+# session Pod could mount them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: multigr8
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: multigr8-agents
+  labels:
+    # Without this, the right to create Pods is the right to own the node.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

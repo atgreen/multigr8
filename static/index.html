@@ -82,6 +82,10 @@
         <label>From <input name="base" placeholder="default branch" autocomplete="off"></label>
       </div>
       <label>Title <input name="title" placeholder="Fix the flaky raft test" autocomplete="off"></label>
+      <div class="row">
+        <label>Size <select name="size" id="size-select"></select></label>
+        <label>Start at <input name="startAt" id="start-at" type="datetime-local"></label>
+      </div>
       <label>First prompt <textarea name="prompt" rows="5" placeholder="What should the agent do?"></textarea></label>
       <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off">
         <small id="hosts-help"></small></label>

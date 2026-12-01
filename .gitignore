@@ -10,3 +10,4 @@
 *.gate.lock*
 /vendor/
 /.dev-data/
+/build/

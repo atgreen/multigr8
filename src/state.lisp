@@ -56,7 +56,10 @@ but allowing it still lets the agent's next try through.")
          (phase (and pod (jget pod "status" "phase")))
          (agent (and claim (annotation claim (note "agent")))))
     (cond ((null pod)
-           (if (and claim (equal (annotation claim (note "desired")) "running")) "starting" "stopped"))
+           (let ((desired (and claim (annotation claim (note "desired")))))
+             (cond ((equal desired "running") "starting")
+                   ((equal desired "queued") "queued")
+                   (t "stopped"))))
           ((jget pod "metadata" "deletionTimestamp") "stopped")
           ((equal phase "Failed") "failed")
           ((equal phase "Succeeded") "stopped")
@@ -71,6 +74,26 @@ but allowing it still lets the agent's next try through.")
           ((equal (session-hook-state record) "finished") "finished")
           (t "working"))))
 
+(defun running-count ()
+  "How many sessions run or are starting, queued ones not counted."
+  (with-state
+    (loop for record being the hash-values of *sessions*
+          count (member (session-state record) '("starting" "working" "needs-you" "finished")
+                        :test #'equal))))
+
+(defun note-started (name)
+  (with-state
+    (let ((record (session-record name)))
+      (when (and record (session-claim record))
+        ;; Seen as starting until the claim and Pod watches catch up.
+        (setf (gethash (note "desired") (object-annotations (session-claim record))) "running")))))
+
+(defun queue-detail (claim)
+  (let ((at (annotation claim (note "start-at"))))
+    (if (and at (plusp (length at)) (not (start-due-p (claim-spec claim))))
+        (format nil "starts at ~A" at)
+        "waiting for a free slot")))
+
 (defun session-json (record)
   (let* ((claim (session-claim record))
          (pod (session-pod record))
@@ -78,10 +101,14 @@ but allowing it still lets the agent's next try through.")
     (obj "name" (session-name record)
          "title" (jget spec "title") "repo" (jget spec "repo") "branch" (jget spec "branch")
          "agent" (jget spec "agent") "created" (jget spec "created")
+         "size" (jget spec "size") "startAt" (jget spec "startAt")
+         "agentSession" (jget spec "agentSession")
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)
-         "detail" (or (and pod (not (equal (jget pod "status" "phase") "Running")) (pod-waiting-reason pod))
+         "detail" (or (and (null pod) claim (equal (annotation claim (note "desired")) "queued")
+                           (queue-detail claim))
+                      (and pod (not (equal (jget pod "status" "phase") "Running")) (pod-waiting-reason pod))
                       (session-hook-detail record) :null)
          "phase" (or (and pod (jget pod "status" "phase")) :null)
          "node" (or (and pod (jget pod "spec" "nodeName")) :null)
@@ -271,6 +298,11 @@ but allowing it still lets the agent's next try through.")
       (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))))
 
 (defun housekeeping ()
+  (handler-case
+      (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
+                                                    when (session-claim r) collect (session-claim r)))))
+        (log-info "session ~A: started from the queue" name))
+    (error (e) (log-warn "queue: ~A" e)))
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
@@ -312,9 +344,10 @@ but allowing it still lets the agent's next try through.")
                                       :on-resync (lambda (items) (reset-kind :pod items)))))
     (when (eq (config-egress *config*) :gr8s)
       (spawn "watch flows" #'watch-flows))
+    (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "housekeeping"
            (lambda () (loop while *running*
-                            do (handler-case (housekeeping)
+                            do (handler-case (progn (housekeeping) (report-agent-sessions))
                                  (error (e) (log-warn "housekeeping: ~A" e)))
                                (sleep 20))))))
 

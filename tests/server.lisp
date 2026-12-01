@@ -90,3 +90,13 @@ since each connection is served on a thread of its own."
       (is (= 403 (request "POST" "/hook/s-y?state=finished"
                           :headers `(("Authorization" . ,(format nil "Bearer ~A" (multigr8::hook-token "s-y")))))))
       (remhash "s-x" multigr8::*sessions*))))
+
+(test hook-port-serves-only-hooks
+  (with-server ()
+    (let* ((hooks (multigr8::start-listener "127.0.0.1" 0 :hooks-only t))
+           (*port* (usocket:get-local-port hooks)))
+      (is (= 404 (request "GET" "/")))
+      (is (= 404 (request "GET" "/static/login.html")))
+      (is (= 404 (request "GET" "/api/config")))
+      (is (= 200 (request "GET" "/healthz")))
+      (is (= 403 (request "POST" "/hook/s-x?state=finished"))))))

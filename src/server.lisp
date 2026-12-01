@@ -169,6 +169,8 @@ configured one, or names the host it was sent to."
                                                                 "hosts" (coerce (agent-hosts a) 'vector)))
                                              'vector)
                             "egress" (string-downcase (config-egress *config*))
+                            "sizes" (coerce (cons "standard" (mapcar #'size-name (config-sizes *config*))) 'vector)
+                            "maxRunning" (or (config-max-running *config*) :null)
                             "namespace" (sessions-namespace)
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
@@ -201,8 +203,18 @@ configured one, or names the host it was sent to."
                (respond-error request 404 "not found")
                (respond request 404 :body "not found")))))))
 
-(defun handle-request (request)
-  (handler-case (dispatch request)
+(defun dispatch-hooks (request)
+  "The hook port: what session Pods may reach, and nothing else."
+  (let ((parts (path-parts (request-path request))))
+    (cond ((and (string= (request-method request) "POST") (= 2 (length parts))
+                (string= (first parts) "hook"))
+           (handle-hook request (second parts)))
+          ((and (string= (request-method request) "GET") (equal parts '("healthz")))
+           (respond request 200 :body "ok"))
+          (t (respond request 404 :body "not found")))))
+
+(defun handle-request (request &key hooks-only)
+  (handler-case (if hooks-only (dispatch-hooks request) (dispatch request))
     (bad-request (e) (respond-error request 400 (bad-request-message e)))
     (not-found () (respond-error request 404 "no such session"))
     (kube-error (e)
@@ -316,13 +328,13 @@ configured one, or names the host it was sent to."
 
 ;;; The listener
 
-(defun serve-connection (socket)
+(defun serve-connection (socket &key hooks-only)
   (let* ((stream (usocket:socket-stream socket))
          (address (ignore-errors (format nil "~{~D~^.~}" (coerce (usocket:get-peer-address socket) 'list)))))
     (unwind-protect
          (handler-case
              (when-let (request (read-request stream address))
-               (handle-request request))
+               (handle-request request :hooks-only hooks-only))
            (error (e)
              (unless (typep e '(or stream-error usocket:socket-error end-of-file))
                (log-warn "request from ~A: ~A" address e))
@@ -331,23 +343,26 @@ configured one, or names the host it was sent to."
       (ignore-errors (force-output stream))
       (ignore-errors (usocket:socket-close socket)))))
 
-(defun start-listener (address port)
+(defvar *hook-listener* nil)
+
+(defun start-listener (address port &key hooks-only)
+  "Serve the GUI on ADDRESS:PORT, or with HOOKS-ONLY just the session hooks."
   (let ((listener (usocket:socket-listen address port :reuse-address t :backlog 64
                                                       :element-type '(unsigned-byte 8))))
-    (setf *listener* listener)
-    (spawn "listener"
+    (if hooks-only (setf *hook-listener* listener) (setf *listener* listener))
+    (spawn (if hooks-only "hook listener" "listener")
            (lambda ()
              (loop while *running*
                    do (handler-case
                           (let ((socket (usocket:socket-accept listener)))
-                            (bt:make-thread (lambda () (serve-connection socket))
+                            (bt:make-thread (lambda () (serve-connection socket :hooks-only hooks-only))
                                             :name "connection"))
                         (error (e)
                           (when *running* (log-warn "accept: ~A" e) (sleep 0.1)))))))
-    (log-info "listening on http://~A:~D" address port)
+    (log-info "listening~:[~; for hooks~] on http://~A:~D" hooks-only address port)
     listener))
 
 (defun stop-listener ()
-  (when *listener*
-    (ignore-errors (usocket:socket-close *listener*))
-    (setf *listener* nil)))
+  (dolist (listener (list *listener* *hook-listener*))
+    (when listener (ignore-errors (usocket:socket-close listener))))
+  (setf *listener* nil *hook-listener* nil))

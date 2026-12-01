@@ -1,0 +1,52 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agentsessions.multigr8.gr8s.io
+spec:
+  group: multigr8.gr8s.io
+  scope: Namespaced
+  names:
+    kind: AgentSession
+    plural: agentsessions
+    singular: agentsession
+    shortNames: [as]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Agent, type: string, jsonPath: .spec.agent}
+        - {name: Branch, type: string, jsonPath: .spec.branch}
+        - {name: State, type: string, jsonPath: .status.state}
+        - {name: Session, type: string, jsonPath: .status.session, priority: 1}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [agent]
+              properties:
+                agent: {type: string, description: "claude, codex or bash"}
+                repo: {type: string, pattern: "^(https://.*)?$"}
+                branch: {type: string, maxLength: 200}
+                base: {type: string, description: "Branch to start from; the remote's default when empty"}
+                title: {type: string, maxLength: 200}
+                prompt: {type: string, maxLength: 20000}
+                hosts:
+                  type: array
+                  items: {type: string}
+                  description: Hosts beyond the agent's own and the repository's.
+                size: {type: string, description: "A size class the GUI is configured with (MULTIGR8_SIZES)"}
+                startAt: {type: string, format: date-time, description: "Wait in the queue until this time (UTC)"}
+                running: {type: boolean, default: true, description: "false stops the session and keeps its workspace"}
+            status:
+              type: object
+              properties:
+                session: {type: string}
+                state: {type: string}
+                message: {type: string, nullable: true}
+                node: {type: string, nullable: true}
+                observedGeneration: {type: integer}

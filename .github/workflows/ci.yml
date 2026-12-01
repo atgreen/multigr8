@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - run: dnf install -y --setopt=install_weak_deps=False sbcl git openssl-libs gcc tmux python3
+      - uses: actions/checkout@v4
+      - run: scripts/fetch-deps.sh
+      - run: scripts/lisp --eval '(require :asdf)' --eval '(asdf:test-system :multigr8)'
+      - name: Image scripts
+        run: sh -n image/bin/multigr8-session image/bin/multigr8-clone image/bin/multigr8-hook image/bin/multigr8-hooks image/bin/multigr8-trust
+
+  images:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, packages: write}
+    strategy:
+      matrix:
+        include:
+          - {name: multigr8, context: ., file: Containerfile}
+          - {name: multigr8-agent, context: image, file: image/Containerfile}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

@@ -6,7 +6,7 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const stateLabels = {
-  starting: "Starting", working: "Working", "needs-you": "Needs you",
+  queued: "Queued", starting: "Starting", working: "Working", "needs-you": "Needs you",
   finished: "Finished", stopped: "Stopped", failed: "Failed",
 };
 
@@ -172,10 +172,11 @@ function renderPane(pane) {
   badge.className = `badge ${session.state}`;
   badge.textContent = stateLabels[session.state] || session.state;
   $(".pane-title", element).textContent = titleOf(session);
-  $(".pane-meta", element).textContent = [session.agent, session.branch, session.node].filter(Boolean).join(" · ");
+  $(".pane-meta", element).textContent = [session.agent, session.branch, session.size, session.node].filter(Boolean).join(" · ");
   const running = session.phase === "Running";
   $('[data-action="stop"]', element).hidden = !(running || session.state === "starting");
   $('[data-action="start"]', element).hidden = running || session.state === "starting";
+  $('[data-action="start"]', element).textContent = session.state === "queued" ? "Start now" : "Start";
   $('[data-action="review"]', element).disabled = !running;
   renderApprovals(pane, session);
   if (running) {
@@ -185,6 +186,7 @@ function renderPane(pane) {
     disconnect(pane);
     const why = {
       starting: `Starting${session.detail ? `: ${session.detail}` : "…"}`,
+      queued: `Queued: ${session.detail || "waiting"}. Start now runs it at once.`,
       stopped: "Stopped. The workspace is kept; Start runs the agent again.",
       failed: `The Pod failed${session.detail ? `: ${session.detail}` : "."} Start makes a new one on the same workspace.`,
     }[session.state] || session.state;
@@ -434,6 +436,9 @@ function updateHostsHelp() {
 async function createSession(form) {
   const data = Object.fromEntries(new FormData(form));
   data.hosts = (data.hosts || "").split(/[\s,]+/).filter(Boolean);
+  // A local time from the form, sent as UTC.
+  data.startAt = data.startAt ? new Date(data.startAt).toISOString().replace(/\.\d+Z$/, "Z") : "";
+  if (data.size === "standard") data.size = "";
   $("#create-button").disabled = true;
   try {
     const {name} = await api("POST", "/api/sessions", data);
@@ -488,6 +493,8 @@ async function main() {
   $("#agent-select").replaceChildren(...app.config.agents.map((a) =>
     el("option", {value: a.name}, `${a.name} — ${a.description}`)));
   $("#agent-select").addEventListener("change", updateHostsHelp);
+  $("#size-select").replaceChildren(...(app.config.sizes || ["standard"]).map((size) =>
+    el("option", {value: size}, size)));
 
   for (const button of document.querySelectorAll(".layout button")) {
     button.addEventListener("click", () => setLayout(Number(button.dataset.layout)));

@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: multigr8-data
+  namespace: multigr8
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multigr8
+  namespace: multigr8
+  labels: {app.kubernetes.io/name: multigr8}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: multigr8}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: multigr8}
+    spec:
+      serviceAccountName: multigr8
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: multigr8
+          image: ghcr.io/atgreen/multigr8:latest
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: hooks, containerPort: 8081}
+          env:
+            - {name: MULTIGR8_NAMESPACE, value: multigr8-agents}
+            - {name: MULTIGR8_IMAGE, value: "ghcr.io/atgreen/multigr8-agent:latest"}
+            - {name: MULTIGR8_EGRESS, value: gr8s}
+            - {name: MULTIGR8_HOOK_PORT, value: "8081"}
+            - {name: MULTIGR8_HOOK_URL, value: "http://multigr8-hooks.multigr8.svc.cluster.local:8081"}
+            - {name: MULTIGR8_CREDENTIALS, value: multigr8/multigr8-credentials}
+            - {name: MULTIGR8_DATA, value: /var/lib/multigr8}
+            # Set to the address you open the GUI at, e.g. https://multigr8.example.internal
+            - {name: MULTIGR8_ORIGIN, value: ""}
+            - {name: MULTIGR8_PUBLIC_URL, value: ""}
+            - name: MULTIGR8_SECRET
+              valueFrom: {secretKeyRef: {name: multigr8, key: secret}}
+            - name: MULTIGR8_PASSWORD_HASH
+              valueFrom: {secretKeyRef: {name: multigr8, key: password-hash}}
+            - name: MULTIGR8_NOTIFY_URL
+              valueFrom: {secretKeyRef: {name: multigr8, key: notify-url, optional: true}}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: hooks}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/multigr8}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: multigr8-data}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multigr8
+  namespace: multigr8
+spec:
+  selector: {app.kubernetes.io/name: multigr8}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# Session Pods post their state here; it serves nothing else.
+apiVersion: v1
+kind: Service
+metadata:
+  name: multigr8-hooks
+  namespace: multigr8
+spec:
+  selector: {app.kubernetes.io/name: multigr8}
+  ports:
+    - {name: hooks, port: 8081, targetPort: hooks}
