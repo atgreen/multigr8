@@ -76,6 +76,7 @@ names cpuRequest or memoryRequest."
 (defparameter +label-managed+ "app.kubernetes.io/managed-by")
 (defparameter +label-session+ "multigr8.gr8s.io/session")
 (defparameter +label-agent+ "multigr8.gr8s.io/agent")
+(defparameter +label-mission+ "multigr8.gr8s.io/mission")
 (defparameter +annotation-prefix+ "multigr8.gr8s.io/")
 (defparameter +selector+ (format nil "~A=multigr8" +label-managed+))
 
@@ -181,8 +182,12 @@ storage, and different for every session."
 
 ;;; Objects
 
-(defun session-labels (name agent)
-  (obj +label-managed+ "multigr8" +label-session+ name +label-agent+ agent))
+(defun session-labels (name agent &optional mission)
+  "A session's labels; MISSION, a Mission's name, when it is one of its sessions."
+  (let ((labels (obj +label-managed+ "multigr8" +label-session+ name +label-agent+ agent)))
+    (when (and mission (plusp (length mission)))
+      (setf (gethash +label-mission+ labels) mission))
+    labels))
 
 (defun spec-annotations (spec)
   (obj (note "title") (or (jget spec "title") "")
@@ -195,8 +200,20 @@ storage, and different for every session."
        (note "size") (or (jget spec "size") "")
        (note "start-at") (or (jget spec "startAt") "")
        (note "agent-session") (or (jget spec "agentSession") "")
+       (note "mission") (or (jget spec "mission") "")
+       (note "tags") (to-json (coerce (jlist spec "tags") 'vector))
        (note "created") (iso-time)
        (note "desired") (or (jget spec "desired") "running")))
+
+(defun repo-project (repo)
+  "A repository's project name, its last two path parts without .git (owner/repo on
+GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
+  (let* ((path (and (stringp repo) (plusp (length repo))
+                    (string-trim "/" (or (nth-value 3 (ignore-errors (parse-url repo))) ""))))
+         (path (if (and path (alexandria:ends-with-subseq ".git" path)) (subseq path 0 (- (length path) 4)) path))
+         (parts (and path (remove "" (split-sequence:split-sequence #\/ path) :test #'string=))))
+    (when (>= (length parts) 2)
+      (format nil "~{~A~^/~}" (last parts 2)))))
 
 (defun claim-spec (claim)
   "The session spec recorded on CLAIM."
@@ -206,13 +223,14 @@ storage, and different for every session."
          "agent" (a "agent") "prompt" (a "prompt")
          "hosts" (or (ignore-errors (parse-json (a "hosts"))) #())
          "size" (a "size") "startAt" (a "start-at") "agentSession" (a "agent-session")
+         "mission" (a "mission") "tags" (or (ignore-errors (parse-json (a "tags"))) #())
          "created" (a "created") "desired" (a "desired"))))
 
 (defun build-claim (name spec &key owner)
   "The claim of session NAME. OWNER, an AgentSession, makes the claim go with it."
   (obj "apiVersion" "v1" "kind" "PersistentVolumeClaim"
        "metadata" (obj "name" name
-                       "labels" (session-labels name (jget spec "agent"))
+                       "labels" (session-labels name (jget spec "agent") (jget spec "mission"))
                        "annotations" (spec-annotations spec)
                        "ownerReferences"
                        (if owner
@@ -268,7 +286,7 @@ variables (stand-ins, from egress.lisp)."
          (home-mount (obj "name" "home" "mountPath" +home+))
          (trust-mount (obj "name" "egress-trust" "mountPath" "/run/multigr8/trust" "readOnly" t))
          (mounts (append (list home-mount) (and fenced (list trust-mount))))
-         (labels (session-labels name agent)))
+         (labels (session-labels name agent (jget spec "mission"))))
     (when fenced
       (setf (gethash "gr8s.io/gr8-ask" labels) "true"))
     (obj "apiVersion" "v1" "kind" "Pod"

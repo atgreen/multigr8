@@ -15,8 +15,8 @@ const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake"} = {}) {
   let version = 1;
-  const store = {pods: new Map(), persistentvolumeclaims: new Map()};
-  const watchers = {pods: new Set(), persistentvolumeclaims: new Set()};
+  const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map()};
+  const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set()};
   const stats = {};
   const count = (kind) => { stats[kind] = (stats[kind] || 0) + 1; };
 
@@ -56,8 +56,12 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     };
   }
 
+  // Every event, so a watch from a resourceVersion gets what came after it, as a
+  // real API server replays it.
+  const history = [];
   function emit(resource, type, object) {
     const line = JSON.stringify({type, object}) + "\n";
+    history.push({resource, version: Number(object.metadata.resourceVersion), line});
     for (const response of watchers[resource]) response.write(line);
   }
 
@@ -93,13 +97,23 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://fake");
     if (url.pathname === "/fake/stats") return send(response, 200, {...stats});
-    const parts = url.pathname.split("/").filter(Boolean);
-    // /api/v1/namespaces/NS/RESOURCE[/NAME[/SUBRESOURCE]]
+    let parts = url.pathname.split("/").filter(Boolean);
+    // /api/v1/namespaces/NS/RESOURCE[/NAME[/SUBRESOURCE]], or for Missions
+    // /apis/multigr8.gr8s.io/v1alpha1/namespaces/NS/missions[/NAME[/status]]
+    if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "missions") {
+      parts = ["api", "v1", ...parts.slice(3)];
+    } else if (parts[5] === "missions") {
+      parts = [];
+    }
     const core = parts[0] === "api" && parts[1] === "v1" && parts[2] === "namespaces" && parts[3] === namespace;
     const resource = core && parts[4];
     if (!store[resource]) { count(`other ${request.method}`); return notFound(response); }
     const name = parts[5];
-    if (parts[6]) { count(`${resource}/${parts[6]}`); return notFound(response); }
+    // A Mission's status is patched like the Mission itself.
+    if (parts[6] && !(resource === "missions" && parts[6] === "status")) {
+      count(`${resource}/${parts[6]}`);
+      return notFound(response);
+    }
     let body = "";
     request.on("data", (chunk) => { body += chunk; });
     request.on("end", () => {
@@ -107,10 +121,15 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         count(`watch ${resource}`);
         response.writeHead(200, {"Content-Type": "application/json"});
         response.flushHeaders();
+        const since = Number(url.searchParams.get("resourceVersion") || 0);
+        if (since) {
+          for (const event of history) if (event.resource === resource && event.version > since) response.write(event.line);
+        }
         watchers[resource].add(response);
         const timeout = Number(url.searchParams.get("timeoutSeconds") || 300);
         const timer = setTimeout(() => response.end(), timeout * 1000);
-        request.on("close", () => { clearTimeout(timer); watchers[resource].delete(response); });
+        // The response's close: the request's comes once its (empty) body is read.
+        response.on("close", () => { clearTimeout(timer); watchers[resource].delete(response); });
         return;
       }
       if (request.method === "GET" && !name) {

@@ -176,6 +176,7 @@ configured one, or names the host it was sent to."
                             "namespace" (sessions-namespace)
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
+        ((route "GET" "api" "missions") (respond-json request (missions-json)))
         ((route "POST" "api" "sessions")
          (respond-json request (obj "name" (create-session (body-json request))) :status 201))
         ((route "POST" "api" "sessions" '* "start")
@@ -252,6 +253,7 @@ configured one, or names the host it was sent to."
                                      ("X-Accel-Buffering" . "no"))
                                    +security-headers+))
                (write-ascii (format nil "event: sessions~%data: ~A~%~%" (to-json (sessions-json))) stream)
+               (write-ascii (format nil "event: missions~%data: ~A~%~%" (to-json (missions-json))) stream)
                (force-output stream)
                (loop while *running*
                      do (let ((message (next-message subscriber 25)))

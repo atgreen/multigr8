@@ -114,6 +114,9 @@ but allowing it still lets the agent's next try through.")
          "agent" (jget spec "agent") "created" (jget spec "created")
          "size" (jget spec "size") "startAt" (jget spec "startAt")
          "agentSession" (jget spec "agentSession")
+         "mission" (let ((mission (jget spec "mission"))) (if (plusp (length mission)) mission :null))
+         "project" (or (repo-project (jget spec "repo")) :null)
+         "tags" (or (jget spec "tags") #())
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)
@@ -390,6 +393,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (when (eq (config-egress *config*) :gr8s)
       (spawn "watch flows" #'watch-flows))
     (spawn "AgentSession controller" #'watch-agent-sessions)
+    (spawn "watch missions" #'watch-missions)
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)

@@ -21,6 +21,7 @@
                (:file "egress")
                (:file "state")
                (:file "agentsessions")
+               (:file "missions")
                (:file "notify")
                (:file "review")
                (:file "auth")

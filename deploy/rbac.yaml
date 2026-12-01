@@ -46,6 +46,12 @@ rules:
     resources: ["agentsessions"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["missions"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["missions/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["multigr8.gr8s.io"]
     resources: ["agentsessions/status"]
     verbs: ["get", "patch", "update"]
 ---

@@ -251,6 +251,33 @@
    :pod (and phase (multigr8::obj "status" (multigr8::obj "phase" phase)))
    :hook-state hook :approvals approvals :activity activity))
 
+(test projects-come-from-repositories
+  ;; A project is a repository; nothing to create (multigr8-bl1.1).
+  (is (string= "atgreen/gr8s" (multigr8::repo-project "https://github.com/atgreen/gr8s")))
+  (is (string= "atgreen/gr8s" (multigr8::repo-project "https://github.com/atgreen/gr8s.git/")))
+  (is (string= "team/tools" (multigr8::repo-project "https://gitlab.example.com/group/team/tools.git")))
+  (is (null (multigr8::repo-project "")))
+  (is (null (multigr8::repo-project "https://example.com/"))))
+
+(test sessions-carry-mission-project-and-tags
+  (with-config ()
+    (let* ((claim (multigr8::build-claim "s-x" (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b"
+                                                             "mission" "flaky-tests" "tags" (vector "flaky" "raft"))))
+           (record (multigr8::make-session :name "s-x" :claim claim))
+           (json (multigr8::session-json record)))
+      (is (string= "flaky-tests" (multigr8::label claim "multigr8.gr8s.io/mission")))
+      (is (string= "flaky-tests" (multigr8::jget json "mission")))
+      (is (string= "a/b" (multigr8::jget json "project")))
+      (is (equalp #("flaky" "raft") (multigr8::jget json "tags"))))
+    ;; Without them: no label, and nulls and an empty list in the JSON.
+    (let* ((claim (multigr8::build-claim "s-y" (multigr8::obj "agent" "bash")))
+           (json (multigr8::session-json (multigr8::make-session :name "s-y" :claim claim))))
+      (is (null (multigr8::label claim "multigr8.gr8s.io/mission")))
+      ;; jget reads JSON null as NIL.
+      (is (eq :null (gethash "mission" json)))
+      (is (eq :null (gethash "project" json)))
+      (is (equalp #() (multigr8::jget json "tags"))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
