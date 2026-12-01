@@ -100,6 +100,37 @@ const palette = {items: [], shown: [], at: 0};
 let templates = [];
 const loadTemplates = () => api("GET", "/api/templates").then((list) => { templates = list; }).catch(() => {});
 
+// Logging in once (multigr8-dfw): an agent's login, saved from a session started for
+// it, which every later session shares through gr8s.
+let logins = [];
+const loadLogins = () => api("GET", "/api/logins").then((list) => { logins = list; }).catch(() => {});
+
+async function startLogin(agent) {
+  try {
+    const {session} = await api("POST", `/api/logins/${encodeURIComponent(agent)}/start`);
+    toast(`Log ${agent} in, in ${session}; then Save this session's login from the palette`);
+    showView("panes"); openInPane(session);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function saveLogin(session) {
+  const agent = app.sessions.get(session)?.login;
+  try {
+    await api("POST", `/api/logins/${encodeURIComponent(agent)}/save`, {session});
+    toast(`Saved ${agent}'s login: new sessions use it, and gr8s refreshes it for all of them`, "info",
+          {label: "Delete the login session", run: () => api("DELETE", `/api/sessions/${encodeURIComponent(session)}`)});
+    loadLogins();
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function forgetLogin(agent) {
+  try {
+    await api("DELETE", `/api/logins/${encodeURIComponent(agent)}`);
+    toast(`Forgot ${agent}'s stored login: new sessions log in for themselves`);
+    loadLogins();
+  } catch (error) { toast(error.message, "error"); }
+}
+
 // What is in front of you: the focused pane's session when panes show, else the
 // selected mission's wall.
 function templateSource() {
@@ -219,6 +250,13 @@ function paletteItems() {
                                                  run: () => rewindSession(templateSource().from)}] : []),
     ...templates.map((t) => ({kind: "template", label: `New from template: ${t.name}`, detail: t.kind,
                               run: () => useTemplate(t)})),
+    ...(templateSource()?.kind === "session" && app.sessions.get(templateSource().from)?.login
+        ? [{kind: "do", label: "Save this session's login", detail: `for every ${app.sessions.get(templateSource().from).login} session`,
+            run: () => saveLogin(templateSource().from)}] : []),
+    ...logins.filter((l) => l.available).map((l) => ({kind: "do", label: `Log in to ${l.agent} once`,
+                                                      detail: l.stored ? "replace the stored login" : "every session shares it",
+                                                      run: () => startLogin(l.agent)})),
+    ...logins.filter((l) => l.stored).map((l) => ({kind: "do", label: `Forget ${l.agent}'s stored login`, run: () => forgetLogin(l.agent)})),
     {kind: "do", label: "New session", run: openNewDialog},
     {kind: "do", label: "New mission", run: openMissionDialog},
     {kind: "go", label: "Inbox", run: () => select({kind: "inbox"})},
@@ -302,7 +340,7 @@ function openPalette() {
   palette.found = null;
   palette.items = paletteItems();
   // Templates live in the cluster; the list fills in when they arrive.
-  loadTemplates().then(() => {
+  Promise.all([loadTemplates(), loadLogins()]).then(() => {
     if (!$("#palette").open) return;
     palette.items = paletteItems();
     renderPalette();

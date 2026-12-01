@@ -30,6 +30,17 @@ fi
 
 multigr8-hooks "$agent" || echo "multigr8-session: could not configure $agent's hooks" >&2
 
+# A stored login (multigr8-dfw): its file with placeholders where the tokens were,
+# which gr8s replaces on the agent's requests. One the agent already has is kept,
+# unless it is an older placeholder copy.
+if [ -n "${MULTIGR8_LOGIN_FILE:-}" ] && [ -n "${MULTIGR8_LOGIN_PATH:-}" ]; then
+  login_file=$home/$MULTIGR8_LOGIN_PATH
+  if [ ! -s "$login_file" ] || grep -q gr8s-injected "$login_file" 2>/dev/null; then
+    mkdir -p "$(dirname "$login_file")"
+    (umask 077 && printf '%s' "$MULTIGR8_LOGIN_FILE" > "$login_file")
+  fi
+fi
+
 # Under gr8 --in-pod (multigr8-1uy.7), gr8 says what its sandbox allows in
 # GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself.
 flags=

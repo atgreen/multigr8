@@ -169,6 +169,8 @@ when given."
          "size" (jget spec "size") "startAt" (jget spec "startAt")
          "agentSession" (jget spec "agentSession")
          "mission" (let ((mission (jget spec "mission"))) (if (plusp (length mission)) mission :null))
+         ;; The agent it logs in once for everyone (multigr8-dfw).
+         "login" (let ((login (jget spec "login"))) (if (plusp (length (or login ""))) login :null))
          "project" (or (repo-project (jget spec "repo")) :null)
          "tags" (or (jget spec "tags") #())
          "doing" (or (session-doing record) :null)

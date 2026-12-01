@@ -25,6 +25,7 @@
                (:file "agentsessions")
                (:file "missions")
                (:file "templates")
+               (:file "logins")
                (:file "lessons")
                (:file "notify")
                (:file "review")

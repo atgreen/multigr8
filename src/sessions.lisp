@@ -166,6 +166,9 @@ a session adds its project's registries.")
     (let ((size (jget spec "size")))
       (unless (or (null size) (string= size "") (string= size "standard") (find-size size))
         (bad-request "unknown size ~S" size)))
+    (let ((login (jget spec "login")))
+      (unless (or (null login) (string= login "") (equal login agent))
+        (bad-request "a session logs in only its own agent")))
     (let ((start-at (jget spec "startAt")))
       (unless (or (null start-at) (string= start-at "") (parse-iso-time start-at))
         (bad-request "startAt must be a UTC time such as 2026-12-01T09:00:00Z")))
@@ -209,6 +212,7 @@ storage, and different for every session."
        (note "agent-session") (or (jget spec "agentSession") "")
        (note "mission") (or (jget spec "mission") "")
        (note "tags") (to-json (coerce (jlist spec "tags") 'vector))
+       (note "login") (or (jget spec "login") "")
        (note "created") (iso-time)
        (note "desired") (or (jget spec "desired") "running")))
 
@@ -231,6 +235,7 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
          "hosts" (or (ignore-errors (parse-json (a "hosts"))) #())
          "size" (a "size") "startAt" (a "start-at") "agentSession" (a "agent-session")
          "mission" (a "mission") "tags" (or (ignore-errors (parse-json (a "tags"))) #())
+         "login" (a "login")
          "created" (a "created") "desired" (a "desired"))))
 
 (defun build-claim (name spec &key owner)
@@ -278,9 +283,10 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
 (defun restricted-security-context ()
   (obj "allowPrivilegeEscalation" nil "capabilities" (obj "drop" (arr "ALL"))))
 
-(defun build-pod (name spec &key credentials)
+(defun build-pod (name spec &key credentials login)
   "The Pod for session NAME, from its SPEC. CREDENTIALS are extra environment
-variables (stand-ins, from egress.lisp)."
+variables (stand-ins, from egress.lisp); LOGIN, (path . file), a stored login's
+file with placeholders for the session to start with (logins.lisp)."
   (let* ((toolkit (config-toolkit *config*))
          (image (if toolkit (config-toolkit-image *config*) (config-image *config*)))
          (fenced (eq (config-egress *config*) :gr8s))
@@ -305,6 +311,8 @@ variables (stand-ins, from egress.lisp)."
                                                                 (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
+                            (and login (list (env-var "MULTIGR8_LOGIN_PATH" (car login))
+                                             (env-var "MULTIGR8_LOGIN_FILE" (cdr login))))
                             credentials))
          (size (find-size (jget spec "size")))
          ;; Every container's, init ones too: the namespace's quota needs limits on
@@ -416,7 +424,7 @@ queued, so the queue looks within a second (RUN-QUEUE).")
          (spec (claim-spec claim))
          (credentials (prepare-egress name spec)))
     (kube-request "POST" (ns-path (sessions-namespace) "pods")
-                  :body (build-pod name spec :credentials credentials))))
+                  :body (build-pod name spec :credentials credentials :login (session-login spec)))))
 
 (defun start-due-p (spec &optional (now (get-universal-time)))
   "True unless SPEC asks to start later than NOW."

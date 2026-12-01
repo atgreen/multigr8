@@ -63,6 +63,14 @@ Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
 address you will open, and expose the GUI on a private network only; see
 `deploy/gateway.yaml.example`. It hands out terminals.
 
+**Log in once.** With gr8s egress, choose *Log in to claude once* (or codex) in the
+palette: a session starts in which you log the agent in as usual, then *Save this
+session's login*. The tokens go to the Secret `multigr8-login-AGENT`, which gr8s
+refreshes in place, and every later session of that agent starts with the agent's
+login file holding placeholders: gr8s puts the real token on its requests, and a
+refresh in one session renews it for all. *Forget* removes it. This replaces
+`claude-oauth-token` for that agent.
+
 Credential keys: `claude-oauth-token` (a long-lived token from
 `claude setup-token`) and `git-HOST` for each git host. Agents run on
 subscriptions only: API keys (`anthropic-api-key`, `openai-api-key`) are
@@ -190,6 +198,7 @@ node tests/passkeys.mjs                              # add a passkey, then log i
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 copied in by an init container
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
+node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```
 

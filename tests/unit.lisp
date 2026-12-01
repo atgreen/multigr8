@@ -406,6 +406,54 @@
   (is (null (multigr8::jget (multigr8::mission-object "m" (multigr8::obj "brief" "b" "agent" "bash" "budget" 5))
                             "spec" "budget"))))
 
+;;; Logging in once (multigr8-dfw): a login captured from the agent's own file into
+;;; a Secret gr8s refreshes, and sessions given a copy with placeholders in its place.
+
+(defparameter +claude-login-file+
+  "{\"claudeAiOauth\":{\"accessToken\":\"sk-ant-oat01-REAL\",\"refreshToken\":\"sk-ant-ort01-REAL\",
+    \"expiresAt\":1800000000000,\"scopes\":[\"user:inference\"],\"subscriptionType\":\"max\"}}")
+
+(test login-files
+  (multiple-value-bind (access refresh expires) (multigr8::login-file-tokens "claude" +claude-login-file+)
+    (is (equal "sk-ant-oat01-REAL" access))
+    (is (equal "sk-ant-ort01-REAL" refresh))
+    (is (equal "1800000000000" expires)))
+  (let* ((placeholder (multigr8::login-placeholder-file "claude" +claude-login-file+))
+         (parsed (multigr8::parse-json placeholder)))
+    (is (not (search "REAL" placeholder)))
+    (is (equal "gr8s-injected" (multigr8::jget parsed "claudeAiOauth" "accessToken")))
+    (is (equal "gr8s-injected" (multigr8::jget parsed "claudeAiOauth" "refreshToken")))
+    ;; The rest is the real file's: when it expires, and what the account may do.
+    (is (equal 1800000000000 (multigr8::jget parsed "claudeAiOauth" "expiresAt")))
+    (is (equal "max" (multigr8::jget parsed "claudeAiOauth" "subscriptionType"))))
+  (let* ((codex "{\"auth_mode\":\"chatgpt\",\"tokens\":{\"access_token\":\"eyREAL\",\"refresh_token\":\"rtREAL\",\"account_id\":\"a1\"},\"last_refresh\":\"2026-11-01T00:00:00Z\"}")
+         (parsed (multigr8::parse-json (multigr8::login-placeholder-file "codex" codex))))
+    (is (equal "rtREAL" (nth-value 1 (multigr8::login-file-tokens "codex" codex))))
+    (is (equal "gr8s-injected" (multigr8::jget parsed "tokens" "access_token")))
+    (is (equal "a1" (multigr8::jget parsed "tokens" "account_id")))
+    ;; Refreshed now, as far as Codex can tell, so it doesn't try at once.
+    (is (string/= "2026-11-01T00:00:00Z" (multigr8::jget parsed "last_refresh"))))
+  ;; A file without the tokens is no login.
+  (signals multigr8::bad-request (multigr8::login-file-tokens "claude" "{}"))
+  (signals multigr8::bad-request (multigr8::login-file-tokens "claude" "not json"))
+  (signals multigr8::bad-request (multigr8::login-file-tokens "bash" +claude-login-file+)))
+
+(test sessions-use-a-stored-login
+  (with-config (:egress :gr8s)
+    (let* ((login (list :login "claude"))
+           (run (multigr8::session-gr8run "s-x" (multigr8::obj "agent" "claude") '("api.anthropic.com") (list login) nil))
+           (wanted (multigr8::jget run "spec" "policy" "credentials" 0)))
+      (is (equal "claude" (multigr8::jget wanted "login")))
+      (is (equal "multigr8-login-claude" (multigr8::jget wanted "secretRef" "name")))
+      ;; A login names its Secret and nothing else.
+      (is (equal '("login" "secretRef") (sort (alexandria:hash-table-keys wanted) #'string<))))
+    (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude")
+                                     :login (cons ".claude/.credentials.json" "{\"claudeAiOauth\":{}}")))
+           (env (multigr8::jget pod "spec" "containers" 0 "env")))
+      (is (equal ".claude/.credentials.json" (multigr8::jget (find-named "MULTIGR8_LOGIN_PATH" env) "value")))
+      (is (equal "{\"claudeAiOauth\":{}}" (multigr8::jget (find-named "MULTIGR8_LOGIN_FILE" env) "value")))))
+  (is (equal "multigr8-login-codex" (multigr8::login-secret-name "codex"))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))

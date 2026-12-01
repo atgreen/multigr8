@@ -84,14 +84,18 @@ the API; NIL elsewhere, for the whole host."
 (defun session-credentials (spec)
   "The credentials SPEC's session gets: a list of plists (:key :env :token :hosts
 :header :template :prefix :paths)."
-  (let ((tokens (read-credentials))
-        (agent (jget spec "agent"))
-        (repo (or (jget spec "repo") "")))
+  (let* ((tokens (read-credentials))
+         (agent (jget spec "agent"))
+         (repo (or (jget spec "repo") ""))
+         ;; A stored login stands in for the agent's own credential (multigr8-dfw).
+         (login (session-login spec)))
     (warn-refused-credentials tokens)
     (append
+     (and login (list (list :login agent)))
      (loop for kind in *credential-kinds*
            for token = (gethash (credential-kind-key kind) tokens)
-           when (and token (plusp (length token)) (member agent (credential-kind-agents kind) :test #'equal))
+           when (and token (plusp (length token)) (not login)
+                     (member agent (credential-kind-agents kind) :test #'equal))
              collect (list :key (credential-kind-key kind) :env (credential-kind-env kind)
                            :token token :hosts (credential-kind-hosts kind)
                            :header (credential-kind-header kind)
@@ -134,8 +138,12 @@ the API; NIL elsewhere, for the whole host."
        "stringData" (obj "token" (getf credential :token))))
 
 (defun gr8run-credential (session credential)
-  "CREDENTIAL as a Gr8Run's policy has a token: where it goes and how, and the
-Secret holding it."
+  "CREDENTIAL as a Gr8Run's policy has it: a stored login by its Secret, whose hosts and
+refresh are the login's; a token with where it goes and how, and the Secret holding it."
+  (when (getf credential :login)
+    (return-from gr8run-credential
+      (obj "login" (getf credential :login)
+           "secretRef" (obj "name" (login-secret-name (getf credential :login))))))
   (obj "secretRef" (obj "name" (credential-secret-name session (getf credential :key)) "key" "token")
        "hosts" (coerce (getf credential :hosts) 'vector)
        "env" (getf credential :env)
@@ -205,8 +213,10 @@ the environment variables that carry its stand-ins (and how git finds them)."
            (credentials (session-credentials spec)))
       (release-credentials session)
       (dolist (credential credentials)
-        (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                      :body (credential-secret session credential claim)))
+        ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
+        (unless (getf credential :login)
+          (kube-request "POST" (ns-path (sessions-namespace) "secrets")
+                        :body (credential-secret session credential claim))))
       (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
       (wait-for-stand-ins session))))
 
