@@ -9,9 +9,22 @@
 // exec fails as it would on a lost Pod). GET /fake/stats counts requests by
 // kind, so a test can check what the GUI asks for at steady state.
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
+
+// What deploy/crd.yaml's Mission schema declares of spec: a real API server drops
+// (or, strictly, refuses) other fields and refuses other strategies, so the fake
+// does too (multigr8-00x), and a field the GUI writes but the CRD lacks shows here.
+const missionSchema = (() => {
+  const crd = fs.readFileSync(new URL("../deploy/crd.yaml", import.meta.url), "utf8");
+  const mission = crd.slice(crd.indexOf("kind: Mission"));
+  const spec = mission.slice(mission.indexOf("            spec:"), mission.indexOf("            status:"));
+  return {fields: new Set([...spec.matchAll(/^ {16}([A-Za-z]+):/gm)].map((m) => m[1])),
+          strategies: /enum: \[([^\]]*)\]/.exec(spec)[1].split(",").map((s) => s.trim())};
+})();
+export const missionSpecFields = missionSchema.fields;
 const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17,
@@ -203,6 +216,16 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       if (request.method === "GET") {
         count(`get ${resource}`);
         return existing ? send(response, 200, existing) : notFound(response);
+      }
+      if (resource === "missions" && parts[6] !== "status" && ["POST", "PATCH"].includes(request.method)) {
+        const sent = JSON.parse(body || "{}");
+        const strategy = sent.spec?.strategy;
+        if (strategy !== undefined && !missionSchema.strategies.includes(strategy)) {
+          return send(response, 422, {kind: "Status", code: 422, reason: "Invalid",
+            message: `spec.strategy: Unsupported value: "${strategy}"`});
+        }
+        for (const key of Object.keys(sent.spec || {})) if (!missionSchema.fields.has(key)) delete sent.spec[key];
+        body = JSON.stringify(sent);
       }
       if (request.method === "PATCH") {
         count(`patch ${resource}`);

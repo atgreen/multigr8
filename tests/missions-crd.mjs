@@ -35,6 +35,13 @@ check(await evaluate(`$("#mission-create").disabled`), "and Create is off");
 await evaluate(`$("#mission-dialog").close(); true`);
 
 it.fake.installMissions();
+// As a real API server: fields the CRD doesn't declare are dropped, other strategies refused.
+const direct = (spec) => fetch(`${it.fake.url}/apis/multigr8.gr8s.io/v1alpha1/namespaces/${it.fake.namespace}/missions`,
+  {method: "POST", headers: {"Content-Type": "application/json"},
+   body: JSON.stringify({apiVersion: "multigr8.gr8s.io/v1alpha1", kind: "Mission", metadata: {name: `m-${spec.strategy}`}, spec})});
+const pruned = await (await direct({brief: "b", strategy: "solo", bogus: 1, maxRunning: 2})).json();
+check(pruned.spec.bogus === undefined && pruned.spec.maxRunning === 2, "the fake API drops a field the CRD lacks, keeps one it has");
+check((await direct({brief: "b", strategy: "sideways"})).status === 422, "and refuses a strategy the CRD doesn't allow");
 check(await until(async () => (await (await fetch(`${it.base}/api/missions/status`)).json()).on, 15),
       "once the resource is installed, Missions turn on by themselves");
 const made = await post(mission);
