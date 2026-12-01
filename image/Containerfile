@@ -46,10 +46,14 @@ RUN curl -fsSL -o /tmp/icl.rpm \
 RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code @openai/codex typescript \
  && npm cache clean --force
 
+# SSL_CERT_DIR: one PEM per CA. /etc/ssl/certs also holds OpenSSL's TRUSTED
+# CERTIFICATE bundle, which tools that read the whole directory (ocicl) warn they
+# can't parse.
 RUN useradd --uid 1000 --create-home --home-dir /home/agent agent
 COPY bin/ /usr/local/bin/
 ENV HOME=/home/agent \
     JAVA_HOME=/usr/lib/jvm/java-25-openjdk \
+    SSL_CERT_DIR=/etc/pki/tls/certs \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 USER 1000
