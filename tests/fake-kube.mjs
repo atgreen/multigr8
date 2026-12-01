@@ -13,7 +13,7 @@ import http from "node:http";
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
 const NOTE = "multigr8.gr8s.io/";
 
-export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake"} = {}) {
+export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0} = {}) {
   let version = 1;
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map()};
   const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set()};
@@ -40,6 +40,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
           [NOTE + "repo"]: `https://github.com/example/repo-${i % 17}`,
           [NOTE + "branch"]: `multigr8/load-${i}`, [NOTE + "desired"]: desired,
           [NOTE + "created"]: new Date(Date.now() - i * 1000).toISOString(),
+          // With missions, sessions are dealt to them in turn.
+          ...(missions ? {[NOTE + "mission"]: `mission-${i % missions}`} : {}),
         },
       }),
       spec: {accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}},
@@ -71,6 +73,13 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     emit(resource, type, object);
   }
 
+  for (let m = 0; m < missions; m++) {
+    const name = `mission-${m}`;
+    store.missions.set(name, {apiVersion: "multigr8.gr8s.io/v1alpha1", kind: "Mission",
+      metadata: meta(name), spec: {brief: `Mission number ${m}`, strategy: "solo"},
+      // Its one session counted as made, so the GUI's controller makes none.
+      status: {made: [`s-mission-${m}`]}});
+  }
   for (let i = 0; i < sessions; i++) {
     const name = `s-load-${String(i).padStart(4, "0")}`;
     const isRunning = i < running;

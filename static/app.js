@@ -12,6 +12,10 @@ const stateLabels = {
 
 const app = {
   sessions: new Map(),   // name -> session JSON
+  missions: new Map(),   // name -> mission JSON
+  selection: {kind: "view", key: "all"},  // what the list shows; see selectionTest
+  pins: new Set(),       // pinned session names (this browser's)
+  collapsed: new Set(),  // collapsed navigator sections (this browser's)
   panes: [],             // [{name, element, term, fit, socket, ...}] in pane order
   focused: 0,
   layout: 1,
@@ -65,10 +69,144 @@ const RAIL_ROW = 72;
 const rail = {order: null, rows: new Map(), frame: 0};
 
 function railOrder() {
+  const test = selectionTest(app.selection);
   rail.order ||= [...app.sessions.values()]
+    .filter(test)
     .sort((a, b) => (b.created || "").localeCompare(a.created || ""))
     .map((session) => session.name);
   return rail.order;
+}
+
+// ---------------------------------------------------------------- the navigator
+
+// The sidebar's sections, each with a live count (docs/prd.md, "The screen"):
+// Inbox, Review, Views, Missions, Projects, Pinned. Choosing an entry sets what the
+// list below shows. Counts are taken in one pass over the sessions, once a frame.
+const VIEWS = [
+  {key: "all", label: "All", test: () => true},
+  {key: "running", label: "Running", test: (s) => ["starting", "working", "needs-you"].includes(s.state)},
+  {key: "queued", label: "Queued", test: (s) => s.state === "queued"},
+  {key: "finished", label: "Finished", test: (s) => s.state === "finished"},
+  {key: "failed", label: "Failed", test: (s) => s.state === "failed"},
+  {key: "stopped", label: "Stopped", test: (s) => s.state === "stopped"},
+];
+
+function selectionTest(selection) {
+  switch (selection.kind) {
+    case "inbox": return (s) => s.state === "needs-you";
+    case "review": return (s) => s.state === "finished";
+    case "mission": return (s) => s.mission === selection.key;
+    case "project": return (s) => s.project === selection.key;
+    case "pinned": return (s) => app.pins.has(s.name);
+    default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).test;
+  }
+}
+
+function selectionLabel(selection) {
+  switch (selection.kind) {
+    case "inbox": return "Inbox";
+    case "review": return "Review";
+    case "mission": return `Mission: ${selection.key}`;
+    case "project": return `Project: ${selection.key}`;
+    case "pinned": return "Pinned";
+    default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).label;
+  }
+}
+
+function select(selection) {
+  app.selection = selection;
+  rail.order = null;
+  remember("multigr8.selection", selection);
+  scheduleRail();
+}
+
+function remember(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* private mode */ }
+}
+
+function recall(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch (_) { return fallback; }
+}
+
+function navigatorCounts() {
+  const counts = {inbox: 0, review: 0, pinned: 0, views: new Map(VIEWS.map((v) => [v.key, 0])),
+                  missions: new Map(), projects: new Map()};
+  for (const name of app.missions.keys()) counts.missions.set(name, 0);
+  for (const s of app.sessions.values()) {
+    if (s.state === "needs-you") counts.inbox++;
+    if (s.state === "finished") counts.review++;
+    if (app.pins.has(s.name)) counts.pinned++;
+    for (const view of VIEWS) if (view.test(s)) counts.views.set(view.key, counts.views.get(view.key) + 1);
+    if (s.mission) counts.missions.set(s.mission, (counts.missions.get(s.mission) || 0) + 1);
+    if (s.project) counts.projects.set(s.project, (counts.projects.get(s.project) || 0) + 1);
+  }
+  return counts;
+}
+
+function renderNavigator() {
+  const host = $("#navigator");
+  const focused = document.activeElement?.closest?.("#navigator [data-nav]")?.dataset.nav;
+  const counts = navigatorCounts();
+  const selected = (kind, key = "") => app.selection.kind === kind && (app.selection.key || "") === key;
+  const entry = (kind, key, label, count, {top = false, title = "", attention = false} = {}) =>
+    el("button", {class: `nav-entry ${top ? "top" : "nested"}${selected(kind, key) ? " selected" : ""}${attention && count ? " attention" : ""}`,
+                  "data-nav": `${kind}:${key}`, "data-kind": kind, "data-key": key, title, role: "treeitem"},
+       el("span", {class: "nav-label"}, label), el("span", {class: "nav-count"}, String(count)));
+  const section = (id, label, total, entries) => {
+    const open = !app.collapsed.has(id);
+    return [el("button", {class: "nav-head", "data-nav": `section:${id}`, "data-section": id, "aria-expanded": String(open)},
+               el("span", {class: "chevron"}, open ? "▾" : "▸"), el("span", {class: "nav-label"}, label),
+               el("span", {class: "nav-count"}, String(total))),
+            ...(open ? (entries.length ? entries : [el("div", {class: "nav-none"}, "none")]) : [])];
+  };
+  const sum = (map) => [...map.values()].reduce((a, b) => a + b, 0);
+  const byName = ([a], [b]) => a.localeCompare(b, undefined, {numeric: true});
+  const missions = [...counts.missions.entries()].sort(byName);
+  const projects = [...counts.projects.entries()].sort(byName);
+  host.replaceChildren(
+    entry("inbox", "", "Inbox", counts.inbox, {top: true, attention: true}),
+    entry("review", "", "Review", counts.review, {top: true}),
+    ...section("views", "Views", app.sessions.size,
+               VIEWS.map((v) => entry("view", v.key, v.label, counts.views.get(v.key)))),
+    ...section("missions", "Missions", sum(counts.missions),
+               missions.map(([name, n]) => entry("mission", name, name, n, {title: app.missions.get(name)?.brief || ""}))),
+    ...section("projects", "Projects", sum(counts.projects),
+               projects.map(([name, n]) => entry("project", name, name, n))),
+    entry("pinned", "", "Pinned", counts.pinned, {top: true}));
+  if (focused) host.querySelector(`[data-nav="${CSS.escape(focused)}"]`)?.focus();
+  $("#list-head").textContent = `${selectionLabel(app.selection)} · ${railOrder().length}`;
+}
+
+function followNavigator() {
+  const host = $("#navigator");
+  host.addEventListener("click", (event) => {
+    const head = event.target.closest("[data-section]");
+    if (head) {
+      const id = head.dataset.section;
+      if (app.collapsed.has(id)) app.collapsed.delete(id); else app.collapsed.add(id);
+      remember("multigr8.collapsed", [...app.collapsed]);
+      scheduleRail();
+      return;
+    }
+    const item = event.target.closest(".nav-entry");
+    if (item) select({kind: item.dataset.kind, key: item.dataset.key});
+  });
+  host.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = [...host.querySelectorAll("[data-nav]")];
+    const at = items.indexOf(document.activeElement);
+    const next = items[Math.max(0, Math.min(items.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))];
+    next?.focus();
+    event.preventDefault();
+  });
+}
+
+function togglePin(name) {
+  if (app.pins.has(name)) app.pins.delete(name); else app.pins.add(name);
+  remember("multigr8.pins", [...app.pins]);
+  rail.order = null;
+  for (const row of rail.rows.values()) row.session = null;   // redraw the stars
+  scheduleRail();
 }
 
 function scheduleRail() {
@@ -79,7 +217,8 @@ function railRowContent(session) {
   const children = [
     el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
     el("span", {class: "session-title"}, titleOf(session)),
-    el("span", {class: "session-meta"}, [session.agent, session.branch].filter(Boolean).join(" · ")),
+    el("span", {class: "session-meta"}, [session.agent, session.mission || session.branch].filter(Boolean).join(" · ")),
+    el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),
   ];
   if (session.approvals && session.approvals.length) {
     children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
@@ -122,6 +261,7 @@ function renderRail() {
   let waiting = 0;
   for (const session of app.sessions.values()) if (session.state === "needs-you") waiting++;
   document.title = waiting ? `(${waiting}) multigr8` : "multigr8";
+  renderNavigator();
 }
 
 function followRail() {
@@ -129,6 +269,7 @@ function followRail() {
   const open = (event) => {
     const item = event.target.closest("li[data-name]");
     if (!item) return;
+    if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
     openInPane(item.dataset.name);
     document.body.classList.remove("rail-open");
   };
@@ -534,7 +675,8 @@ async function createSession(form) {
 // ---------------------------------------------------------------- events
 
 function applySession(session) {
-  if (!app.sessions.has(session.name)) rail.order = null;
+  const before = app.sessions.get(session.name);
+  if (!before || before.state !== session.state || before.mission !== session.mission) rail.order = null;
   app.sessions.set(session.name, session);
   for (const pane of app.panes) if (pane.name === session.name) renderPane(pane);
 }
@@ -556,6 +698,19 @@ function followEvents() {
     app.sessions.delete(name);
     rail.order = null;
     app.panes.filter((p) => p.name === name).forEach(renderPane);
+    scheduleRail();
+  });
+  events.addEventListener("missions", (event) => {
+    app.missions = new Map(JSON.parse(event.data).map((m) => [m.name, m]));
+    scheduleRail();
+  });
+  events.addEventListener("mission", (event) => {
+    const mission = JSON.parse(event.data);
+    app.missions.set(mission.name, mission);
+    scheduleRail();
+  });
+  events.addEventListener("mission-removed", (event) => {
+    app.missions.delete(JSON.parse(event.data).name);
     scheduleRail();
   });
   events.addEventListener("notify", (event) => {
@@ -598,6 +753,10 @@ async function main() {
   try { saved = JSON.parse(localStorage.getItem("multigr8.layout") || "null"); } catch (_) { /* none */ }
   const narrow = window.matchMedia("(max-width: 700px)").matches;
   setLayout(narrow ? 1 : saved?.layout || 1);
+  app.selection = recall("multigr8.selection", app.selection);
+  app.pins = new Set(recall("multigr8.pins", []));
+  app.collapsed = new Set(recall("multigr8.collapsed", []));
+  followNavigator();
   followRail();
   followEvents();
   const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);
