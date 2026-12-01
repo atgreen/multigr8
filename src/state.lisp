@@ -9,7 +9,9 @@
   ;; Pending hosts: a list of (host . universal-time).
   (approvals '())
   ;; When tmux last saw output, for agents without hooks.
-  (activity nil))
+  (activity nil)
+  ;; The state browsers were last told.
+  (published nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -170,6 +172,7 @@ but allowing it still lets the agent's next try through.")
   (let ((json (session-json record)))
     (publish "session" json)
     (let ((state (jget json "state")))
+      (setf (session-published record) state)
       (when (and previous-state (not (equal state previous-state))
                  (member state '("needs-you" "finished" "failed") :test #'equal))
         (notify-session json)))))
@@ -356,6 +359,15 @@ the exit status multigr8-session set. NIL for what isn't there."
               (setf (session-approvals r) (remove-if (lambda (a) (< (cdr a) cutoff))
                                                      (session-approvals r))))))))))
 
+(defun publish-clock-changes ()
+  "Tell browsers of states the clock changed, not an event: a session without hooks
+that has been quiet too long now needs you (multigr8-20k.7)."
+  (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
+    (let ((published (session-published record)))
+      (when (and published (session-claim record)
+                 (not (equal published (with-state (session-state record)))))
+        (changed record published)))))
+
 (defun spawn (name function)
   (push (bt:make-thread (lambda ()
                           (handler-case (funcall function)
@@ -380,7 +392,8 @@ the exit status multigr8-session set. NIL for what isn't there."
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "housekeeping"
            (lambda () (loop while *running*
-                            do (handler-case (progn (housekeeping) (report-agent-sessions))
+                            do (handler-case (progn (housekeeping) (publish-clock-changes)
+                                                    (report-agent-sessions))
                                  (error (e) (log-warn "housekeeping: ~A" e)))
                                (sleep 20))))))
 

@@ -263,6 +263,26 @@
   (is (string= "working" (multigr8::session-state (record :agent "bash" :activity (get-universal-time)))))
   (is (string= "needs-you" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
 
+(test silence-is-published
+  ;; A state the clock changes, not an event, still reaches browsers, once
+  ;; (multigr8-20k.7).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (subscriber (multigr8::subscribe)))
+      (unwind-protect
+           (let ((record (record :agent "bash" :activity (get-universal-time))))
+             (setf (gethash "s-x" multigr8::*sessions*) record)
+             (multigr8::changed record)
+             (multigr8::next-message subscriber 0)
+             (setf (multigr8::session-activity record) (- (get-universal-time) 600))
+             (multigr8::publish-clock-changes)
+             (let ((messages (loop for m = (multigr8::next-message subscriber 0) while m collect m)))
+               (is (some (lambda (m) (and (search "event: session" m) (search "needs-you" m))) messages))
+               (is (some (lambda (m) (search "event: notify" m)) messages)))
+             (multigr8::publish-clock-changes)
+             (is (null (multigr8::next-message subscriber 0))))
+        (multigr8::unsubscribe subscriber)))))
+
 (test agent-exit
   ;; An agent that has exited is finished or failed, never working (multigr8-3b5).
   (is (string= "failed" (multigr8::session-state (record :hook "failed"))))
