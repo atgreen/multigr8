@@ -151,7 +151,7 @@ async function railRender() {
 }
 
 const times = await railRender().catch((e) => { console.error(`rail: ${e.message}`); return null; });
-report(`Rail render, ${SESSIONS} sessions`, "under 16 ms per update",
+report(`Wall and sidebar render, ${SESSIONS} sessions`, "under 16 ms per update",
        times ? `median ${times[10].toFixed(1)} ms, max ${times.at(-1).toFixed(1)} ms` : "no browser",
        times ? times[10] < 16 : null);
 

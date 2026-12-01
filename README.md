@@ -145,6 +145,7 @@ node tests/scale.mjs --sessions 1000 --running 100   # PASS or FAIL per target
 node tests/terminals.mjs                             # terminal sockets follow the panes
 node tests/missions.mjs                              # Missions in the API and event stream
 node tests/navigator.mjs                             # the sidebar's counts at 1,000 sessions
+node tests/wall.mjs                                  # a mission's sessions as tiles
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

@@ -21,6 +21,7 @@ const app = {
   layout: 1,
   config: null,
   ctrl: false,
+  view: "wall",          // the main area: "wall" or "panes"
 };
 
 // ---------------------------------------------------------------- utilities
@@ -62,10 +63,11 @@ function titleOf(session) { return session.title || session.branch || session.na
 
 // ---------------------------------------------------------------- the rail
 
-// The rail draws only the rows in view, each RAIL_ROW pixels high, so a thousand
-// sessions cost what a screenful does. A row is rebuilt only when what it shows
-// changes. Events mark the rail stale, and it renders once per frame.
-const RAIL_ROW = 72;
+// The wall shows what the navigator chose as tiles, in as many columns as fit, and
+// draws only the tiles in view, so a thousand sessions cost what a screenful does. A
+// tile is rebuilt only when what it shows changes. Events mark it stale, and it
+// renders once per frame.
+const TILE_W = 280, TILE_GAP = 8, TILE_ROW = 96 + TILE_GAP;
 const rail = {order: null, rows: new Map(), frame: 0};
 
 function railOrder() {
@@ -117,7 +119,24 @@ function select(selection) {
   app.selection = selection;
   rail.order = null;
   remember("multigr8.selection", selection);
+  showView("wall");
+}
+
+// The main area shows the wall or the panes; the bar's button goes between them.
+function showView(view) {
+  app.view = view;
+  $("#wall").hidden = view !== "wall";
+  $("#panes").hidden = view !== "panes";
+  $(".layout").hidden = view !== "panes";
+  updateViewToggle();
+  if (view === "panes") fitAll();
   scheduleRail();
+}
+
+function updateViewToggle() {
+  const button = $("#view-toggle");
+  button.hidden = app.view === "wall" && app.panes.length === 0;
+  button.textContent = app.view === "panes" ? "Wall" : `Panes · ${app.panes.length}`;
 }
 
 function remember(key, value) {
@@ -233,10 +252,15 @@ function renderRail() {
   const scroller = list.parentElement;
   const order = railOrder();
   $("#rail-empty").hidden = order.length > 0;
-  list.style.height = `${order.length * RAIL_ROW}px`;
+  const width = list.clientWidth;
+  const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
+  const tileWidth = Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);
+  list.style.height = `${Math.ceil(order.length / columns) * TILE_ROW}px`;
   const top = scroller.scrollTop - list.offsetTop;
-  const first = Math.max(0, Math.floor(top / RAIL_ROW) - 4);
-  const last = Math.min(order.length, Math.ceil((top + scroller.clientHeight) / RAIL_ROW) + 4);
+  // Hidden behind the panes, the wall has no tiles in view.
+  const shown = app.view === "wall";
+  const first = shown ? Math.max(0, (Math.floor(top / TILE_ROW) - 2) * columns) : 0;
+  const last = shown ? Math.min(order.length, (Math.ceil((top + scroller.clientHeight) / TILE_ROW) + 2) * columns) : 0;
   const visible = new Set(order.slice(first, last));
   for (const [name, row] of rail.rows) {
     if (!visible.has(name)) { row.element.remove(); rail.rows.delete(name); }
@@ -251,12 +275,14 @@ function renderRail() {
       list.append(row.element);
     }
     if (row.session !== session || row.open !== open) {
-      row.element.className = `session ${open ? "open" : ""}`;
+      row.element.className = `session state-${session.state}${open ? " open" : ""}`;
       row.element.replaceChildren(...railRowContent(session));
       row.session = session;
       row.open = open;
     }
-    row.element.style.top = `${i * RAIL_ROW}px`;
+    row.element.style.top = `${Math.floor(i / columns) * TILE_ROW}px`;
+    row.element.style.left = `${(i % columns) * (tileWidth + TILE_GAP)}px`;
+    row.element.style.width = `${tileWidth}px`;
   }
   let waiting = 0;
   for (const session of app.sessions.values()) if (session.state === "needs-you") waiting++;
@@ -311,7 +337,7 @@ function openInPane(name) {
   $("#panes").replaceChildren(...app.panes.map((p) => p.element));
   focusPane(index);
   renderPane(pane);
-  scheduleRail();
+  showView("panes");
   saveLayout();
   location.hash = name;
 }
@@ -332,7 +358,7 @@ function closePane(index, keepDom = false) {
   app.panes.splice(index, 1);
   if (!keepDom) {
     pane.element.remove();
-    scheduleRail();
+    if (app.panes.length === 0) showView("wall"); else updateViewToggle();
     saveLayout();
   }
 }
@@ -758,6 +784,8 @@ async function main() {
   app.collapsed = new Set(recall("multigr8.collapsed", []));
   followNavigator();
   followRail();
+  $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
+  showView("wall");
   followEvents();
   const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);
   for (const name of initial.slice(0, app.layout)) openInPane(name);

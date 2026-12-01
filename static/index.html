@@ -18,6 +18,7 @@
     <button class="icon-button rail-toggle" id="rail-toggle" aria-label="Sessions" title="Sessions">☰</button>
     <h1>multigr8</h1>
     <div class="bar-actions">
+      <button id="view-toggle" title="Switch between the wall and the panes" hidden></button>
       <div class="layout" role="group" aria-label="Panes">
         <button data-layout="1" aria-pressed="true" title="One pane">1</button>
         <button data-layout="2" title="Two panes">2</button>
@@ -32,12 +33,14 @@
   <main class="app">
     <nav class="rail" id="rail" aria-label="Sessions">
       <div class="navigator" id="navigator" role="tree" aria-label="Navigator"></div>
-      <div class="list-head" id="list-head"></div>
-      <div class="rail-empty" id="rail-empty">No sessions yet.</div>
-      <ul id="session-list"></ul>
       <div class="connection" id="connection">connecting…</div>
     </nav>
-    <section class="panes" id="panes" data-layout="1"></section>
+    <section class="wall" id="wall" aria-label="Sessions">
+      <div class="wall-head" id="list-head"></div>
+      <div class="rail-empty" id="rail-empty">No sessions here.</div>
+      <ul id="session-list"></ul>
+    </section>
+    <section class="panes" id="panes" data-layout="1" hidden></section>
   </main>
 
   <template id="pane-template">
