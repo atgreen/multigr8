@@ -351,7 +351,9 @@ running session's git only when its state has changed since the last time."
        "port" (or (jget flow "destination" "port") (jget flow "peerPort") :null)
        "method" (or (jget flow "l7" "method") :null)
        "path" (or (jget flow "l7" "path") :null)
-       "status" (or (jget flow "l7" "status") :null)
+       ;; gr8s names a request's HTTP status code; 0 when it had no answer.
+       "status" (let ((code (or (jget flow "l7" "code") (jget flow "l7" "status"))))
+                  (if (and (integerp code) (plusp code)) code :null))
        "reason" (or (jget flow "reason") (jget flow "dropReason") :null)
        "program" (or (jget flow "program") (jget flow "binary") :null)))
 

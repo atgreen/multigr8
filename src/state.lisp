@@ -493,10 +493,11 @@ non-empty line, telling browsers when that line changed, at most once a second."
 (defparameter +explain-again-seconds+ 600
   "A host's refusal is explained again in a session only after this long.")
 
-(defun refusal-message (host verdict)
+(defun refusal-message (host verdict &optional reason)
   "The terminal's explanation of a connection to HOST with VERDICT; NIL unless it
-was held or refused."
-  (cond ((equal verdict "PENDING")
+was held or refused. REASON is gr8s's, for a request it stopped."
+  (cond (reason (format nil "multigr8: gr8s stopped a request to ~A: ~A" host reason))
+        ((equal verdict "PENDING")
          (format nil "multigr8: ~A is not on this session's allowed hosts; the connection waits until you approve it in multigr8." host))
         ((member verdict '("DROPPED" "DENIED" "REFUSED") :test #'equal)
          (format nil "multigr8: ~A was refused: it is not allowed for this session. Allow it in multigr8 to reach it." host))))
@@ -514,9 +515,22 @@ done"
 socket $2). From outside tmux, display-message reaches a client only when named;
 with none attached the inbox's approval card says the same.")
 
-(defun explain-refusal (name host verdict)
+(defun refused-request-reason (flow)
+  "Why gr8s stopped FLOW, a request, itself -- a stand-in credential bound elsewhere,
+say -- or NIL. A request it relayed is DROPPED also when the server answered with an
+error: the server's answer, which the agent sees, not a refusal to explain."
+  (and (equal (jget flow "l7" "type") "http") (equal (jget flow "verdict") "DROPPED")
+       (jget flow "l7" "audit")))
+
+(defun explained-flow-p (flow)
+  "True when FLOW may need explaining: a connection gr8s may have held or refused, or
+a request it stopped."
+  (and (flow-host flow)
+       (or (not (equal (jget flow "l7" "type") "http")) (refused-request-reason flow))))
+
+(defun explain-refusal (name host verdict &optional reason)
   "Tell session NAME's terminal why HOST was held or refused, once a while."
-  (let ((message (refusal-message host verdict))
+  (let ((message (refusal-message host verdict reason))
         (now (get-universal-time)))
     (when (and message
                (with-state
@@ -539,8 +553,9 @@ with none attached the inbox's approval card says the same.")
          (name (and pod (with-state (and (gethash pod *sessions*) pod)))))
     (when name
       (record-flow name flow)
-      (when (flow-host flow)
-        (explain-refusal name (string-downcase (flow-host flow)) (jget flow "verdict")))
+      (when (explained-flow-p flow)
+        (explain-refusal name (string-downcase (flow-host flow)) (jget flow "verdict")
+                         (refused-request-reason flow)))
       (when (pending-flow-p flow)
         (let ((host (string-downcase (flow-host flow))))
           (updating (record name)

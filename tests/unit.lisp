@@ -1044,6 +1044,14 @@
   (is (search "approve" (multigr8::refusal-message "pypi.org" "PENDING")))
   (is (search "refused" (multigr8::refusal-message "evil.example" "DROPPED")))
   (is (null (multigr8::refusal-message "pypi.org" "FORWARDED")))
+  ;; A request the server answered with an error is no refusal; one gr8s stopped is,
+  ;; in gr8s's words.
+  (is (multigr8::explained-flow-p (multigr8::parse-json "{\"verdict\": \"DROPPED\", \"peerName\": \"pastebin.com\"}")))
+  (is (not (multigr8::explained-flow-p
+            (multigr8::parse-json "{\"verdict\": \"DROPPED\", \"l7\": {\"type\": \"http\", \"host\": \"api.anthropic.com\", \"code\": 429}}"))))
+  (let ((stopped (multigr8::parse-json "{\"verdict\": \"DROPPED\", \"l7\": {\"type\": \"http\", \"host\": \"mcp-proxy.anthropic.com\", \"code\": 403, \"audit\": \"Authorization carries a gr8 stand-in credential\"}}")))
+    (is (multigr8::explained-flow-p stopped))
+    (is (search "stand-in" (multigr8::refusal-message "mcp-proxy.anthropic.com" "DROPPED" (multigr8::refused-request-reason stopped)))))
   (let ((explained '()) (now 10000))
     (is (multigr8::explain-due-p explained "pypi.org" now))
     (push (cons "pypi.org" now) explained)
@@ -1430,7 +1438,11 @@
                (is (= 2 (length history)))
                (is (equal "pastebin.com" (multigr8::jget history 0 "host")) "newest first")
                (is (equal "POST" (multigr8::jget history 1 "method")))
-               (is (equal "/usr/local/bin/claude" (multigr8::jget history 1 "program"))))
+               (is (equal "/usr/local/bin/claude" (multigr8::jget history 1 "program")))
+               ;; gr8s names the status code "code".
+               (is (= 401 (multigr8::jget (multigr8::summarize-flow
+                                           (multigr8::parse-json "{\"verdict\": \"DROPPED\", \"l7\": {\"type\": \"http\", \"host\": \"mcp-proxy.anthropic.com\", \"code\": 401}}"))
+                                          "status"))))
              ;; A restarted GUI reads it back from its data directory.
              (clrhash multigr8::*history*)
              (is (= 2 (length (multigr8::session-history "s-x"))))
