@@ -33,16 +33,22 @@
   (list (make-credential-kind :key "claude-oauth-token" :env "CLAUDE_CODE_OAUTH_TOKEN"
                               :hosts '("api.anthropic.com") :header "authorization"
                               :template "Bearer {{ .Token }}" :prefix "sk-ant-oat01-"
-                              :agents '("claude"))
-        (make-credential-kind :key "anthropic-api-key" :env "ANTHROPIC_API_KEY"
-                              :hosts '("api.anthropic.com") :header "x-api-key"
-                              :template "{{ .Token }}" :prefix "sk-ant-api03-"
-                              :agents '("claude"))
-        (make-credential-kind :key "openai-api-key" :env "OPENAI_API_KEY"
-                              :hosts '("api.openai.com") :header "authorization"
-                              :template "Bearer {{ .Token }}" :prefix "sk-"
-                              :agents '("codex")))
-  "Model-provider credentials. A git token is keyed git-HOST; see GIT-CREDENTIAL.")
+                              :agents '("claude")))
+  "Model-provider credentials: subscriptions only, never an API key (multigr8-qkz).
+A git token is keyed git-HOST; see GIT-CREDENTIAL.")
+
+(defparameter +refused-credential-keys+ '("anthropic-api-key" "openai-api-key")
+  "API keys a credentials Secret may still hold from before: sessions get none of them.")
+
+(defvar *warned-refused-credentials* '())
+
+(defun warn-refused-credentials (tokens)
+  "Say once for each API key in TOKENS that sessions won't get it; the keys newly said."
+  (loop for key in +refused-credential-keys+
+        when (and (gethash key tokens) (not (member key *warned-refused-credentials* :test #'string=)))
+          do (push key *warned-refused-credentials*)
+             (log-warn "the credentials Secret holds ~A: multigr8 uses subscriptions only, so sessions get no stand-in for it" key)
+          and collect key))
 
 (defun read-credentials ()
   "The credentials Secret's entries, as a hash table of key to token string."
@@ -81,6 +87,7 @@ the API; NIL elsewhere, for the whole host."
   (let ((tokens (read-credentials))
         (agent (jget spec "agent"))
         (repo (or (jget spec "repo") "")))
+    (warn-refused-credentials tokens)
     (append
      (loop for kind in *credential-kinds*
            for token = (gethash (credential-kind-key kind) tokens)

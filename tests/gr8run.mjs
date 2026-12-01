@@ -14,7 +14,9 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 const GR8 = "registry.example/gr8@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const it = await startGuiOnFake({sessions: 0, env: {MULTIGR8_EGRESS: "gr8s", MULTIGR8_GR8_IMAGE: GR8,
                                                     MULTIGR8_CREDENTIALS: "multigr8-credentials"}});
-it.fake.secret("multigr8-credentials", {"claude-oauth-token": "sk-ant-oat01-REAL", "git-github.com": "ghp_REAL"});
+// With API keys left over from before: subscriptions only (multigr8-qkz), so ignored.
+it.fake.secret("multigr8-credentials", {"claude-oauth-token": "sk-ant-oat01-REAL", "git-github.com": "ghp_REAL",
+                                        "anthropic-api-key": "sk-ant-api03-REAL"});
 const api = (path) => `${it.fake.url}/api/v1/namespaces/${it.fake.namespace}/${path}`;
 const runs = (name = "") => `${it.fake.url}/apis/gr8.gr8s.io/v1alpha1/namespaces/${it.fake.namespace}/gr8runs${name && "/" + name}`;
 const get = async (url) => { const r = await fetch(url); return r.ok ? r.json() : null; };
@@ -40,6 +42,8 @@ const refs = (run?.spec.policy.credentials || []).map((c) => c.secretRef.name).s
 check(JSON.stringify(refs) === JSON.stringify([`${name}-claude-oauth-token`, `${name}-git-github.com`]),
       `and its credentials by Secret (${refs.join(" ")})`);
 check(!JSON.stringify(run).includes("REAL"), "the Gr8Run holds no token");
+check(it.warnings.some((w) => w.includes("anthropic-api-key") && w.includes("subscriptions only")),
+      "an API key gets no stand-in, and the log says why");
 check(it.fake.stats()["other PATCH"] === undefined && it.fake.stats()["other POST"] === undefined,
       "the GUI writes no ClusterNetworkPolicy or SecurityProfile");
 
@@ -51,6 +55,7 @@ check(env.CLAUDE_CODE_OAUTH_TOKEN === published.CLAUDE_CODE_OAUTH_TOKEN && env.C
       "the Pod holds the Claude stand-in gr8s published");
 check(env.GIT_TOKEN === published.GIT_TOKEN && env.GH_TOKEN === env.GIT_TOKEN, "and git's, for gh too");
 check(!JSON.stringify(pod).includes("REAL"), "and no real token");
+check(!("ANTHROPIC_API_KEY" in env), "and no API key's variable");
 check(agent.command.slice(0, 5).join(" ") === "/opt/gr8/gr8 --in-pod --cwd /home/agent --" &&
       agent.command.at(-1) === "claude", `its agent runs under gr8 (${agent.command.join(" ")})`);
 check(pod.spec.volumes.find((v) => v.name === "gr8")?.image?.reference === GR8 &&

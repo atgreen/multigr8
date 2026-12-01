@@ -279,6 +279,18 @@
   ;; None asked for: ready at once, with nothing to add.
   (is (eq t (nth-value 1 (multigr8::gr8run-stand-in-env (multigr8::obj "spec" (multigr8::obj)))))))
 
+;; Subscriptions only (multigr8-qkz): an API key in the credentials Secret gets no
+;; stand-in, and the GUI says so once.
+(test subscriptions-only
+  (is (equal '("claude-oauth-token")
+             (mapcar #'multigr8::credential-kind-key multigr8::*credential-kinds*)))
+  (let ((multigr8::*warned-refused-credentials* '())
+        (tokens (make-hash-table :test 'equal)))
+    (setf (gethash "anthropic-api-key" tokens) "sk-ant-api03-x"
+          (gethash "claude-oauth-token" tokens) "sk-ant-oat01-x")
+    (is (equal '("anthropic-api-key") (multigr8::warn-refused-credentials tokens)))
+    (is (null (multigr8::warn-refused-credentials tokens)))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))

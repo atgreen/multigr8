@@ -64,8 +64,10 @@ address you will open, and expose the GUI on a private network only; see
 `deploy/gateway.yaml.example`. It hands out terminals.
 
 Credential keys: `claude-oauth-token` (a long-lived token from
-`claude setup-token`), `anthropic-api-key`, `openai-api-key`, and
-`git-HOST` for each git host. A GitHub token is narrowed to the session's own
+`claude setup-token`) and `git-HOST` for each git host. Agents run on
+subscriptions only: API keys (`anthropic-api-key`, `openai-api-key`) are
+ignored, with a warning in the GUI's log. Spend is the agent's own estimate at
+API prices, not a bill. A GitHub token is narrowed to the session's own
 repository by path. Use logins for multigr8 that your laptop's gr8 doesn't
 share: a refresh in one place retires the other's refresh token.
 
