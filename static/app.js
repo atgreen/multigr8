@@ -270,7 +270,7 @@ function summaryLine(summary) {
 function reviewCard(s) {
   const element = el("article", {class: "card review-card", tabindex: "0", "data-name": s.name},
     el("header", {class: "card-head"}), el("p", {class: "card-why summary"}), el("ul", {class: "card-files"}),
-    el("div", {class: "card-actions"}));
+    el("p", {class: "card-checks"}), el("pre", {class: "card-screen check-output"}), el("div", {class: "card-actions"}));
   const run = async (method, path, body, done, after) => {
     try {
       const result = await api(method, `/api/sessions/${encodeURIComponent(s.name)}${path}`, body);
@@ -281,6 +281,10 @@ function reviewCard(s) {
   const button = (label, onclick, cls = "") => el("button", {class: cls, "data-act": label.toLowerCase(), onclick}, label);
   element.querySelector(".card-actions").append(
     button("Diff", () => showReview(s.name)),
+    button("Run checks", async () => {
+      await run("POST", "/check", null, null);
+      showChecks(s.name, element, true);
+    }),
     button("Push", () => run("POST", "/push", null, (r) => r.ok ? `Pushed ${titleOf(s)}` : `Push failed: ${r.output}`), "primary"),
     button("Send back", () => {
       const notes = prompt(`Notes for ${titleOf(s)}; it goes back to work on them:`);
@@ -291,6 +295,21 @@ function reviewCard(s) {
     }, "danger"),
     button("Open", () => openInPane(s.name)));
   return {element, key: null};
+}
+
+// A review card's checks (multigr8-5co.2): the repository's own and GitHub's; while
+// the own one runs, asked again every two seconds.
+async function showChecks(name, element, follow = false) {
+  const mark = {passed: "✓ passed", failed: "✗ failed", pending: "… pending", running: "… running", none: "none"};
+  try {
+    const checks = await api("GET", `/api/sessions/${encodeURIComponent(name)}/checks`);
+    $(".card-checks", element).textContent =
+      `Checks: own ${mark[checks.local.status] || checks.local.status} · GitHub ${mark[checks.github.status] || checks.github.status}`;
+    $(".card-checks", element).dataset.local = checks.local.status;
+    const output = checks.local.status === "failed" ? (checks.local.output || "").split("\n").slice(-12).join("\n") : "";
+    $(".check-output", element).textContent = output;
+    if (follow && checks.local.status === "running" && element.isConnected) setTimeout(() => showChecks(name, element, true), 2000);
+  } catch (error) { $(".card-checks", element).textContent = `Checks: ${error.message}`; }
 }
 
 function renderReview() {
@@ -312,6 +331,7 @@ function renderReview() {
     if (card.key !== key) {
       card.key = key;
       $(".summary", card.element).textContent = summaryLine(null);
+      showChecks(s.name, card.element);
       api("GET", `/api/sessions/${encodeURIComponent(s.name)}/summary`).then((summary) => {
         $(".summary", card.element).textContent = summaryLine(summary);
         $(".card-files", card.element).replaceChildren(...summary.files.slice(0, 8).map((f) =>

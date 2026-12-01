@@ -463,6 +463,26 @@
     (is (eq nil (multigr8::jget summary "pushed")))
     (is (= 0 (length (multigr8::jget summary "files"))))))
 
+(test checks
+  ;; The repository's own check, from the check script's output (multigr8-5co.2).
+  (multiple-value-bind (status output) (multigr8::parse-check-output (format nil "running...~%3 tests failed~%@@exit 1~%"))
+    (is (string= "failed" status))
+    (is (string= (format nil "running...~%3 tests failed") output)))
+  (is (string= "passed" (multigr8::parse-check-output (format nil "ok~%@@exit 0~%"))))
+  (is (string= "none" (multigr8::parse-check-output (format nil "@@none~%"))))
+  ;; GitHub's, from the combined status and the check runs of the pushed head.
+  (flet ((verdict (status runs) (multigr8::github-verdict (multigr8::parse-json status) (multigr8::parse-json runs))))
+    (is (string= "passed" (verdict "{\"state\":\"success\",\"total_count\":1}"
+                                   "{\"check_runs\":[{\"status\":\"completed\",\"conclusion\":\"success\"}]}")))
+    (is (string= "failed" (verdict "{\"state\":\"success\",\"total_count\":1}"
+                                   "{\"check_runs\":[{\"status\":\"completed\",\"conclusion\":\"failure\"}]}")))
+    (is (string= "pending" (verdict "{\"state\":\"pending\",\"total_count\":0}"
+                                    "{\"check_runs\":[{\"status\":\"in_progress\",\"conclusion\":null}]}")))
+    (is (string= "failed" (verdict "{\"state\":\"failure\",\"total_count\":2}" "{\"check_runs\":[]}")))
+    (is (string= "none" (verdict "{\"state\":\"pending\",\"total_count\":0}" "{\"check_runs\":[]}")))
+    (is (string= "passed" (verdict "{\"state\":\"pending\",\"total_count\":0}"
+                                   "{\"check_runs\":[{\"status\":\"completed\",\"conclusion\":\"skipped\"},{\"status\":\"completed\",\"conclusion\":\"success\"}]}")))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

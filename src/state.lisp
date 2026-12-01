@@ -25,7 +25,9 @@
   ;; When its state last changed, as browsers saw it: the inbox's order.
   (since nil)
   ;; What it changed (SESSION-SUMMARY), and the state that was for.
-  (summary-cache nil) (summary-key nil))
+  (summary-cache nil) (summary-key nil)
+  ;; Its own check's last result (RUN-CHECK).
+  (check nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
