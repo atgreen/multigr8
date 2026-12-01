@@ -562,6 +562,7 @@ async function paneAction(pane, action) {
     }
     if (action === "review") await showReview(name);
     if (action === "network") await showNetwork(name);
+    if (action === "timeline") await showTimeline(name);
   } catch (error) { toast(error.message, "error"); }
 }
 
@@ -744,6 +745,23 @@ async function showReview(name) {
     el("h3", {}, "Changes"),
     review.patch && review.patch.trim() ? diffView(review.patch) : el("p", {class: "muted"}, "No changes."),
   ], [push]);
+}
+
+// A session's timeline: its states, tool calls, hook reports, approvals and network
+// flows, in order, newest at the bottom (multigr8-3wz.3).
+async function showTimeline(name) {
+  const title = `Timeline · ${titleOf(app.sessions.get(name) || {name})}`;
+  openDrawer(title, el("p", {}, "Loading…"));
+  const events = await api("GET", `/api/sessions/${encodeURIComponent(name)}/timeline`);
+  if (!events.length) { openDrawer(title, el("p", {class: "muted"}, "Nothing has happened yet.")); return; }
+  const time = (iso) => (iso || "").replace(/^\d{4}-\d\d-\d\dT/, "").replace(/(\.\d+)?Z$/, "");
+  openDrawer(title, el("ol", {class: "timeline"},
+    ...events.map((e) => el("li", {class: `timeline-${e.kind}`},
+      el("time", {datetime: e.time}, time(e.time)),
+      el("span", {class: "timeline-kind"}, e.kind),
+      el("span", {class: "timeline-text"}, e.text)))));
+  const list = $("#drawer-body .timeline");
+  if (list) list.lastElementChild?.scrollIntoView({block: "end"});
 }
 
 async function showNetwork(name) {

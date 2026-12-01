@@ -100,6 +100,14 @@ button.danger { color: var(--danger); }
 .session-meta, .session-note { grid-column: 2; color: var(--muted); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-note { color: var(--needs); }
+.timeline { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.timeline li { display: grid; grid-template-columns: 64px 72px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.timeline time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.timeline-kind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding-top: 1px; }
+.timeline-text { overflow-wrap: anywhere; }
+.timeline-tool .timeline-text { font-family: ui-monospace, monospace; font-size: 12px; }
+.timeline-state .timeline-text, .timeline-approval .timeline-text { font-weight: 600; }
+.timeline-approval .timeline-text { color: var(--needs); }
 .peek { position: fixed; z-index: 20; width: 600px; max-height: 360px; overflow: hidden; pointer-events: none;
   background: var(--term); color: #e6e6e6; border: 1px solid var(--line); border-radius: 8px; padding: 8px;
   box-shadow: 0 8px 24px rgb(0 0 0 / .25); }

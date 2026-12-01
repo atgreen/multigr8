@@ -197,6 +197,8 @@ configured one, or names the host it was sent to."
          (respond-json request (session-review (known-session (third parts)))))
         ((route "POST" "api" "sessions" '* "push")
          (respond-json request (push-branch (known-session (third parts)))))
+        ((route "GET" "api" "sessions" '* "timeline")
+         (respond-json request (session-timeline (known-session (third parts)))))
         ((route "GET" "api" "sessions" '* "screen")
          (let ((record (session-record (known-session (third parts)))))
            (respond-json request (obj "text" (or (session-screen record) "")

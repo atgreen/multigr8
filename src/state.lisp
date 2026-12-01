@@ -19,7 +19,9 @@
   ;; of an agent without tool hooks (multigr8-3wz.2).
   (screen nil) (screen-time nil) (last-line nil)
   ;; Its recent screens, as (hash . time), newest first: a loop shows as the same few.
-  (screen-history '()))
+  (screen-history '())
+  ;; What happened, as (time kind text), newest first (multigr8-3wz.3).
+  (events '()))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -204,6 +206,29 @@ call or state report. A session nothing was heard from isn't judged."
       (bt:condition-wait (subscriber-ready s) (subscriber-lock s) :timeout timeout))
     (pop (subscriber-queue s))))
 
+(defparameter +timeline-limit+ 200 "How many events a session's timeline keeps.")
+
+(defun timeline-add (record kind text)
+  "Note on RECORD's timeline that KIND happened, described by TEXT."
+  (with-state
+    (let ((events (cons (list (get-universal-time) kind text) (session-events record))))
+      (setf (session-events record) (subseq events 0 (min (length events) +timeline-limit+))))))
+
+(defun session-timeline (name)
+  "Session NAME's timeline, oldest first: its own events, and its network flows from
+the history store, each as {time, kind, text}."
+  (let* ((record (session-record name))
+         (own (and record (mapcar (lambda (event)
+                                    (destructuring-bind (time kind text) event
+                                      (obj "time" (iso-time time) "kind" kind "text" text)))
+                                  (reverse (with-state (session-events record))))))
+         (flows (map 'list (lambda (flow)
+                             (obj "time" (or (jget flow "time") "") "kind" "network"
+                                  "text" (format nil "~@[~A ~]~A" (jget flow "verdict")
+                                                 (or (jget flow "host") (jget flow "address") ""))))
+                     (session-history name))))
+    (coerce (stable-sort (append own (reverse flows)) #'string< :key (lambda (e) (jget e "time"))) 'vector)))
+
 (defvar *dirty-missions* '())
 (defvar *dirty-missions-lock* (bt:make-lock "dirty missions"))
 
@@ -218,6 +243,10 @@ call or state report. A session nothing was heard from isn't judged."
 (defun changed (record &optional previous-state)
   "Tell browsers about RECORD, and notify when it newly needs you or finished."
   (let ((json (session-json record)))
+    (let ((was (session-published record))
+          (now (jget json "state")))
+      (when (and was (not (equal was now)))
+        (timeline-add record "state" (format nil "~A → ~A" was now))))
     (publish "session" json)
     (mark-mission-dirty (jget json "mission"))
     (let ((state (jget json "state")))
@@ -279,6 +308,8 @@ call or state report. A session nothing was heard from isn't judged."
   "Session NAME's agent reports STATE."
   (unless (member state +hook-states+ :test #'equal)
     (bad-request "unknown state ~S" state))
+  (let ((record (session-record name)))
+    (when record (timeline-add record "hook" (format nil "~A~@[: ~A~]" state detail))))
   (updating (record name)
     (setf (session-hook-state record) state
           (session-hook-detail record) detail
@@ -343,6 +374,7 @@ written to the cluster."
     (when (and line record)
       (with-state (setf (session-doing record) line
                         (session-doing-time record) (get-universal-time)))
+      (timeline-add record "tool" line)
       (publish-soon record))))
 
 (defparameter +screen-lines+ 60 "How many of a screen's last lines the GUI keeps.")
@@ -409,6 +441,7 @@ non-empty line, telling browsers when that line changed, at most once a second."
         (let ((host (string-downcase (flow-host flow))))
           (updating (record name)
             (unless (assoc host (session-approvals record) :test #'string=)
+              (timeline-add record "approval" (format nil "wants ~A" host))
               (setf (session-approvals record)
                     (append (session-approvals record) (list (cons host (get-universal-time))))))))))))
 

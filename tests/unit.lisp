@@ -406,6 +406,29 @@
         (multigr8::record-screen "s-x" "tests passed")
         (is (< (multigr8::session-screen-time record) (- (get-universal-time) 800)))))))
 
+(test timelines
+  ;; One time-ordered list per session (multigr8-3wz.3).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (record (record :hook "working")))
+      (setf (gethash "s-x" multigr8::*sessions*) record)
+      (multigr8::changed record)
+      (multigr8::record-doing "s-x" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"make\"}}")
+      (multigr8::record-hook "s-x" "needs-input" "Claude needs your permission to use Bash")
+      (let* ((timeline (coerce (multigr8::session-timeline "s-x") 'list))
+             (kinds (mapcar (lambda (e) (multigr8::jget e "kind")) timeline))
+             (texts (mapcar (lambda (e) (multigr8::jget e "text")) timeline)))
+        (is (equal '("tool" "hook" "state") kinds))
+        (is (string= "$ make" (first texts)))
+        (is (search "needs-input" (second texts)))
+        (is (string= "working → needs-you" (third texts)))
+        (is (every (lambda (e) (stringp (multigr8::jget e "time"))) timeline)))
+      ;; Capped, newest kept.
+      (dotimes (i 300)
+        (multigr8::timeline-add record "tool" (format nil "step ~D" i)))
+      (is (<= (length (multigr8::session-events record)) multigr8::+timeline-limit+))
+      (is (string= "step 299" (multigr8::jget (aref (multigr8::session-timeline "s-x") (1- (length (multigr8::session-timeline "s-x")))) "text"))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

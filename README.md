@@ -152,6 +152,7 @@ node tests/views.mjs                                 # tags and saved views
 node tests/live-lines.mjs                            # what each agent is doing, on its tile
 node tests/screens.mjs                               # screens pushed from the Pod, on hover
 node tests/stuck.mjs                                 # a session that stops moving shows as stuck
+node tests/timeline.mjs                              # what happened, in order, beside the terminal
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
