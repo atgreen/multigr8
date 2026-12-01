@@ -286,6 +286,10 @@ function reviewCard(s) {
       showChecks(s.name, element, true);
     }),
     button("Push", () => run("POST", "/push", null, (r) => r.ok ? `Pushed ${titleOf(s)}` : `Push failed: ${r.output}`), "primary"),
+    button("Open PR", () => run("POST", "/pr", null, (r) => `Opened pull request #${r.number}`)),
+    button("Merge", () => {
+      if (confirm(`Squash-merge ${titleOf(s)}'s pull request?`)) run("POST", "/merge", null, `Merged ${titleOf(s)}`);
+    }),
     button("Send back", () => {
       const notes = prompt(`Notes for ${titleOf(s)}; it goes back to work on them:`);
       if (notes && notes.trim()) run("POST", "/input", {text: notes.trim(), enter: true}, `Sent ${titleOf(s)} back`);
@@ -326,7 +330,11 @@ function renderReview() {
     $(".card-head", card.element).replaceChildren(
       el("span", {class: `badge ${s.state}`}, stateLabels[s.state]),
       el("span", {class: "card-title"}, titleOf(s)),
-      el("span", {class: "card-meta"}, [s.mission, s.project, `finished ${waited(s)} ago`].filter(Boolean).join(" · ")));
+      el("span", {class: "card-meta"}, [s.mission, s.project, `finished ${waited(s)} ago`].filter(Boolean).join(" · ")),
+      ...(s.pr ? [el("a", {class: "card-pr", href: s.pr, target: "_blank", rel: "noopener"}, "pull request")] : []));
+    // Open PR until there is one; Merge once there is.
+    card.element.querySelector('[data-act="open pr"]').hidden = !!s.pr;
+    card.element.querySelector('[data-act="merge"]').hidden = !s.pr;
     const key = `${s.state}|${s.since}`;
     if (card.key !== key) {
       card.key = key;

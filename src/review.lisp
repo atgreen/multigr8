@@ -166,13 +166,28 @@ none if there is nothing."
            "passed")
           (t "none"))))
 
-(defun github-get (path token)
-  (multiple-value-bind (status headers body)
-      (http-request "GET" (format nil "https://api.github.com~A" path)
+(defun github-api () (or (uiop:getenv "MULTIGR8_GITHUB_API") "https://api.github.com"))
+
+(defun github-token ()
+  "The operator's GitHub token: MULTIGR8_GITHUB_TOKEN, or git-github.com in the
+credentials Secret; NIL without one. Sessions never hold it."
+  (or (let ((token (uiop:getenv "MULTIGR8_GITHUB_TOKEN"))) (and token (plusp (length token)) token))
+      (ignore-errors (gethash "git-github.com" (read-credentials)))))
+
+(defun github-call (method path token &optional body)
+  "Call GitHub's API: (values status parsed-body)."
+  (multiple-value-bind (status headers response)
+      (http-request method (format nil "~A~A" (github-api) path)
                     :headers (append '(("Accept" . "application/vnd.github+json") ("User-Agent" . "multigr8"))
-                                     (and token `(("Authorization" . ,(format nil "Bearer ~A" token))))))
+                                     (and body '(("Content-Type" . "application/json")))
+                                     (and token `(("Authorization" . ,(format nil "Bearer ~A" token)))))
+                    :body (and body (to-json body)))
     (declare (ignore headers))
-    (and (= status 200) (parse-json (from-utf8 body)))))
+    (values status (and (plusp (length response)) (ignore-errors (parse-json (from-utf8 response)))))))
+
+(defun github-get (path token)
+  (multiple-value-bind (status body) (github-call "GET" path token)
+    (and (= status 200) body)))
 
 (defun github-checks (name)
   "GitHub's verdict on session NAME's pushed head, or none when it isn't pushed to GitHub."
@@ -181,13 +196,76 @@ none if there is nothing."
          (repo (github-repo-path (jget (claim-spec (session-claim record)) "repo")))
          (head (and summary (jget summary "head"))))
     (if (and repo head (jget summary "pushed"))
-        (let ((token (ignore-errors (gethash "git-github.com" (read-credentials)))))
+        (let ((token (github-token)))
           (handler-case
               (obj "status" (github-verdict (or (github-get (format nil "/repos/~A/commits/~A/status" repo head) token) (obj))
                                             (or (github-get (format nil "/repos/~A/commits/~A/check-runs" repo head) token) (obj)))
                    "head" head)
             (error (e) (obj "status" "unknown" "output" (princ-to-string e)))))
         (obj "status" "none"))))
+
+(defun pr-request (title head base brief summary)
+  "GitHub's request for a pull request of HEAD into BASE: TITLE, and a body of the
+session's BRIEF and the files its SUMMARY lists."
+  (obj "title" title "head" head "base" base
+       "body" (format nil "~A~%~%Changed:~%~{- `~A`~%~}~%Made by a multigr8 session."
+                      (or brief "")
+                      (map 'list (lambda (file) (jget file "path")) (jget summary "files")))))
+
+(defun merge-request () (obj "merge_method" "squash"))
+
+(defun checks-allow-merge-p (checks)
+  "True when CHECKS let a pull request merge: GitHub's passed, and the session's own
+didn't fail and isn't still running."
+  (and (equal "passed" (jget checks "github" "status"))
+       (not (member (jget checks "local" "status") '("failed" "running") :test #'equal))))
+
+(defun session-github (name)
+  "Session NAME's GitHub repository (OWNER/NAME) and the operator's token; BAD-REQUEST
+without either."
+  (let* ((record (or (session-record name) (bad-request "no session ~A" name)))
+         (repo (or (github-repo-path (jget (claim-spec (session-claim record)) "repo"))
+                   (bad-request "~A isn't from a GitHub repository" name)))
+         (token (or (github-token)
+                    (bad-request "no GitHub token: set git-github.com in the credentials Secret"))))
+    (values repo token record)))
+
+(defun open-pr (name)
+  "Open a pull request of session NAME's pushed branch; its number and URL, kept on
+the session's claim."
+  (multiple-value-bind (repo token record) (session-github name)
+    (let* ((summary (session-summary name))
+           (spec (claim-spec (session-claim record))))
+      (unless (and (jget summary "pushed") (eql 0 (jget summary "unpushed")))
+        (bad-request "push ~A's branch first" name))
+      (let ((base (or (let ((base (jget spec "base"))) (and (plusp (length base)) base))
+                      (jget (github-get (format nil "/repos/~A" repo) token) "default_branch")
+                      "main")))
+        (multiple-value-bind (status body)
+            (github-call "POST" (format nil "/repos/~A/pulls" repo) token
+                         (pr-request (let ((title (jget spec "title"))) (if (plusp (length title)) title (jget summary "branch")))
+                                     (jget summary "branch") base (jget spec "prompt") summary))
+          (unless (= status 201)
+            (bad-request "GitHub refused the pull request (~D): ~A" status (or (jget body "message") "")))
+          (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                            (obj "metadata" (obj "annotations" (obj (note "pr") (jget body "html_url")
+                                                                    (note "pr-number") (princ-to-string (jget body "number"))))))
+          (obj "number" (jget body "number") "url" (jget body "html_url")))))))
+
+(defun merge-pr (name)
+  "Squash-merge session NAME's pull request, when its checks allow it."
+  (multiple-value-bind (repo token record) (session-github name)
+    (let ((number (or (annotation (session-claim record) (note "pr-number"))
+                      (bad-request "open a pull request for ~A first" name)))
+          (checks (session-checks name)))
+      (unless (checks-allow-merge-p checks)
+        (bad-request "checks haven't passed: own ~A, GitHub ~A"
+                     (jget checks "local" "status") (jget checks "github" "status")))
+      (multiple-value-bind (status body)
+          (github-call "PUT" (format nil "/repos/~A/pulls/~A/merge" repo number) token (merge-request))
+        (unless (= status 200)
+          (bad-request "GitHub refused the merge (~D): ~A" status (or (jget body "message") "")))
+        (obj "merged" t "sha" (or (jget body "sha") :null))))))
 
 (defun session-checks (name)
   "Session NAME's checks: its own (RUN-CHECK) and GitHub's."

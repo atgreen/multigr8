@@ -160,6 +160,7 @@ call or state report. A session nothing was heard from isn't judged."
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)
          "since" (if (session-since record) (iso-time (session-since record)) :null)
+         "pr" (or (and claim (let ((pr (annotation claim (note "pr")))) (and pr (plusp (length pr)) pr))) :null)
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)

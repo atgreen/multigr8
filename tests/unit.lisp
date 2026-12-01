@@ -483,6 +483,24 @@
     (is (string= "passed" (verdict "{\"state\":\"pending\",\"total_count\":0}"
                                    "{\"check_runs\":[{\"status\":\"completed\",\"conclusion\":\"skipped\"},{\"status\":\"completed\",\"conclusion\":\"success\"}]}")))))
 
+(test pull-requests
+  ;; What the GUI asks GitHub for (multigr8-5co.3).
+  (let ((request (multigr8::pr-request "Fix the raft flake" "multigr8/fix-raft" "main"
+                                       "Find why the election test flakes."
+                                       (multigr8::parse-summary (format nil "branch multigr8/fix-raft~%commits 2~%upstream 0~%file 10	2	src/raft.lisp~%")))))
+    (is (string= "Fix the raft flake" (multigr8::jget request "title")))
+    (is (string= "multigr8/fix-raft" (multigr8::jget request "head")))
+    (is (string= "main" (multigr8::jget request "base")))
+    (is (search "Find why the election test flakes." (multigr8::jget request "body")))
+    (is (search "src/raft.lisp" (multigr8::jget request "body"))))
+  (is (string= "squash" (multigr8::jget (multigr8::merge-request) "merge_method")))
+  ;; Merging waits for checks that passed: GitHub's, and the session's own unless never run.
+  (is (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "passed") "github" (multigr8::obj "status" "passed"))))
+  (is (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "not run") "github" (multigr8::obj "status" "passed"))))
+  (is (not (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "failed") "github" (multigr8::obj "status" "passed")))))
+  (is (not (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "passed") "github" (multigr8::obj "status" "pending")))))
+  (is (not (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "none") "github" (multigr8::obj "status" "none"))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
