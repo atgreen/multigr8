@@ -317,6 +317,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         object.metadata.generation = 1;
         if (resource === "pods") {
           object.status = pod(objectName).status;
+          // As a node reports it: the agent's image by digest.
+          const agent = (object.spec.containers || []).find((c) => c.name === "agent");
+          if (agent) object.status.containerStatuses = [{name: "agent", ready: true, state: {running: {}},
+            imageID: `${agent.image.replace(/[:@].*$/, "")}@sha256:${crypto.createHash("sha256").update(agent.image).digest("hex")}`}];
           // A fork's copier finishes at once.
           if (object.metadata.labels?.["multigr8.gr8s.io/fork-of"]) object.status = {phase: "Succeeded"};
           if (nodes) object.spec.nodeName = nodes[0].name;

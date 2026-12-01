@@ -41,17 +41,48 @@ if [ -n "${MULTIGR8_LOGIN_FILE:-}" ] && [ -n "${MULTIGR8_LOGIN_PATH:-}" ]; then
   fi
 fi
 
+# Its project's namespace (multigr8-kdw.2): kubectl reaches it through gr8s, which
+# puts the project ServiceAccount's token on the requests; the Pod holds a placeholder.
+if [ -n "${MULTIGR8_KUBE_NAMESPACE:-}" ]; then
+  mkdir -p "$home/.kube"
+  (umask 077 && cat > "$home/.kube/config" <<KUBECONFIG
+apiVersion: v1
+kind: Config
+clusters:
+- name: project
+  cluster:
+    server: https://kubernetes.gr8s.internal
+    certificate-authority: /run/multigr8/trust/egress-ca.pem
+users:
+- name: agent
+  user:
+    token: gr8s-injected
+contexts:
+- name: project
+  context:
+    cluster: project
+    user: agent
+    namespace: $MULTIGR8_KUBE_NAMESPACE
+current-context: project
+KUBECONFIG
+)
+  project_context="
+- Containers and Kubernetes: this session's project has its own namespace, $MULTIGR8_KUBE_NAMESPACE, on the user's gr8s cluster, shared with the project's other sessions. Whenever you need a container (a database or other service to test against, a tool that ships only as an image), run it there with kubectl: kubectl run, kubectl create, or a Pod, Deployment, Job or Service manifest. KUBECONFIG is already set and its namespace is this one, so leave out -n and don't write namespace: default into manifests. Reach a Service from here as SERVICE.$MULTIGR8_KUBE_NAMESPACE.svc.cluster.local. Pods there must run as non-root (Pod Security restricted) and share the project's quota. Label what you make with app.kubernetes.io/part-of=$MULTIGR8_SESSION so it can be cleaned up after you. You can't see or change anything else on the cluster. If kubectl isn't installed, install it into ~/.local/bin."
+fi
+context="${GR8_AGENT_CONTEXT:-}${project_context:-}"
+
 # Under gr8 --in-pod (multigr8-1uy.7), gr8 says what its sandbox allows in
-# GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself.
+# GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself, with
+# its project's namespace after it.
 flags=
-if [ -n "${GR8_AGENT_CONTEXT:-}" ]; then
+if [ -n "$context" ]; then
   case $agent in
     claude)
-      printf '%s' "$GR8_AGENT_CONTEXT" > "$state/gr8-context"
+      printf '%s' "$context" > "$state/gr8-context"
       flags=" --append-system-prompt \"\$(cat '$state/gr8-context')\"" ;;
     codex)
       # A TOML basic string: \ and " escaped, lines joined by \n.
-      printf '%s' "$GR8_AGENT_CONTEXT" | sed 's/\\/\\\\/g; s/"/\\"/g' |
+      printf '%s' "$context" | sed 's/\\/\\\\/g; s/"/\\"/g' |
         awk 'BEGIN { printf "developer_instructions=\"" } NR > 1 { printf "\\n" } { printf "%s", $0 } END { printf "\"" }' \
         > "$state/gr8-context.toml"
       flags=" -c \"\$(cat '$state/gr8-context.toml')\"" ;;

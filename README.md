@@ -68,7 +68,12 @@ in the palette makes one without). Each project owns a namespace, `mg8-NAME`, wi
 Pod Security `restricted`, a quota and a NetworkPolicy keeping it to itself and the
 sessions, and a ServiceAccount, `agent`, bound to the ClusterRole
 `multigr8-project-agent`: workloads, no RBAC, no reading Secrets. Sessions stay in
-the sessions' namespace. *Archive* stops a project's sessions and scales its
+the sessions' namespace, and act in their project's as its ServiceAccount: with gr8s
+egress, each session's Gr8Run names the namespace, which grants it
+(`gr8.gr8s.io/gr8runs-from`), gr8s puts the account's token on the session's requests
+to `kubernetes.gr8s.internal`, and the session's kubeconfig holds only a placeholder.
+Every session starts from an image: the one New session names, else its project's
+default, else the GUI's; its claim keeps the digest it ran. *Archive* stops a project's sessions and scales its
 workloads to zero; *Delete* lists what is in the namespace, then removes it.
 
 **Log in once.** With gr8s egress, choose *Log in to claude once* (or codex) in the
@@ -208,6 +213,8 @@ node tests/gr8run.mjs                                # sessions under gr8: a Gr8
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
 node tests/projects.mjs                              # the first session on a repo makes its project and namespace; archive, delete; 100 sessions, 17 projects
+node tests/images.mjs                                # sessions start from the dialog's image, else the project's default, else the GUI's; the digest is kept
+node tests/settings.mjs                              # the gear: credentials, logins and passkeys without the palette; fits a phone
 node tests/credentials.mjs                           # set a GitHub token in the browser once; it never comes back; sessions get a stand-in
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```

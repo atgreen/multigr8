@@ -8,11 +8,11 @@
 (defparameter +templates-config-map+ "multigr8-templates")
 
 (defparameter +session-template-fields+
-  '("agent" "repo" "base" "title" "prompt" "hosts" "size"))
+  '("agent" "repo" "base" "title" "prompt" "hosts" "size" "image"))
 
 (defparameter +mission-template-fields+
   '("brief" "strategy" "items" "n" "agent" "repo" "base" "hosts" "size"
-    "priority" "maxRunning" "parallel" "usageCeiling" "schedule"))
+    "priority" "maxRunning" "parallel" "usageCeiling" "schedule" "image"))
 
 (defun keep-fields (spec fields)
   (let ((kept (obj)))

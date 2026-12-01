@@ -106,6 +106,7 @@ spec:
                 parallel: {type: integer, minimum: 1, maximum: 50, description: "For backlog: how many work at once"}
                 schedule: {type: string, description: "Cron, five fields in UTC: run the mission again at each"}
                 usageCeiling: {type: integer, minimum: 1, maximum: 100, description: "Its sessions wait to start while the subscription's 5-hour usage is at or above this percent"}
+                image: {type: string, description: "The image its sessions start from, else its project's default"}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

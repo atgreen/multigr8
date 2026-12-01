@@ -169,6 +169,9 @@ when given."
          "size" (jget spec "size") "startAt" (jget spec "startAt")
          "agentSession" (jget spec "agentSession")
          "mission" (let ((mission (jget spec "mission"))) (if (plusp (length mission)) mission :null))
+         ;; What it starts from, and what it ran by digest (multigr8-kdw.4).
+         "image" (session-image spec)
+         "imageDigest" (or (and claim (annotation claim (note "image-digest"))) :null)
          ;; The agent it logs in once for everyone (multigr8-dfw).
          "login" (let ((login (jget spec "login"))) (if (plusp (length (or login ""))) login :null))
          "project" (or (repo-project (jget spec "repo")) :null)
@@ -326,7 +329,20 @@ the history store, each as {time, kind, text}."
               (when-let (state (annotation pod (note "state")))
                 (unless (session-hook-state record)
                   (setf (session-hook-state record) state
-                        (session-hook-detail record) (annotation pod (note "state-detail")))))))))))
+                        (session-hook-detail record) (annotation pod (note "state-detail"))))))))
+        (unless (string= type "DELETED") (note-image-digest name pod)))))
+
+(defun note-image-digest (name pod)
+  "Keep on session NAME's claim the image, by digest, its Pod runs (multigr8-kdw.4), when
+it is new: what the session ran, whatever the tag later points at."
+  (let ((digest (pod-image-digest pod))
+        (claim (with-state (let ((record (session-record name))) (and record (session-claim record))))))
+    (when (and digest claim (not (equal digest (annotation claim (note "image-digest")))))
+      ;; Seen at once, so the next event doesn't write it again.
+      (with-state (setf (gethash (note "image-digest") (object-annotations claim)) digest))
+      (ignore-errors
+       (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                         (obj "metadata" (obj "annotations" (obj (note "image-digest") digest))))))))
 
 (defun reset-kind (kind items)
   "After a relist, forget objects of KIND (:claim or :pod) that are gone."

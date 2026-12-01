@@ -110,6 +110,7 @@ stamp in their names and titles."
                              "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
                              "branch" "" "title" (truncate-string title 200) "prompt" prompt
                              "hosts" (or (jget spec "hosts") #()) "size" (or (jget spec "size") "")
+                             "image" (or (jget spec "image") "")
                              "startAt" "" "mission" mission))))
       (let ((strategy (or (jget spec "strategy") "solo")))
         (cond ((equal strategy "parallel")
@@ -509,7 +510,7 @@ What each of its sessions runs with is checked as a session's is."
     (when (equal strategy "bestOf")
       (let ((n (jget spec "n")))
         (unless (and (integerp n) (<= 1 n 20)) (bad-request "best of n needs n from 1 to 20"))))
-    (validate-spec (obj "agent" (jget spec "agent") "repo" (or (jget spec "repo") "")
+    (validate-spec (obj "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "image" (jget spec "image")
                         "hosts" (or (jget spec "hosts") #()) "size" (jget spec "size")))
     spec))
 
@@ -526,6 +527,7 @@ What each of its sessions runs with is checked as a session's is."
                    "schedule" (let ((s (jget spec "schedule"))) (if (plusp (length (or s ""))) s :omit))
                    "parallel" (if (equal (jget spec "strategy") "backlog") (or (jget spec "parallel") 2) :omit)
                    "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
+                   "image" (let ((image (jget spec "image"))) (if (plusp (length (or image ""))) image :omit))
                    "hosts" (or (jget spec "hosts") #())
                    "size" (let ((size (jget spec "size"))) (if (member size '(nil "" "standard") :test #'equal) "" size)))))
 

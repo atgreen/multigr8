@@ -42,6 +42,11 @@ const refs = (run?.spec.policy.credentials || []).map((c) => c.secretRef.name).s
 check(JSON.stringify(refs) === JSON.stringify([`${name}-claude-oauth-token`, `${name}-git-github.com`]),
       `and its credentials by Secret (${refs.join(" ")})`);
 check(!JSON.stringify(run).includes("REAL"), "the Gr8Run holds no token");
+// Its project's namespace, as the project's ServiceAccount (multigr8-kdw.2).
+check(run?.spec.cluster?.namespace === "mg8-atgreen-gr8" && run.spec.cluster.serviceAccount === "agent",
+      `it acts in its project's namespace as agent (${JSON.stringify(run?.spec.cluster)})`);
+check(await until(() => it.fake.other("/api/v1/namespaces/mg8-atgreen-gr8")?.metadata.annotations?.["gr8.gr8s.io/gr8runs-from"] === it.fake.namespace, 10),
+      "which grants Gr8Runs from the sessions' namespace");
 check(it.warnings.some((w) => w.includes("anthropic-api-key") && w.includes("subscriptions only")),
       "an API key gets no stand-in, and the log says why");
 check(!Object.keys(it.fake.stats()).some((k) => /clusternetworkpolicies|securityprofiles/.test(k)),
@@ -56,6 +61,9 @@ check(env.CLAUDE_CODE_OAUTH_TOKEN === published.CLAUDE_CODE_OAUTH_TOKEN && env.C
 check(env.GIT_TOKEN === published.GIT_TOKEN && env.GH_TOKEN === env.GIT_TOKEN, "and git's, for gh too");
 check(!JSON.stringify(pod).includes("REAL"), "and no real token");
 check(!("ANTHROPIC_API_KEY" in env), "and no API key's variable");
+check(env.MULTIGR8_KUBE_NAMESPACE === "mg8-atgreen-gr8" && env.KUBECONFIG === "/home/agent/.kube/config",
+      "the session is told its namespace, and kubectl where its config is");
+check(pod.spec.automountServiceAccountToken === false, "and holds no ServiceAccount token");
 check(agent.command.slice(0, 5).join(" ") === "/opt/gr8/gr8 --in-pod --cwd /home/agent --" &&
       agent.command.at(-1) === "claude", `its agent runs under gr8 (${agent.command.join(" ")})`);
 // Pod Security restricted allows no image volume, so an init container copies gr8 (multigr8-1uy.14).

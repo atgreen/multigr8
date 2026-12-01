@@ -25,11 +25,13 @@
         <button data-layout="2" title="Two panes">2</button>
         <button data-layout="4" title="Four panes">4</button>
       </div>
+      <button id="palette-button" title="Go to or do anything (Ctrl+K)">⌘K</button>
       <button id="notify-toggle" title="Browser notifications">🔔</button>
       <button id="health" title="The GUI's own health: watches, sockets, memory, refused hooks">Health</button>
       <button id="capacity" title="Nodes, what is free on them, and the sessions on each">Capacity</button>
       <button id="new-mission">New mission</button>
       <button id="new-session" class="primary">New session</button>
+      <button id="settings" class="icon-button" title="Settings: credentials, logins, passkeys" aria-label="Settings">⚙</button>
       <form method="post" action="/logout" class="logout"><button type="submit" title="Log out">⎋</button></form>
     </div>
   </header>
@@ -124,6 +126,7 @@
       <div class="row">
         <label>Agent <select name="agent" id="mission-agent"></select></label>
         <label>Size <select name="size" id="mission-size"></select></label>
+        <label title="The image its sessions start from; empty, the project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
       </div>
       <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
       <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off"></label>
@@ -148,6 +151,7 @@
       <label>Title <input name="title" placeholder="Fix the flaky raft test" autocomplete="off"></label>
       <div class="row">
         <label>Size <select name="size" id="size-select"></select></label>
+        <label title="The image the session starts from; empty, its project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
         <label>Start at <input name="startAt" id="start-at" type="datetime-local"></label>
       </div>
       <label>First prompt <textarea name="prompt" rows="5" placeholder="What should the agent do?"></textarea></label>

@@ -509,6 +509,8 @@
         (is (equal "/api/v1/namespaces/mg8-notes" ns-path))
         (is (equal "restricted" (multigr8::jget namespace "metadata" "labels" "pod-security.kubernetes.io/enforce")))
         (is (equal "notes" (multigr8::jget namespace "metadata" "labels" "multigr8.gr8s.io/project")))
+        ;; Gr8Runs from the sessions' namespace may act as its ServiceAccount (kdw.2).
+        (is (equal "agents" (multigr8::jget namespace "metadata" "annotations" "gr8.gr8s.io/gr8runs-from")))
         (is (equal "agent" (multigr8::jget sa "metadata" "name")))
         (is (equal "mg8-notes" (multigr8::jget sa "metadata" "namespace")))
         ;; The ServiceAccount's token is never mounted anywhere by default.
@@ -531,6 +533,51 @@
                                "spec")))
     (dolist (key (alexandria:hash-table-keys spec))
       (is (search (format nil "~%                ~A:" key) crd) "the CRD declares spec.~A" key))))
+
+;; Sessions act as their project's ServiceAccount (multigr8-kdw.2): through gr8s,
+;; never holding its token, and told where.
+(test sessions-act-in-their-project
+  (with-config (:egress :gr8s)
+    (let* ((spec (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b" "project" "a-b"))
+           (run (multigr8::session-gr8run "s-x" spec '("github.com") nil nil)))
+      (is (equal "mg8-a-b" (multigr8::jget run "spec" "cluster" "namespace")))
+      (is (equal "agent" (multigr8::jget run "spec" "cluster" "serviceAccount"))))
+    (is (null (multigr8::jget (multigr8::session-gr8run "s-x" (multigr8::obj "agent" "bash") nil nil nil) "spec" "cluster")))
+    (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude" "project" "a-b")))
+           (env (multigr8::jget pod "spec" "containers" 0 "env")))
+      (is (equal "mg8-a-b" (multigr8::jget (find-named "MULTIGR8_KUBE_NAMESPACE" env) "value")))
+      (is (equal "/home/agent/.kube/config" (multigr8::jget (find-named "KUBECONFIG" env) "value")))
+      ;; No token: the ServiceAccount's is never mounted, and gr8s injects it.
+      (is (eq nil (multigr8::jget pod "spec" "automountServiceAccountToken")))))
+  ;; Unfenced, there is no gr8s to inject a token: the session isn't told of one.
+  (with-config ()
+    (is (null (find-named "MULTIGR8_KUBE_NAMESPACE"
+                          (multigr8::jget (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude" "project" "a-b"))
+                                          "spec" "containers" 0 "env"))))))
+
+;; Sessions start from an image (multigr8-kdw.4): their own, else their project's
+;; default, else the GUI's; the Pod's digest is kept.
+(test session-images
+  (with-config (:image "ghcr.io/atgreen/multigr8-agent:latest")
+    (let ((multigr8::*projects* (make-hash-table :test 'equal)))
+      (setf (gethash "a-b" multigr8::*projects*)
+            (multigr8::obj "metadata" (multigr8::obj "name" "a-b") "spec" (multigr8::obj "image" "registry.example/a-b/dev:3")))
+      (is (equal "registry.example/own:1" (multigr8::session-image (multigr8::obj "image" "registry.example/own:1" "project" "a-b"))))
+      (is (equal "registry.example/a-b/dev:3" (multigr8::session-image (multigr8::obj "project" "a-b"))))
+      (is (equal "ghcr.io/atgreen/multigr8-agent:latest" (multigr8::session-image (multigr8::obj "project" "other"))))
+      (let ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash" "project" "a-b"))))
+        (is (equal "registry.example/a-b/dev:3" (multigr8::jget pod "spec" "containers" 0 "image")))
+        (is (equal "registry.example/a-b/dev:3" (multigr8::jget pod "spec" "initContainers" 0 "image"))))))
+  (with-config (:toolkit "tk")
+    (is (equal "registry.fedoraproject.org/fedora-toolbox:44" (multigr8::session-image (multigr8::obj)))))
+  (with-config ()
+    (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "image" "has space:1")))
+    (is (multigr8::validate-spec (multigr8::obj "agent" "bash" "image" "registry.lab.labdroid.net:30500/x/y@sha256:abc"))))
+  (is (equal "registry.example/x@sha256:0123"
+             (multigr8::pod-image-digest
+              (multigr8::obj "status" (multigr8::obj "containerStatuses"
+                                                     (vector (multigr8::obj "name" "agent" "imageID" "docker-pullable://registry.example/x@sha256:0123")))))))
+  (is (null (multigr8::pod-image-digest (multigr8::obj "status" (multigr8::obj))))))
 
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.

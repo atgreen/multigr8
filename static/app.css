@@ -297,3 +297,9 @@ body.login { display: grid; place-items: center; }
 
 .credential-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .credential-form input, .credential-form select { flex: 1 1 180px; min-width: 0; }
+
+.settings-section { margin: 0 0 18px; }
+.settings-section h3 { margin: 0 0 4px; font-size: 15px; }
+.settings-actions, .settings-login { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.settings-login span { flex: 1 1 auto; }
+@media (max-width: 640px) { #palette-button, #health, #capacity { display: none; } }

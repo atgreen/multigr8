@@ -66,6 +66,8 @@
      (list (format nil "/api/v1/namespaces/~A" namespace)
            (obj "apiVersion" "v1" "kind" "Namespace"
                 "metadata" (obj "name" namespace
+                                ;; The sessions' Gr8Runs may act as its ServiceAccount (multigr8-kdw.2).
+                                "annotations" (obj "gr8.gr8s.io/gr8runs-from" (sessions-namespace))
                                 "labels" (obj +label-managed+ "multigr8" +label-project+ name
                                               "pod-security.kubernetes.io/enforce" "restricted"
                                               "pod-security.kubernetes.io/warn" "restricted"))))
@@ -103,6 +105,12 @@
                                                             (obj "protocol" "TCP" "port" 53))))))))))
 
 ;;; Reconciling
+
+(defun project-default-image (name)
+  "Project NAME's default image, or NIL."
+  (and (stringp name) (plusp (length name))
+       (let ((image (jget (with-state (gethash name *projects*)) "spec" "image")))
+         (and (stringp image) (plusp (length image)) image))))
 
 (defun project-json (object)
   (let ((spec (or (jget object "spec") (obj))) (name (object-name object)))
@@ -185,10 +193,15 @@ many each had; back to that when not."
                                (obj "status" (obj "phase" phase "namespace" namespace
                                                   "observedGeneration" (or (jget object "metadata" "generation") 1))))))))))
 
+(defvar *reconciled-projects* (make-hash-table :test 'equal :synchronized t)
+  "Projects this GUI has reconciled since it started: each is once, whatever its status
+says, so a newer GUI brings what an older one made up to date.")
+
 (defun project-current-p (object)
-  "True when OBJECT's namespace was reconciled for its spec as it is: a change of the
-GUI's own (its finalizer, its status) isn't one to act on again."
-  (and (not (jget object "metadata" "deletionTimestamp"))
+  "True when OBJECT's namespace was reconciled, by this GUI, for its spec as it is: a
+change of the GUI's own (its finalizer, its status) isn't one to act on again."
+  (and (gethash (object-name object) *reconciled-projects*)
+       (not (jget object "metadata" "deletionTimestamp"))
        (member +project-finalizer+ (project-finalizers object) :test #'equal)
        (eql (jget object "status" "observedGeneration") (or (jget object "metadata" "generation") 1))))
 
@@ -200,7 +213,8 @@ GUI's own (its finalizer, its status) isn't one to act on again."
         (progn (with-state (setf (gethash name *projects*) object))
                (publish "project" (project-json object))
                (unless (project-current-p object)
-                 (handler-case (reconcile-project object)
+                 (handler-case (progn (reconcile-project object)
+                                      (setf (gethash name *reconciled-projects*) t))
                    (error (e) (log-warn "project ~A: ~A" name e))))))))
 
 (defun reset-projects (items)

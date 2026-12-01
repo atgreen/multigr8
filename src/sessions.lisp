@@ -166,6 +166,9 @@ a session adds its project's registries.")
     (let ((size (jget spec "size")))
       (unless (or (null size) (string= size "") (string= size "standard") (find-size size))
         (bad-request "unknown size ~S" size)))
+    (let ((image (jget spec "image")))
+      (unless (or (null image) (equal image "") (valid-image-p image))
+        (bad-request "~S is not an image reference" image)))
     (let ((login (jget spec "login")))
       (unless (or (null login) (string= login "") (equal login agent))
         (bad-request "a session logs in only its own agent")))
@@ -214,6 +217,7 @@ storage, and different for every session."
        (note "tags") (to-json (coerce (jlist spec "tags") 'vector))
        (note "login") (or (jget spec "login") "")
        (note "project") (or (jget spec "project") "")
+       (note "image") (or (jget spec "image") "")
        (note "created") (iso-time)
        (note "desired") (or (jget spec "desired") "running")))
 
@@ -238,6 +242,7 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
          "mission" (a "mission") "tags" (or (ignore-errors (parse-json (a "tags"))) #())
          "login" (a "login")
          "project" (a "project")
+         "image" (a "image")
          "created" (a "created") "desired" (a "desired"))))
 
 (defun build-claim (name spec &key owner)
@@ -282,6 +287,34 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
          (value (string-trim "-_." (subseq value 0 (min 63 (length value))))))
     (if (string= value "") "unknown" value)))
 
+(defun default-session-image ()
+  "The image a session starts from when nothing names one: the development toolkit's
+host image, else the agent image."
+  (if (config-toolkit *config*) (config-toolkit-image *config*) (config-image *config*)))
+
+(defun session-image (spec)
+  "The image SPEC's session starts from (multigr8-kdw.4): its own, else its project's
+default, else the GUI's."
+  (flet ((given (value) (and (stringp value) (plusp (length value)) value)))
+    (or (given (jget spec "image"))
+        (given (project-default-image (jget spec "project")))
+        (default-session-image))))
+
+(defun valid-image-p (image)
+  "A container image reference, as far as it can be told apart from anything else."
+  (and (stringp image) (< 0 (length image) 256)
+       (every (lambda (c) (or (alphanumericp c) (find c "._/:@-"))) image)
+       (every (lambda (c) (< (char-code c) 128)) image)))
+
+(defun pod-image-digest (pod)
+  "The image, by digest, POD's agent container runs, or NIL before it is known."
+  (let* ((status (find "agent" (coerce (or (jget pod "status" "containerStatuses") #()) 'list)
+                       :key (lambda (s) (jget s "name")) :test #'equal))
+         (id (and status (jget status "imageID")))
+         (at (and (stringp id) (search "://" id)))
+         (id (if at (subseq id (+ at 3)) id)))
+    (and (stringp id) (search "@sha256:" id) id)))
+
 (defun restricted-security-context ()
   (obj "allowPrivilegeEscalation" nil "capabilities" (obj "drop" (arr "ALL"))))
 
@@ -290,7 +323,7 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
 variables (stand-ins, from egress.lisp); LOGIN, (path . file), a stored login's
 file with placeholders for the session to start with (logins.lisp)."
   (let* ((toolkit (config-toolkit *config*))
-         (image (if toolkit (config-toolkit-image *config*) (config-image *config*)))
+         (image (session-image spec))
          (fenced (eq (config-egress *config*) :gr8s))
          (agent (jget spec "agent"))
          (common-env (list (env-var "HOME" +home+)
@@ -313,6 +346,11 @@ file with placeholders for the session to start with (logins.lisp)."
                                                                 (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
+                            ;; Its project's namespace, reached through gr8s as its
+                            ;; ServiceAccount; the token is gr8s's to add (multigr8-kdw.2).
+                            (and fenced (plusp (length (or (jget spec "project") "")))
+                                 (list (env-var "MULTIGR8_KUBE_NAMESPACE" (project-namespace (jget spec "project")))
+                                       (env-var "KUBECONFIG" (concatenate 'string +home+ "/.kube/config"))))
                             (and login (list (env-var "MULTIGR8_LOGIN_PATH" (car login))
                                              (env-var "MULTIGR8_LOGIN_FILE" (cdr login))))
                             credentials))

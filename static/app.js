@@ -262,6 +262,28 @@ async function deleteProject(p) {
   catch (error) { toast(error.message, "error"); }
 }
 
+// Settings: what is set once and used everywhere, without knowing the palette.
+async function showSettings() {
+  await loadLogins();
+  const section = (title, text, ...actions) => el("section", {class: "settings-section"},
+    el("h3", {}, title), el("p", {class: "muted"}, text), el("div", {class: "settings-actions"}, ...actions));
+  const loginRows = logins.map((l) => el("div", {class: "settings-login", "data-login": l.agent},
+    el("span", {}, `${l.agent}: ${l.stored ? "stored, shared by every session" : "not stored"}`),
+    l.available ? el("button", {onclick: () => { $("#drawer").close(); startLogin(l.agent); }}, l.stored ? "Log in again" : "Log in once") : "",
+    l.stored ? el("button", {class: "danger", onclick: async () => { await forgetLogin(l.agent); showSettings(); }}, "Forget") : ""));
+  openDrawer("Settings", [
+    section("Credentials", "Tokens sessions use without holding them: GitHub (GH_TOKEN), other git hosts, a Claude subscription token.",
+            el("button", {class: "primary", onclick: showCredentials}, "Credentials…")),
+    el("section", {class: "settings-section"}, el("h3", {}, "Logins"),
+       el("p", {class: "muted"}, logins.some((l) => l.available)
+         ? "Log an agent in once; every later session of it starts logged in."
+         : "Logging in once needs gr8s egress (MULTIGR8_EGRESS=gr8s)."), ...loginRows),
+    section("Passkeys", "Log in to this GUI with a passkey instead of the password.",
+            el("button", {onclick: showPasskeys}, "Passkeys…")),
+    el("p", {class: "muted"}, "Everything else is in the command palette: Ctrl+K (⌘K), or the ⌘K button, outside a terminal."),
+  ]);
+}
+
 // Credentials (multigr8-k2a): set a token once; it goes into the credentials Secret
 // and never comes back to the browser. Sessions get stand-ins for it.
 async function showCredentials() {
@@ -1793,6 +1815,7 @@ async function createMission() {
     repo: form.repo.value.trim(), size: form.size.value === "standard" ? "" : form.size.value,
     hosts: form.hosts.value.split(/[\s,]+/).filter(Boolean),
   };
+  if (form.image.value.trim()) data.image = form.image.value.trim();
   if (data.strategy === "parallel" || data.strategy === "backlog") data.items = missionItems();
   if (data.strategy === "bestOf") data.n = Number(form.n.value);
   // A backlog's "at most running" is how many it works on at once.
@@ -1925,6 +1948,8 @@ async function main() {
   document.addEventListener("keydown", inboxKeys);
   $("#compare").addEventListener("click", () => showCompare(app.selection.key));
   $("#capacity").addEventListener("click", showCapacity);
+  $("#settings").addEventListener("click", showSettings);
+  $("#palette-button").addEventListener("click", openPalette);
   $("#health").addEventListener("click", showHealth);
   $("#list-head").addEventListener("click", () => { if ($("#list-head").textContent.includes("≈$")) showSpend(); });
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });

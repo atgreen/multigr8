@@ -236,6 +236,11 @@ It goes with the session's CLAIM."
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
        "spec" (obj "pod" session
                    "command" (label-value (jget spec "agent"))
+                   ;; Its project's namespace, as its ServiceAccount (multigr8-kdw.2).
+                   "cluster" (let ((project (jget spec "project")))
+                               (if (plusp (length (or project "")))
+                                   (obj "namespace" (project-namespace project) "serviceAccount" "agent")
+                                   :omit))
                    "policy" (obj "hosts" (coerce hosts 'vector)
                                  "credentials" (if credentials
                                                    (coerce (mapcar (lambda (c) (gr8run-credential session c))
