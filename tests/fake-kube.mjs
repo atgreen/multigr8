@@ -191,6 +191,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         object.metadata.name = objectName;
         if (resource === "pods") {
           object.status = pod(objectName).status;
+          // A fork's copier finishes at once.
+          if (object.metadata.labels?.["multigr8.gr8s.io/fork-of"]) object.status = {phase: "Succeeded"};
           if (nodes) object.spec.nodeName = nodes[0].name;
         }
         put(resource, object, "ADDED");

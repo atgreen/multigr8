@@ -799,6 +799,33 @@
         (is (search "TestLeaderElection" (multigr8::jget m "snippet")))
         (is (< (length (multigr8::jget m "snippet")) 200))))))
 
+(test forks
+  ;; A fork starts on a copy of its parent's claim (multigr8-uuz.5).
+  (with-config ()
+    (let* ((pod (multigr8::copier-pod "s-x-fork-ab12c" "s-x"))
+           (spec (multigr8::jget pod "spec"))
+           (volumes (coerce (multigr8::jget spec "volumes") 'list))
+           (container (aref (multigr8::jget spec "containers") 0))
+           (mounts (coerce (multigr8::jget container "volumeMounts") 'list)))
+      (is (equal "s-x-fork-ab12c-copy" (multigr8::jget pod "metadata" "name")))
+      (is (equal "Never" (multigr8::jget spec "restartPolicy")))
+      (is (equal '("s-x" "s-x-fork-ab12c")
+                 (mapcar (lambda (v) (multigr8::jget v "persistentVolumeClaim" "claimName")) volumes)))
+      (is (eq t (multigr8::jget (first volumes) "persistentVolumeClaim" "readOnly")))
+      (is (eq t (multigr8::jget (first mounts) "readOnly")))
+      (is (search "tar" (format nil "~{~A ~}" (coerce (multigr8::jget container "command") 'list))))
+      (is (equal '("ALL") (coerce (multigr8::jget container "securityContext" "capabilities" "drop") 'list)))
+      (is (eq t (multigr8::jget spec "securityContext" "runAsNonRoot")))
+      (is (eq nil (multigr8::jget spec "automountServiceAccountToken")))
+      (is (null (multigr8::label pod multigr8::+label-session+)))))
+  (let ((spec (multigr8::fork-spec (multigr8::obj "agent" "claude" "title" "Fix flakes" "prompt" "Go." "repo" "r"
+                                                  "mission" "m" "startAt" "2026-12-01T00:00:00Z")
+                                   "s-x")))
+    (is (equal "Fix flakes (fork)" (multigr8::jget spec "title")))
+    (is (equal "m" (multigr8::jget spec "mission")))
+    (is (equal "" (multigr8::jget spec "startAt"))))
+  (is (equal "s-x (fork)" (multigr8::jget (multigr8::fork-spec (multigr8::obj "agent" "bash" "title" "") "s-x") "title"))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

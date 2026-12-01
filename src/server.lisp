@@ -221,6 +221,8 @@ configured one, or names the host it was sent to."
          (let ((name (create-session (body-json request))))
            (did name "create" "made the session")
            (respond-json request (obj "name" name) :status 201)))
+        ((route "POST" "api" "sessions" '* "fork")
+         (respond-json request (obj "name" (fork-session (known-session (third parts)))) :status 201))
         ((route "POST" "api" "sessions" '* "start")
          (respond-json request (obj "name" (did (start-session (known-session (third parts))) "start" "started it"))))
         ((route "POST" "api" "sessions" '* "input")

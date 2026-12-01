@@ -585,3 +585,68 @@ Returns what it did, or NIL."
            (wait-for-pod-gone (object-name claim))
            (create-pod-for claim)
            :replaced))))
+
+;;; Fork (docs/prd.md, Phase 10; multigr8-uuz.5): a new session on a copy of a
+;;; session's claim, its working tree and its agent's conversation, the parent left
+;;; as it is. The cluster's local-path storage can't clone a claim (gr8s refuses a
+;;; dataSource), so a short Pod mounts both claims and copies one into the other;
+;;; on node-local storage the new claim lands on the parent's node. The fork then
+;;; starts as any session that has run before: its agent resumes the conversation.
+
+(defun fork-spec (spec parent)
+  "The spec of a fork of session PARENT, of SPEC: the same work, titled as a fork."
+  (let ((copy (alexandria:copy-hash-table spec)))
+    (setf (gethash "title" copy) (format nil "~A (fork)" (let ((title (jget spec "title")))
+                                                           (if (plusp (length (or title ""))) title parent)))
+          (gethash "startAt" copy) "")
+    copy))
+
+(defun copier-pod (fork parent)
+  "The Pod copying PARENT's claim into FORK's: not a session (it has no session
+label), restricted as a session is, the parent's claim read-only."
+  (let ((image (if (config-toolkit *config*) (config-toolkit-image *config*) (config-image *config*))))
+    (obj "apiVersion" "v1" "kind" "Pod"
+         "metadata" (obj "name" (format nil "~A-copy" fork)
+                         "labels" (obj "app.kubernetes.io/managed-by" "multigr8" "multigr8.gr8s.io/fork-of" parent))
+         "spec" (obj "restartPolicy" "Never"
+                     "automountServiceAccountToken" nil
+                     "enableServiceLinks" nil
+                     "securityContext" (obj "runAsNonRoot" t "runAsUser" 1000 "runAsGroup" 1000 "fsGroup" 1000
+                                            "seccompProfile" (obj "type" "RuntimeDefault"))
+                     "containers" (arr (obj "name" "copy" "image" image
+                                            ;; tar, not cp -a: the new claim's root isn't ours to retime.
+                                            "command" (arr "sh" "-c" "(cd /from && tar cf - .) | (cd /to && tar xf - --no-overwrite-dir)")
+                                            "securityContext" (restricted-security-context)
+                                            "volumeMounts" (arr (obj "name" "from" "mountPath" "/from" "readOnly" t)
+                                                                (obj "name" "to" "mountPath" "/to"))))
+                     "volumes" (arr (obj "name" "from" "persistentVolumeClaim" (obj "claimName" parent "readOnly" t))
+                                    (obj "name" "to" "persistentVolumeClaim" (obj "claimName" fork)))))))
+
+(defparameter +fork-copy-seconds+ 900 "How long a fork's copy may take.")
+
+(defun fork-session (parent)
+  "Fork session PARENT: a stopped session on an empty claim, filled by a copier
+Pod, then started. Returns the fork's name at once; it starts when the copy is done."
+  (let* ((claim (or (get-claim parent) (bad-request "no session ~A" parent)))
+         (fork (create-session (fork-spec (claim-spec claim) parent) :start nil)))
+    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" fork)
+                      (obj "metadata" (obj "annotations" (obj (note "forked-from") parent))))
+    (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent))
+    (audit parent "fork" (format nil "forked it into ~A" fork) :user "operator")
+    (audit fork "fork" (format nil "copying ~A's workspace and conversation" parent))
+    (spawn "fork copy"
+           (lambda ()
+             (let* ((copier (format nil "~A-copy" fork))
+                    (phase (loop repeat (floor +fork-copy-seconds+ 2)
+                                 for phase = (ignore-errors (jget (get-pod copier) "status" "phase"))
+                                 until (member phase '("Succeeded" "Failed") :test #'equal)
+                                 do (sleep 2)
+                                 finally (return phase))))
+               (ignore-errors (delete-pod copier))
+               (if (equal phase "Succeeded")
+                   (handler-case (progn (start-session fork)
+                                        (audit fork "start" (format nil "started on a copy of ~A" parent)))
+                     (error (e) (audit fork "fork" (format nil "copied, but could not start: ~A" e))))
+                   (audit fork "fork" (format nil "the copy of ~A ~:[did not finish in time~;failed~]; it stays stopped"
+                                              parent (equal phase "Failed")))))))
+    fork))

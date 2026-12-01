@@ -122,6 +122,14 @@ async function saveTemplate() {
   } catch (error) { toast(error.message, "error"); }
 }
 
+// Fork (multigr8-uuz.5): a new session on a copy of this one's tree and conversation.
+async function forkSession(name) {
+  try {
+    const {name: fork} = await api("POST", `/api/sessions/${encodeURIComponent(name)}/fork`);
+    toast(`Forking ${titleOf(app.sessions.get(name))} into ${fork}: it starts once its copy is made`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
 async function useTemplate(t) {
   try {
     const made = await api("POST", `/api/templates/${encodeURIComponent(t.key)}/use`);
@@ -133,6 +141,8 @@ async function useTemplate(t) {
 function paletteItems() {
   const items = [
     ...(templateSource() ? [{kind: "do", label: "Save as template…", detail: `this ${templateSource().kind}`, run: saveTemplate}] : []),
+    ...(templateSource()?.kind === "session" ? [{kind: "do", label: "Fork this session", detail: titleOf(app.sessions.get(templateSource().from)),
+                                                 run: () => forkSession(templateSource().from)}] : []),
     ...templates.map((t) => ({kind: "template", label: `New from template: ${t.name}`, detail: t.kind,
                               run: () => useTemplate(t)})),
     {kind: "do", label: "New session", run: openNewDialog},
@@ -430,6 +440,7 @@ function reviewCard(s) {
     button("Discard", () => {
       if (confirm(`Discard ${titleOf(s)} and its workspace? Unpushed work is lost.`)) run("DELETE", "", null, `Discarded ${titleOf(s)}`);
     }, "danger"),
+    button("Fork", () => forkSession(s.name)),
     button("Open", () => openInPane(s.name)));
   return card;
 }
