@@ -26,6 +26,9 @@
   (since nil)
   ;; What it changed (SESSION-SUMMARY), and the state that was for.
   (summary-cache nil) (summary-key nil)
+  ;; When the summary was read, and a lock so that cards asking at once share one
+  ;; read (multigr8-oxs).
+  (summary-time 0) (summary-lock (bt:make-lock "summary"))
   ;; Its own check's last result (RUN-CHECK).
   (check nil)
   ;; What its agent last reported it spent (RECORD-SPEND), and when that was last

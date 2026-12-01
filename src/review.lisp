@@ -85,23 +85,36 @@ removed, untracked ones too.")
          "insertions" insertions "deletions" deletions
          "files" (coerce (nreverse files) 'vector))))
 
-(defun session-summary (name)
-  "What session NAME changed (PARSE-SUMMARY), kept until its state changes; asked of
-its Pod only when it runs."
-  (let* ((record (or (session-record name) (bad-request "no session ~A" name)))
-         (key (format nil "~A|~A" (session-state record) (session-since record))))
-    (or (and (equal key (session-summary-key record)) (session-summary-cache record))
-        (progn
-          (unless (equal "Running" (jget (session-pod record) "status" "phase"))
-            (return-from session-summary (or (session-summary-cache record)
-                                             (bad-request "start the session to see what it changed"))))
-          (multiple-value-bind (out failure)
-              (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +summary-script+))
-            (when failure (bad-request "git: ~A" (truncate-string (format nil "~A ~A" out failure) 300)))
-            (let ((summary (parse-summary out)))
-              (with-state (setf (session-summary-cache record) summary
-                                (session-summary-key record) key))
-              summary))))))
+(defun session-summary (name &key max-age)
+  "What session NAME changed (PARSE-SUMMARY), kept until its state changes, or when
+MAX-AGE is given, until it is older than that many seconds whatever the state;
+asked of its Pod only when it runs, and by one caller at a time."
+  (let* ((record (or (session-record name) (bad-request "no session ~A" name))))
+    (flet ((cached ()
+             (let ((key (format nil "~A|~A" (session-state record) (session-since record))))
+               (and (session-summary-cache record)
+                    (or (equal key (session-summary-key record))
+                        (and max-age (< (- (get-universal-time) (session-summary-time record)) max-age)))
+                    (session-summary-cache record)))))
+      (or (cached)
+          (bt:with-lock-held ((session-summary-lock record))
+            ;; Another caller may have read it while this one waited.
+            (or (cached) (read-summary name record)))))))
+
+(defun read-summary (name record)
+  "Ask session NAME's git what it changed, and keep that on RECORD."
+  (let ((key (format nil "~A|~A" (session-state record) (session-since record))))
+    (unless (equal "Running" (jget (session-pod record) "status" "phase"))
+      (return-from read-summary (or (session-summary-cache record)
+                                    (bad-request "start the session to see what it changed"))))
+    (multiple-value-bind (out failure)
+        (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +summary-script+))
+      (when failure (bad-request "git: ~A" (truncate-string (format nil "~A ~A" out failure) 300)))
+      (let ((summary (parse-summary out)))
+        (with-state (setf (session-summary-cache record) summary
+                          (session-summary-key record) key
+                          (session-summary-time record) (get-universal-time)))
+        summary))))
 
 (defparameter +check-script+
   "cd ~/work 2>/dev/null || { echo '@@none'; exit 0; }
@@ -297,7 +310,8 @@ running session's git only when its state has changed since the last time."
                                            (equal "Running" (jget (session-pod r) "status" "phase"))))
                                collect (session-name r)))))
          (changed (loop for peer in peers
-                        for summary = (ignore-errors (session-summary peer))
+                        ;; A peer's changes from the last two minutes will do for a radar.
+                        for summary = (ignore-errors (session-summary peer :max-age 120))
                         when summary
                           collect (cons peer (map 'list (lambda (f) (jget f "path")) (jget summary "files"))))))
     (coerce (loop for (other . files) in (overlaps-with name changed)

@@ -14,7 +14,7 @@ import http from "node:http";
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
 const NOTE = "multigr8.gr8s.io/";
 
-export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null} = {}) {
+export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17} = {}) {
   let version = 1;
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map()};
   const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set()};
@@ -38,7 +38,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         labels: {[SELECTOR_LABEL]: "multigr8", [NOTE + "session"]: name, [NOTE + "agent"]: agent},
         annotations: {
           [NOTE + "agent"]: agent, [NOTE + "title"]: `Load ${i}`,
-          [NOTE + "repo"]: `https://github.com/example/repo-${i % 17}`,
+          [NOTE + "repo"]: `https://github.com/example/repo-${i % repos}`,
           [NOTE + "branch"]: `multigr8/load-${i}`, [NOTE + "desired"]: desired,
           [NOTE + "created"]: new Date(Date.now() - i * 1000).toISOString(),
           // With missions, sessions are dealt to them in turn.

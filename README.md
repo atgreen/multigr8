@@ -173,6 +173,7 @@ node tests/budget.mjs                                # a mission's budget pauses
 node tests/capacity.mjs                              # sessions start only where they fit a node
 node tests/health.mjs                                # the health page, and one alert for a burst of bad hooks
 node tests/spend-days.mjs                            # a daily ledger of reported spend
+node tests/scale-review.mjs                          # Review with 30 finished of 100 in one project: git asked once each
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
