@@ -21,7 +21,7 @@ This document says what multigr8 becomes next, in an order a build loop can foll
 
 A loop prompt points here. Each iteration does one unit of work:
 
-1. **Find work.** `bd ready --label prd`. Take the highest-priority item. Work on it only when everything it depends on is closed.
+1. **Find work.** `bd ready --label prd --exclude-label needs-human`. Take the highest-priority item. Work on it only when everything it depends on is closed.
 2. **Break down epics.** If the item is an epic with no open children, read its phase below. Then file its tasks as children (`bd create --parent <epic> --labels prd ...`), each with acceptance criteria, and add the dependencies between them. Then take the first ready task.
 3. **Claim.** `bd update <id> --claim`.
 4. **Build test-first.** For behaviour, write a failing test before the code: FiveAM in `tests/unit.lisp` or `tests/server.lisp`, and an end-to-end check in `tests/e2e*.mjs` for anything a browser or a Pod does.
