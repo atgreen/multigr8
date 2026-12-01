@@ -2,21 +2,20 @@
 // the PRD's scale targets (docs/prd.md, "Scale targets"). Needs no cluster.
 //
 //   node tests/scale.mjs [--sessions 1000] [--running 100] [--seconds 30] [--rate 20]
+//   node tests/scale.mjs --real [--sessions 100] [--minutes 30]   (see scale-real.mjs)
 //
 // Starts tests/fake-kube.mjs and a GUI from source against it, changes session
 // states through the real hook endpoint, and reports for each target what it
 // measured and PASS or FAIL. Exits non-zero on any FAIL. The rail's render
 // time needs google-chrome; without it that line is SKIP.
 import crypto from "node:crypto";
-import {spawn} from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
-import os from "node:os";
 import path from "node:path";
-import {fileURLToPath} from "node:url";
-import {startFakeKube} from "./fake-kube.mjs";
+import {openChrome, sleep, startGuiOnFake, until} from "./harness.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// On a real cluster instead: tests/scale-real.mjs, which exits when done.
+if (process.argv.includes("--real")) await import("./scale-real.mjs");
+
 const arg = (flag, fallback) => {
   const i = process.argv.indexOf(flag);
   return i > 0 ? Number(process.argv[i + 1]) : fallback;
@@ -25,83 +24,22 @@ const SESSIONS = arg("--sessions", 1000);
 const RUNNING = Math.min(arg("--running", 100), SESSIONS);
 const SECONDS = arg("--seconds", 30);
 const RATE = arg("--rate", 20);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function freePort() {
-  return new Promise((resolve) => {
-    const server = net.createServer().listen(0, "127.0.0.1", () => {
-      const {port} = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-async function until(test, seconds) {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) {
-    try { if (await test()) return true; } catch {}
-  }
-  return false;
-}
 
 function rssMiB(pid) {
   const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
   return Number(/VmRSS:\s+(\d+)/.exec(status)[1]) / 1024;
 }
 
-// --- The fake API and a GUI on it ---
-
-const fake = await startFakeKube({sessions: SESSIONS, running: RUNNING});
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "multigr8-scale-"));
-const kubeconfig = path.join(work, "kubeconfig");
-fs.writeFileSync(kubeconfig, JSON.stringify({
-  apiVersion: "v1", kind: "Config", "current-context": "fake",
-  clusters: [{name: "fake", cluster: {server: fake.url}}],
-  users: [{name: "fake", user: {token: "fake"}}],
-  contexts: [{name: "fake", context: {cluster: "fake", user: "fake", namespace: fake.namespace}}],
-}));
-const port = await freePort();
-const hookPort = await freePort();
-const base = `http://127.0.0.1:${port}`;
-const hooks = `http://127.0.0.1:${hookPort}`;
-const gui = spawn(path.join(root, "scripts/lisp"),
-  ["--eval", "(require :asdf)", "--eval", "(asdf:load-system :multigr8)", "--eval", "(multigr8:main)"],
-  {env: {...process.env, KUBECONFIG: kubeconfig, MULTIGR8_NO_LOGIN: "1", MULTIGR8_ADDRESS: "127.0.0.1",
-         MULTIGR8_PORT: String(port), MULTIGR8_HOOK_PORT: String(hookPort), MULTIGR8_EGRESS: "none",
-         // As an install has: sessions can reach the GUI, so it polls none of them.
-         MULTIGR8_HOOK_URL: `http://127.0.0.1:${hookPort}`,
-         MULTIGR8_NAMESPACE: fake.namespace, MULTIGR8_DATA: path.join(work, "data")},
-   stdio: ["ignore", "pipe", "pipe"]});
-let guiLog = "";
-const warnings = [];
-for (const stream of [gui.stdout, gui.stderr]) {
-  stream.on("data", (d) => {
-    guiLog = (guiLog + d).slice(-4000);
-    for (const line of String(d).split("\n")) if (/ warn /.test(line)) warnings.push(line);
-  });
-}
-let chrome = null;
-const cleanup = () => {
-  gui.kill();
-  chrome?.kill();
-  fake.close();
-  fs.rmSync(work, {recursive: true, force: true});
-};
-process.on("exit", cleanup);
-
 const results = [];
 function report(measure, target, value, pass) {
   results.push({measure, target, value, verdict: pass === null ? "SKIP" : pass ? "PASS" : "FAIL"});
 }
 
+// --- The fake API and a GUI on it ---
+
 const started = Date.now();
-const loaded = await until(async () => {
-  const response = await fetch(`${base}/api/sessions`);
-  return response.ok && (await response.json()).length === SESSIONS;
-}, 600);
-if (!loaded) {
-  console.error(`the GUI never listed ${SESSIONS} sessions; its log ends:\n${guiLog}`);
-  process.exit(1);
-}
+const it = await startGuiOnFake({sessions: SESSIONS, running: RUNNING});
+const {base, hooks, fake, gui, work, warnings} = it;
 console.log(`GUI up with ${SESSIONS} sessions (${RUNNING} running) in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 report("Sessions known", `${SESSIONS}`, `${SESSIONS} listed`, true);
 
@@ -187,28 +125,9 @@ report(`GUI memory with ${RUNNING} running`, "under 512 MiB RSS", `${rss.toFixed
 // --- The rail, in a real browser ---
 
 async function railRender() {
-  const binary = ["google-chrome", "chromium", "chromium-browser"].find((b) =>
-    process.env.PATH.split(":").some((d) => fs.existsSync(path.join(d, b))));
-  if (!binary) return null;
-  const debugPort = await freePort();
-  chrome = spawn(binary, ["--headless=new", `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${path.join(work, "chrome")}`, "--window-size=1400,900", "about:blank"], {stdio: "ignore"});
-  let targets;
-  await until(async () => (targets = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()), 20);
-  const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((r) => { ws.onopen = r; });
-  let id = 0;
-  const waiting = new Map();
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
-  };
-  const cdp = (method, params = {}) => new Promise((r) => {
-    waiting.set(++id, r);
-    ws.send(JSON.stringify({id, method, params}));
-  });
-  const evaluate = async (expression) =>
-    (await cdp("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true})).result.result.value;
+  const chrome = await openChrome(work);
+  if (!chrome) return null;
+  const {cdp, evaluate} = chrome;
   await cdp("Page.navigate", {url: base + "/"});
   await until(async () => (await evaluate("app.sessions.size")) >= SESSIONS, 60);
   // An update as an event makes one: a session changes state, then the rail
@@ -227,7 +146,7 @@ async function railRender() {
     }
     return times.sort((a, b) => a - b);
   })()`);
-  ws.close();
+  chrome.close();
   return times;
 }
 
