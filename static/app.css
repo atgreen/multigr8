@@ -37,6 +37,12 @@ button.danger { color: var(--danger); }
   padding-top: max(8px, env(safe-area-inset-top));
 }
 .bar h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+.usage { display: flex; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap;
+  min-width: 0; overflow: hidden; }
+.usage .window b { color: var(--text); font-weight: 600; }
+.usage .window.high b { color: var(--needs); }
+.usage .window.full b { color: var(--failed); }
+@media (max-width: 640px) { .usage .reset, .usage [data-window="sevenDay"] { display: none; } }
 .bar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .layout { display: inline-flex; }
 .layout button { border-radius: 0; margin-left: -1px; min-width: 32px; }

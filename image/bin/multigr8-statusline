@@ -2,9 +2,10 @@
 # multigr8-statusline: Claude Code's status line in a session.
 #
 # Claude Code pipes the session's state to its status line command as JSON, with
-# what it has spent so far (cost.total_cost_usd). This prints a short line, and at
-# most every 30 seconds sends that JSON on to the GUI (multigr8-hook spend), where
-# it is the session's spend, shown as an estimate.
+# what it has spent so far (cost.total_cost_usd) and, on a subscription, how much
+# of the account's 5-hour and 7-day windows is used (rate_limits). This prints a
+# short line, and at most every 30 seconds sends that JSON on to the GUI
+# (multigr8-hook spend), where it is the session's spend and the account's usage.
 input=$(head -c 65536)
 stamp=${TMPDIR:-/tmp}/multigr8-spend-at
 now=$(date +%s)
@@ -20,6 +21,7 @@ try:
 except ValueError:
     sys.exit(0)
 model = (s.get("model") or {}).get("display_name") or ""
-cost = (s.get("cost") or {}).get("total_cost_usd")
-print(" · ".join(p for p in (model, cost is not None and "≈$%.2f" % cost or "") if p))
+# The subscription's 5-hour window (multigr8-6lz.1); an API-key session has none.
+five = ((s.get("rate_limits") or {}).get("five_hour") or {}).get("used_percentage")
+print(" · ".join(p for p in (model, five is not None and "5h %d%%" % round(five) or "") if p))
 '

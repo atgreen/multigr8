@@ -1004,6 +1004,37 @@ function scheduleRail() {
   rail.frame ||= requestAnimationFrame(() => { rail.frame = 0; renderRail(); });
 }
 
+// The subscription's usage (multigr8-6lz.1): the account's 5-hour and 7-day
+// windows, as its sessions report them; amber from 80%, red from 90%.
+app.usage = {};
+const usageTone = (percent) => (percent >= 90 ? "full" : percent >= 80 ? "high" : "");
+function resetWords(iso) {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], {weekday: "short"})} ${time}`;
+}
+function renderUsage() {
+  const box = $("#usage");
+  const now = Date.now();
+  const windows = [["fiveHour", "5h"], ["sevenDay", "7d"]]
+    .filter(([key]) => app.usage[key] && Date.parse(app.usage[key].resetsAt) > now);
+  box.hidden = windows.length === 0;
+  box.replaceChildren(...windows.map(([key, label]) => {
+    const {percent, resetsAt} = app.usage[key];
+    const span = document.createElement("span");
+    span.className = `window ${usageTone(percent)}`.trim();
+    span.dataset.window = key;
+    const figure = document.createElement("b");
+    figure.textContent = `${percent}%`;
+    const reset = document.createElement("span");
+    reset.className = "reset";
+    reset.textContent = ` · resets ${resetWords(resetsAt)}`;
+    span.append(`${label} `, figure, reset);
+    return span;
+  }));
+}
+setInterval(renderUsage, 60000);
+
 // Spend is what the agent reports, an estimate: always shown as ≈ (multigr8-666.1).
 const dollars = (usd) => `≈$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}`;
 const spendOf = (sessions) => sessions.reduce((sum, s) => sum + (s.spend?.usd || 0), 0);
@@ -1737,6 +1768,7 @@ function followEvents() {
     app.missions.delete(JSON.parse(event.data).name);
     scheduleRail();
   });
+  events.addEventListener("usage", (event) => { app.usage = JSON.parse(event.data); renderUsage(); });
   events.addEventListener("notify", (event) => {
     const note = JSON.parse(event.data);
     toast(`${note.title}: ${note.body}`, note.state === "finished" ? "info" : "attention");

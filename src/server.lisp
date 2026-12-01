@@ -244,6 +244,8 @@ configured one, or names the host it was sent to."
          (respond-json request (use-template (third parts)) :status 201))
         ((route "DELETE" "api" "templates" '*)
          (respond-json request (delete-template (third parts))))
+        ((route "GET" "api" "usage")
+         (respond-json request (usage-json)))
         ((route "GET" "api" "spend")
          (respond-json request (obj "days" (spend-days) "estimate" t)))
         ((route "GET" "api" "health")
@@ -378,7 +380,10 @@ configured one, or names the host it was sent to."
           (cond ((string= state "activity") (record-activity name))
                 ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
                 ((string= state "screen") (record-screen name (from-utf8 (or (request-body request) #()))))
-                ((string= state "spend") (record-spend name (from-utf8 (or (request-body request) #()))))
+                ((string= state "spend")
+                 (let ((report (from-utf8 (or (request-body request) #()))))
+                   (record-spend name report)
+                   (note-usage report)))
                 (t
                (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
           (respond request 204))
@@ -400,6 +405,7 @@ configured one, or names the host it was sent to."
                                    +security-headers+))
                (write-ascii (format nil "event: sessions~%data: ~A~%~%" (to-json (sessions-json))) stream)
                (write-ascii (format nil "event: missions~%data: ~A~%~%" (to-json (missions-json))) stream)
+               (write-ascii (format nil "event: usage~%data: ~A~%~%" (to-json (usage-json))) stream)
                (force-output stream)
                (loop while *running*
                      do (let ((message (next-message subscriber 25)))

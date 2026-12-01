@@ -1,0 +1,76 @@
+;;;; Subscription usage: how much of the account's 5-hour and 7-day windows its
+;;;; sessions have used (multigr8-6lz.1). Agents run on subscriptions, so this,
+;;;; not dollars, is what runs out.
+;;;;
+;;;; Claude Code gives a subscriber's status line rate_limits.five_hour and
+;;;; .seven_day, each {used_percentage, resets_at}, which every session's
+;;;; multigr8-statusline already sends with its spend. The windows are the
+;;;; account's, so every session reports the same ones: the GUI keeps one
+;;;; reading of each. Within a window usage only grows, so a lower figure for the
+;;;; same window is an idle session's old snapshot, and one for a window that
+;;;; ended is older still (as Orca reads them).
+
+(in-package #:multigr8)
+
+(defparameter +usage-windows+ '(("five_hour" . "fiveHour") ("seven_day" . "sevenDay"))
+  "Claude Code's name of each window, and the GUI's.")
+
+(defparameter +usage-reset-slack+ 60
+  "Seconds two reports' reset times may differ by and still be the same window.")
+
+(defvar *usage* (make-hash-table :test 'equal)
+  "Each window's last reading, by the GUI's name: (percent . resets-at), a whole
+percent and a universal time.")
+
+(defvar *usage-lock* (bt:make-lock "usage"))
+
+(defun unix-time (seconds)
+  (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))
+
+(defun parse-usage-report (text)
+  "The windows Claude Code's status line input TEXT reports, as (name percent
+resets-at) lists; NIL for an API-key session, or one before its first answer."
+  (let ((limits (let ((report (ignore-errors (parse-json text))))
+                  (and (hash-table-p report) (jget report "rate_limits")))))
+    (when (hash-table-p limits)
+      (loop for (key . name) in +usage-windows+
+            for window = (gethash key limits)
+            for percent = (and (hash-table-p window) (jget window "used_percentage"))
+            for resets = (and (hash-table-p window) (jget window "resets_at"))
+            when (and (realp percent) (realp resets) (plusp resets))
+              collect (list name (round (max 0 percent)) (unix-time (round resets)))))))
+
+(defun newer-usage-p (stored percent resets now)
+  "Whether a report of PERCENT in the window ending at RESETS says more than STORED."
+  (or (null stored)
+      (<= (cdr stored) now)                                   ; its window ended
+      (> resets (+ (cdr stored) +usage-reset-slack+))         ; a later window
+      (and (<= (abs (- resets (cdr stored))) +usage-reset-slack+)
+           (> percent (car stored)))))
+
+(defun record-usage (text &optional (now (get-universal-time)))
+  "Keep what status line input TEXT says of the account's windows; true when that
+changed the reading."
+  (let ((changed nil))
+    (bt:with-lock-held (*usage-lock*)
+      (loop for (name percent resets) in (parse-usage-report text)
+            when (and (> resets now) (newer-usage-p (gethash name *usage*) percent resets now))
+              do (setf (gethash name *usage*) (cons percent resets) changed t)))
+    changed))
+
+(defun usage-json (&optional (now (get-universal-time)))
+  "Each window's reading, {percent, resetsAt}, or null once it has reset or before any."
+  (let ((json (obj)))
+    (bt:with-lock-held (*usage-lock*)
+      (loop for (nil . name) in +usage-windows+
+            for stored = (gethash name *usage*)
+            do (setf (gethash name json)
+                     (if (and stored (> (cdr stored) now))
+                         (obj "percent" (car stored) "resetsAt" (iso-time (cdr stored)))
+                         :null))))
+    json))
+
+(defun note-usage (text)
+  "Keep a session's report of the account's usage, telling browsers when it moved."
+  (when (record-usage text)
+    (publish "usage" (usage-json))))

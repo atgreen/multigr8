@@ -291,6 +291,48 @@
     (is (equal '("anthropic-api-key") (multigr8::warn-refused-credentials tokens)))
     (is (null (multigr8::warn-refused-credentials tokens)))))
 
+;;; Subscription usage (multigr8-6lz.1)
+
+(defun usage-report (five five-reset &optional seven seven-reset)
+  (multigr8::to-json
+   (multigr8::obj "rate_limits"
+                  (multigr8::obj "five_hour" (if five (multigr8::obj "used_percentage" five "resets_at" five-reset) :omit)
+                                 "seven_day" (if seven (multigr8::obj "used_percentage" seven "resets_at" seven-reset) :omit)))))
+
+(test usage-reports
+  (let ((epoch (encode-universal-time 0 0 0 1 1 1970 0)))
+    (is (equal (list (list "fiveHour" 42 (+ epoch 1800000000)))
+               (multigr8::parse-usage-report (usage-report 41.6 1800000000))))
+    ;; An API-key session, or one before its first answer, has none.
+    (is (null (multigr8::parse-usage-report "{\"cost\":{\"total_cost_usd\":1}}")))
+    (is (null (multigr8::parse-usage-report "not json")))))
+
+(test usage-only-grows-within-a-window
+  (let* ((multigr8::*usage* (make-hash-table :test 'equal))
+         (epoch (encode-universal-time 0 0 0 1 1 1970 0))
+         (now (+ epoch 1800000000 -3600))
+         (reset 1800000000))
+    (is (multigr8::record-usage (usage-report 40 reset 10 (+ reset 86400)) now))
+    (is (equal 40 (multigr8::jget (multigr8::usage-json now) "fiveHour" "percent")))
+    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "sevenDay" "percent")))
+    ;; The same reading from another session changes nothing.
+    (is (not (multigr8::record-usage (usage-report 40.2 reset) now)))
+    ;; An idle session's older snapshot, lower in the same window, is stale.
+    (is (not (multigr8::record-usage (usage-report 30 reset) now)))
+    ;; One from a window that ended long ago, too.
+    (is (not (multigr8::record-usage (usage-report 90 (- reset 18000)) now)))
+    (is (multigr8::record-usage (usage-report 55 (+ reset 30)) now))
+    (is (equal 55 (multigr8::jget (multigr8::usage-json now) "fiveHour" "percent")))
+    ;; A report leaving out a window keeps the last one.
+    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "sevenDay" "percent")))
+    ;; Past its reset a window is gone, and the next one starts low.
+    (let ((later (+ epoch reset 60)))
+      (is (null (multigr8::jget (multigr8::usage-json later) "fiveHour")))
+      (is (multigr8::record-usage (usage-report 3 (+ reset 18000)) later))
+      (is (equal 3 (multigr8::jget (multigr8::usage-json later) "fiveHour" "percent")))
+      (is (equal (multigr8::iso-time (+ epoch reset 18000))
+                 (multigr8::jget (multigr8::usage-json later) "fiveHour" "resetsAt"))))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))

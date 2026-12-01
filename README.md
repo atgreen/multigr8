@@ -187,6 +187,7 @@ node tests/login.mjs                                 # password login in a real 
 node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 from an image volume
+node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
