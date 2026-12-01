@@ -637,6 +637,41 @@
     (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 0)))
   (signals multigr8::bad-request (multigr8::validate-budget "lots")))
 
+(test capacity
+  ;; Nodes, what is free on them, and where a session fits (multigr8-666.3).
+  (is (= 1/2 (multigr8::parse-quantity "500m")))
+  (is (= 16 (multigr8::parse-quantity "16")))
+  (is (= (* 1024 1024 1024) (multigr8::parse-quantity "1Gi")))
+  (is (= (* 512 1024 1024) (multigr8::parse-quantity "512Mi")))
+  (is (= 2000000000 (multigr8::parse-quantity "2G")))
+  (is (= 33090543616 (multigr8::parse-quantity "33090543616")))
+  (is (null (multigr8::parse-quantity "lots")))
+  (flet ((node (name cpu memory &key (ready "True") labels)
+           (multigr8::obj "metadata" (multigr8::obj "name" name "labels" (or labels (multigr8::obj)))
+                          "status" (multigr8::obj "allocatable" (if cpu (multigr8::obj "cpu" cpu "memory" memory) (multigr8::obj))
+                                                  "conditions" (vector (multigr8::obj "type" "Ready" "status" ready)))))
+         (pod (name node cpu memory &key (phase "Running") session)
+           (multigr8::obj "metadata" (multigr8::obj "name" name "labels" (if session (multigr8::obj "multigr8.gr8s.io/session" session) (multigr8::obj)))
+                          "spec" (multigr8::obj "nodeName" node
+                                                "containers" (vector (multigr8::obj "resources" (multigr8::obj "requests" (multigr8::obj "cpu" cpu "memory" memory)))))
+                          "status" (multigr8::obj "phase" phase))))
+    (let ((capacity (multigr8::node-capacity
+                     (list (node "big" "16" "32Gi" :labels (multigr8::obj "size" "big"))
+                           (node "small" "2" "4Gi")
+                           (node "browser" nil nil :ready "False"))
+                     (list (pod "a" "small" "500m" "1Gi" :session "s-a") (pod "b" "small" "1" "1Gi")
+                           (pod "done" "small" "1" "1Gi" :phase "Succeeded") (pod "c" "big" "4" "8Gi")))))
+      (is (equal '("big" "small" "browser") (mapcar (lambda (n) (multigr8::jget n "name")) capacity)))
+      (let ((small (second capacity)))
+        (is (= 1/2 (multigr8::jget small "freeCpu")))
+        (is (= (* 2 1024 1024 1024) (multigr8::jget small "freeMemory")))
+        (is (equal '("s-a") (coerce (multigr8::jget small "sessions") 'list))))
+      (is (equal "small" (multigr8::fit-node capacity 1/2 (* 1024 1024 1024) nil)))
+      (is (equal "big" (multigr8::fit-node capacity 4 (* 8 1024 1024 1024) nil)))
+      (is (null (multigr8::fit-node capacity 13 1 nil)))
+      (is (null (multigr8::fit-node capacity 1/2 1 (multigr8::obj "size" "huge"))))
+      (is (equal "big" (multigr8::fit-node capacity 1/2 1 (multigr8::obj "size" "big")))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

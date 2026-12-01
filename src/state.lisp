@@ -522,12 +522,18 @@ the exit status multigr8-session set. NIL for what isn't there."
               (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit}"))))))
 
 (defun run-queue ()
-  "Start the queued sessions there is room for."
+  "Start the queued sessions there is room for, on the nodes as they are now."
   (handler-case
-      (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
+      (progn
+        (when (queued-sessions-p) (current-capacity :max-age 0))
+        (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
                                                     when (session-claim r) collect (session-claim r)))))
-        (log-info "session ~A: started from the queue" name))
+          (log-info "session ~A: started from the queue" name)))
     (error (e) (log-warn "queue: ~A" e))))
+
+(defun queued-sessions-p ()
+  (with-state (loop for record being the hash-values of *sessions*
+                    thereis (equal "queued" (session-state record)))))
 
 (defun housekeeping ()
   (run-queue)

@@ -14,7 +14,7 @@ import http from "node:http";
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
 const NOTE = "multigr8.gr8s.io/";
 
-export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0} = {}) {
+export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null} = {}) {
   let version = 1;
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map()};
   const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set()};
@@ -108,6 +108,18 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     const url = new URL(request.url, "http://fake");
     if (url.pathname === "/fake/stats") return send(response, 200, {...stats});
     let parts = url.pathname.split("/").filter(Boolean);
+    // With nodes: /api/v1/nodes, and every Pod at /api/v1/pods. Pods go to the
+    // first node, as a scheduler that never refuses would put them.
+    if (nodes && request.method === "GET" && url.pathname === "/api/v1/nodes") {
+      count("list nodes");
+      return send(response, 200, {kind: "NodeList", items: nodes.map((n) => ({
+        metadata: {name: n.name, labels: n.labels || {}},
+        status: {allocatable: {cpu: n.cpu, memory: n.memory}, conditions: [{type: "Ready", status: "True"}]}}))});
+    }
+    if (nodes && request.method === "GET" && url.pathname === "/api/v1/pods") {
+      count("list all pods");
+      return send(response, 200, {kind: "PodList", items: [...store.pods.values()]});
+    }
     // /api/v1/namespaces/NS/RESOURCE[/NAME[/SUBRESOURCE]], or for Missions
     // /apis/multigr8.gr8s.io/v1alpha1/namespaces/NS/missions[/NAME[/status]]
     if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "missions") {
@@ -167,7 +179,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         if (store[resource].has(objectName)) return send(response, 409, {kind: "Status", reason: "AlreadyExists", code: 409});
         object.metadata = meta(objectName, object.metadata);
         object.metadata.name = objectName;
-        if (resource === "pods") object.status = pod(objectName).status;
+        if (resource === "pods") {
+          object.status = pod(objectName).status;
+          if (nodes) object.spec.nodeName = nodes[0].name;
+        }
         put(resource, object, "ADDED");
         return send(response, 201, object);
       }

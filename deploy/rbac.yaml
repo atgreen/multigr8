@@ -119,3 +119,28 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: multigr8-egress
+---
+# The Capacity page and the queue (multigr8-666.3): each node's resources, and
+# what every Pod on it requests. Read only. Without it the queue doesn't limit
+# sessions by nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multigr8-capacity
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: multigr8-capacity
+subjects:
+  - kind: ServiceAccount
+    name: multigr8
+    namespace: multigr8
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: multigr8-capacity

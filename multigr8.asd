@@ -20,6 +20,7 @@
                (:file "sessions")
                (:file "egress")
                (:file "state")
+               (:file "capacity")
                (:file "agentsessions")
                (:file "missions")
                (:file "notify")

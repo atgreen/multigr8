@@ -1245,6 +1245,28 @@ function disconnect(pane) {
 
 // ---------------------------------------------------------------- drawers
 
+// Capacity (multigr8-666.3): each node, what is free on it, its sessions.
+async function showCapacity() {
+  const gib = (bytes) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+  const cores = (n) => `${Number(n.toFixed(2))}`;
+  let capacity;
+  try { capacity = await api("GET", "/api/capacity"); } catch (error) { toast(error.message, "error"); return; }
+  if (!capacity.known) {
+    openDrawer("Capacity", el("p", {}, "The cluster's nodes can't be read with the GUI's account, so the queue doesn't limit sessions by them."));
+    return;
+  }
+  const queued = [...app.sessions.values()].filter((s) => s.state === "queued").length;
+  openDrawer("Capacity", [
+    el("p", {class: "muted"}, `${capacity.nodes.filter((n) => n.ready).length} ready · ${queued} queued. A session starts only where its requests fit.`),
+    el("table", {class: "flows capacity"},
+      el("thead", {}, el("tr", {}, ...["Node", "CPU free", "Memory free", "Sessions"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...capacity.nodes.map((n) => el("tr", {"data-node": n.name, class: n.ready ? "" : "muted"},
+        el("td", {}, n.name, n.ready ? "" : " (not ready)"),
+        el("td", {}, n.cpu == null ? "–" : `${cores(n.freeCpu)} of ${cores(n.cpu)}`),
+        el("td", {}, n.memory == null ? "–" : `${gib(n.freeMemory)} of ${gib(n.memory)}`),
+        el("td", {class: "node-sessions"}, n.sessions.length ? n.sessions.map((name) => titleOf(app.sessions.get(name) || {name})).join(", ") : "none")))))]);
+}
+
 function openDrawer(title, body, actions = []) {
   $("#drawer-title").textContent = title;
   $("#drawer-body").replaceChildren(...[body].flat());
@@ -1561,6 +1583,7 @@ async function main() {
   followPalette();
   document.addEventListener("keydown", inboxKeys);
   $("#compare").addEventListener("click", () => showCompare(app.selection.key));
+  $("#capacity").addEventListener("click", showCapacity);
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && app.marked.size && !event.target.closest("input, textarea, .xterm, dialog")) {
