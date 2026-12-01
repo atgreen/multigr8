@@ -356,7 +356,11 @@ running session's git only when its state has changed since the last time."
        "program" (or (jget flow "program") (jget flow "binary") :null)))
 
 (defun record-flow (name flow)
-  (let ((line (to-json (summarize-flow flow))))
+  (record-history-line name (to-json (summarize-flow flow))))
+
+(defun record-history-line (name line)
+  "Keep LINE, JSON, in session NAME's history, and in its file in the store."
+  (progn
     (bt:with-lock-held (*history-lock*)
       (let ((lines (cons line (gethash name *history*))))
         (setf (gethash name *history*) (subseq lines 0 (min (length lines) +history-limit+)))))
@@ -387,3 +391,36 @@ running session's git only when its state has changed since the last time."
   (bt:with-lock-held (*history-lock*) (remhash name *history*))
   (when-let (file (history-file name))
     (ignore-errors (delete-file file))))
+
+;;; The audit log (multigr8-uuz.2): every action on a session, by the operator or
+;;; by the GUI itself, as a Kubernetes Event on its claim, a line on its timeline,
+;;; and a line in the history store, which outlasts the cluster's events.
+
+(defun audit-reason (action)
+  "ACTION (approve-host) as an Event reason (ApproveHost)."
+  (remove #\- (string-capitalize action)))
+
+(defun audit-event (name namespace action detail user now)
+  "The Event saying USER did ACTION to session NAME's claim at NOW."
+  (obj "apiVersion" "v1" "kind" "Event"
+       "metadata" (obj "generateName" (format nil "~A." name) "namespace" namespace)
+       "involvedObject" (obj "apiVersion" "v1" "kind" "PersistentVolumeClaim" "name" name "namespace" namespace)
+       "reason" (audit-reason action)
+       "message" (format nil "~A: ~A" user detail)
+       "type" "Normal"
+       "source" (obj "component" "multigr8")
+       "firstTimestamp" (iso-time now) "lastTimestamp" (iso-time now) "count" 1))
+
+(defun audit (name action detail &key (user "multigr8"))
+  "Record that USER did ACTION to session NAME, described by DETAIL."
+  (let ((now (get-universal-time)))
+    (let ((record (session-record name)))
+      (when record (timeline-add record "action" (format nil "~A: ~A" user detail))))
+    (record-history-line name (to-json (obj "time" (iso-time now) "type" "audit" "action" action
+                                            "user" user "detail" detail)))
+    (spawn "audit"
+           (lambda ()
+             (handler-case
+                 (kube-request "POST" (ns-path (sessions-namespace) "events")
+                               :body (audit-event name (sessions-namespace) action detail user now))
+               (error (e) (log-warn "audit ~A ~A: ~A" name action e)))))))

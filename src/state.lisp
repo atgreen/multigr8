@@ -583,7 +583,8 @@ the exit status multigr8-session set. NIL for what isn't there."
         (when (queued-sessions-p) (current-capacity :max-age 0))
         (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
                                                     when (session-claim r) collect (session-claim r)))))
-          (log-info "session ~A: started from the queue" name)))
+          (log-info "session ~A: started from the queue" name)
+          (audit name "start" "started it from the queue")))
     (error (e) (log-warn "queue: ~A" e))))
 
 (defun queued-sessions-p ()

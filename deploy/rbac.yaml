@@ -28,7 +28,8 @@ rules:
     verbs: ["create", "get", "list", "watch", "delete", "patch"]
   - apiGroups: [""]
     resources: ["events"]
-    verbs: ["get", "list", "watch"]
+    # create: the audit log, an Event on a session's claim per action (multigr8-uuz.2)
+    verbs: ["get", "list", "watch", "create"]
   # The daily spend ledger, multigr8-spend (multigr8-666.5), and the templates,
   # multigr8-templates (multigr8-uuz.1).
   - apiGroups: [""]

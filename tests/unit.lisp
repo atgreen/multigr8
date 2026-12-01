@@ -738,6 +738,20 @@
   (signals multigr8::bad-request
     (multigr8::validate-template (multigr8::obj "kind" "mission" "spec" (multigr8::obj "strategy" "solo" "agent" "claude")))))
 
+(test audit-events
+  ;; Each action on a session, as a Kubernetes Event on its claim (multigr8-uuz.2).
+  (let ((event (multigr8::audit-event "s-x" "agents" "stop" "stopped the session" "operator@10.0.0.5"
+                                      (multigr8::parse-iso-time "2026-12-01T10:00:00Z"))))
+    (is (equal "PersistentVolumeClaim" (multigr8::jget event "involvedObject" "kind")))
+    (is (equal "s-x" (multigr8::jget event "involvedObject" "name")))
+    (is (equal "agents" (multigr8::jget event "involvedObject" "namespace")))
+    (is (equal "Stop" (multigr8::jget event "reason")))
+    (is (equal "operator@10.0.0.5: stopped the session" (multigr8::jget event "message")))
+    (is (equal "multigr8" (multigr8::jget event "source" "component")))
+    (is (equal "2026-12-01T10:00:00Z" (multigr8::jget event "firstTimestamp")))
+    (is (equal "s-x." (multigr8::jget event "metadata" "generateName"))))
+  (is (equal "ApproveHost" (multigr8::jget (multigr8::audit-event "s-x" "a" "approve-host" "" "u" 0) "reason"))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
