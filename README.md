@@ -155,6 +155,7 @@ node tests/stuck.mjs                                 # a session that stops movi
 node tests/timeline.mjs                              # what happened, in order, beside the terminal
 node tests/inbox.mjs                                 # the Inbox, cleared by keyboard
 node tests/bulk.mjs                                  # bulk actions and broadcast
+node tests/palette.mjs                               # Ctrl+K
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

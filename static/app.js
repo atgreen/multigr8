@@ -81,6 +81,104 @@ function railOrder() {
   return rail.order;
 }
 
+// ---------------------------------------------------------------- the palette
+
+// Ctrl+K (multigr8-eco.4): every session, mission, project and view, and what can be
+// done, found by the letters of a few words in order; Enter goes or does.
+const palette = {items: [], shown: [], at: 0};
+
+function paletteItems() {
+  const items = [
+    {kind: "do", label: "New session", run: openNewDialog},
+    {kind: "do", label: "New mission", run: openMissionDialog},
+    {kind: "go", label: "Inbox", run: () => select({kind: "inbox"})},
+    {kind: "go", label: "Review", run: () => select({kind: "review"})},
+    {kind: "go", label: "Pinned", run: () => select({kind: "pinned"})},
+    {kind: "do", label: "Show the wall", run: () => showView("wall")},
+    {kind: "do", label: "Show the panes", run: () => showView("panes")},
+    {kind: "do", label: "Select all shown", run: () => { showView("wall"); for (const n of railOrder()) app.marked.add(n); scheduleRail(); }},
+    {kind: "do", label: "Save a view…", run: addView},
+  ];
+  for (const v of VIEWS) items.push({kind: "view", label: v.label, run: () => select({kind: "view", key: v.key})});
+  for (const v of app.savedViews) items.push({kind: "view", label: v.name, detail: v.query, run: () => select({kind: "saved", key: v.name})});
+  for (const m of app.missions.values()) items.push({kind: "mission", label: m.name, detail: m.brief, run: () => select({kind: "mission", key: m.name})});
+  const projects = new Set([...app.sessions.values()].map((s) => s.project).filter(Boolean));
+  for (const p of projects) items.push({kind: "project", label: p, run: () => select({kind: "project", key: p})});
+  for (const s of app.sessions.values()) {
+    items.push({kind: "session", label: titleOf(s), detail: [stateLabels[s.state], s.name, s.mission].filter(Boolean).join(" · "),
+                run: () => openInPane(s.name)});
+  }
+  return items;
+}
+
+// How well QUERY's letters appear in order in TEXT: higher is better, -1 not at all.
+// Letters at the start of words, and next to each other, count for more.
+function fuzzy(query, text) {
+  const q = query.toLowerCase(), t = text.toLowerCase();
+  let score = 0, at = -1, run = 0;
+  for (const c of q) {
+    if (c === " ") continue;
+    const next = t.indexOf(c, at + 1);
+    if (next < 0) return -1;
+    run = next === at + 1 ? run + 1 : 0;
+    score += 1 + run * 2 + (next === 0 || /[\s\-_/.:]/.test(t[next - 1]) ? 3 : 0);
+    at = next;
+  }
+  return score - t.length / 100;
+}
+
+function renderPalette() {
+  const query = $("#palette-input").value.trim();
+  palette.shown = (query
+    ? palette.items.map((item) => ({item, score: Math.max(fuzzy(query, item.label), fuzzy(query, `${item.label} ${item.detail || ""}`) - 2)}))
+        .filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.item)
+    : palette.items.filter((item) => item.kind !== "session")).slice(0, 30);
+  palette.at = Math.min(palette.at, Math.max(0, palette.shown.length - 1));
+  $("#palette-list").replaceChildren(...palette.shown.map((item, i) =>
+    el("li", {class: i === palette.at ? "chosen" : "", role: "option", "data-index": String(i)},
+       el("span", {class: "palette-kind"}, item.kind), el("span", {class: "palette-label"}, item.label),
+       el("span", {class: "palette-detail"}, item.detail || ""))));
+  $("#palette-list .chosen")?.scrollIntoView({block: "nearest"});
+}
+
+function openPalette() {
+  palette.items = paletteItems();
+  palette.at = 0;
+  $("#palette-input").value = "";
+  renderPalette();
+  $("#palette").showModal();
+  $("#palette-input").focus();
+}
+
+function runPalette(index) {
+  const item = palette.shown[index];
+  $("#palette").close();
+  if (item) item.run();
+}
+
+function followPalette() {
+  document.addEventListener("keydown", (event) => {
+    if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    // In a terminal, Ctrl+K is the agent's.
+    if (event.target.closest(".xterm")) return;
+    event.preventDefault();
+    if ($("#palette").open) $("#palette").close(); else openPalette();
+  });
+  $("#palette-input").addEventListener("input", () => { palette.at = 0; renderPalette(); });
+  $("#palette-input").addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") palette.at = Math.min(palette.shown.length - 1, palette.at + 1);
+    else if (event.key === "ArrowUp") palette.at = Math.max(0, palette.at - 1);
+    else if (event.key === "Enter") { event.preventDefault(); runPalette(palette.at); return; }
+    else return;
+    event.preventDefault();
+    renderPalette();
+  });
+  $("#palette-list").addEventListener("click", (event) => {
+    const li = event.target.closest("li[data-index]");
+    if (li) runPalette(Number(li.dataset.index));
+  });
+}
+
 // ---------------------------------------------------------------- bulk actions
 
 // Marked sessions, and what can be done to all of them at once (multigr8-eco.3):
@@ -1235,6 +1333,7 @@ async function main() {
   followMissionDialog();
   followRail();
   followPeek();
+  followPalette();
   document.addEventListener("keydown", inboxKeys);
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
   document.addEventListener("keydown", (event) => {

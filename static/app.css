@@ -124,6 +124,16 @@ button.danger { color: var(--danger); }
 .card-reply[hidden] { display: none; }
 .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .card-actions button { font-size: 12px; padding: 3px 10px; }
+.palette { width: min(640px, 94vw); padding: 0; margin-top: 12vh; }
+.palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 14px; font-size: 15px;
+  background: var(--panel); color: var(--text); outline: none; }
+.palette ol { list-style: none; margin: 0; padding: 4px; max-height: 50vh; overflow-y: auto; }
+.palette li { display: grid; grid-template-columns: 64px auto 1fr; gap: 10px; align-items: baseline; padding: 6px 10px;
+  border-radius: 6px; cursor: pointer; }
+.palette li.chosen { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.palette-kind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.palette-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.palette-detail { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timeline { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .timeline li { display: grid; grid-template-columns: 64px 72px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .timeline time { color: var(--muted); font-variant-numeric: tabular-nums; }
