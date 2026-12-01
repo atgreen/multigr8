@@ -99,7 +99,7 @@ since running session Pods hold tokens made from it."
   (let ((arguments (uiop:command-line-arguments)))
     (handler-case
         (cond ((equal (first arguments) "hash-password")
-               (format t "Password: ") (force-output)
+               (format *error-output* "Password: ") (force-output *error-output*)
                (let ((password (read-line)))
                  (format t "~A~%" (hash-password password))))
               ((member (first arguments) '("version" "--version") :test #'equal)

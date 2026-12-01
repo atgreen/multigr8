@@ -1,0 +1,158 @@
+# multigr8
+
+Run several coding agents at once on a [gr8s](https://github.com/atgreen/gr8s)
+cluster that stays on, and watch them from any browser.
+
+Each agent runs in a session: a Pod with a fresh clone of a repository on its
+own volume, under tmux. The browser is only a viewer, so a session keeps going
+with no tab open, and laptop and phone can attach to the same one. gr8s fences
+every session as it fences a [gr8](https://github.com/atgreen/gr8) run: the
+hosts it may reach, credentials it never holds, and a record of every
+connection.
+
+multigr8 is a sibling of gr8. gr8 sandboxes an agent on your own machine
+against your own files; multigr8 runs agents on a remote machine, in
+containers, on fresh clones, and hands you back a pushed branch. See
+[the design](multigr8%20design.md).
+
+## What it does
+
+- **Sessions.** Pick an agent (Claude Code, Codex, or a shell), a repository,
+  a new branch and a first prompt. Stop keeps the workspace; Start resumes the
+  agent's last conversation on it. A session lost with its node is made again.
+- **Terminals.** xterm.js relayed to `tmux attach` over a Kubernetes exec
+  stream: one, two or four panes, and a key row (Esc, Tab, Ctrl, arrows) on a
+  phone.
+- **State at a glance.** Working, Needs you, Finished, Queued, Stopped, Failed,
+  from the agents' own hooks (Claude Code's Stop and Notification, Codex's
+  notify), or from terminal silence for agents without them.
+- **Approvals.** A session that reaches for a host outside its profile is held
+  by gr8s, and the GUI asks you to allow or refuse it.
+- **Notifications.** A tab shows a browser notification; with no tab open, an
+  [ntfy](https://ntfy.sh) topic or any webhook gets a post.
+- **Review.** The diff since the branch left the remote's default branch,
+  committed or not, then Push. Each session keeps its network history.
+- **Queue, schedule, sizes.** At most `MULTIGR8_MAX_RUNNING` sessions run;
+  more wait. A session can start at a set time. Size classes give a session
+  more CPU and memory and pin it to a bigger node.
+- **AgentSession.** Declare a session with `kubectl apply`; the GUI runs it and
+  reports in `status`.
+
+## Install
+
+You need a gr8s cluster you administer, and the two images, which CI publishes
+to `ghcr.io/atgreen/multigr8` and `ghcr.io/atgreen/multigr8-agent` (or build
+them with `make images`).
+
+```sh
+kubectl apply -k deploy/
+
+# The GUI's key and your password.
+kubectl -n multigr8 create secret generic multigr8 \
+  --from-literal=secret="$(head -c 32 /dev/urandom | base64)" \
+  --from-literal=password-hash="$(podman run --rm -i ghcr.io/atgreen/multigr8 hash-password)" \
+  --from-literal=notify-url=https://ntfy.sh/your-private-topic   # optional
+
+# Real tokens. Sessions get stand-ins; the egress proxy swaps these in.
+kubectl -n multigr8 create secret generic multigr8-credentials \
+  --from-literal=claude-oauth-token="$(claude setup-token)" \
+  --from-literal=git-github.com=github_pat_...   # fine-grained, for the repos agents push to
+```
+
+Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
+address you will open, and expose the GUI on a private network only; see
+`deploy/gateway.yaml.example`. It hands out terminals.
+
+Credential keys: `claude-oauth-token` (a long-lived token from
+`claude setup-token`), `anthropic-api-key`, `openai-api-key`, and
+`git-HOST` for each git host. A GitHub token is narrowed to the session's own
+repository by path. Use logins for multigr8 that your laptop's gr8 doesn't
+share: a refresh in one place retires the other's refresh token.
+
+### What the install sets up
+
+| Object | Why |
+|---|---|
+| Namespaces `multigr8`, `multigr8-agents`, Pod Security `restricted` | The right to create Pods is not the right to own the node |
+| Role in `multigr8-agents` | Pods, exec, claims, events; Secrets write-only; SecurityProfiles; flows |
+| ClusterRole for ClusterNetworkPolicies, with a ValidatingAdmissionPolicy | gr8s scopes only gr8 users' policies; this holds the GUI to Admin-tier, hostname-only policies for its own sessions |
+| NetworkPolicy `sessions-default-deny` | A Pod that is not a gr8 sandbox is otherwise allowed everywhere; sessions reach DNS and the GUI's hook port, and their own policy's hosts |
+| Service `multigr8-hooks` (port 8081) | The one thing of the GUI a session can reach |
+| CRD `AgentSession` | Sessions as objects |
+
+## Configuration
+
+The GUI reads its environment.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MULTIGR8_NAMESPACE` | `multigr8-agents` in a cluster | Where sessions run |
+| `MULTIGR8_IMAGE` | `ghcr.io/atgreen/multigr8-agent:latest` | The session image |
+| `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions; `none` leaves them to the namespace |
+| `MULTIGR8_CREDENTIALS` | | `NAMESPACE/SECRET` holding the real tokens |
+| `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
+| `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
+| `MULTIGR8_ORIGIN` | the request's Host | The GUI's own origin, for the cross-origin checks |
+| `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state |
+| `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
+| `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
+| `MULTIGR8_SIZES` | | `{"large": {"cpu": "8", "memory": "16Gi", "nodeSelector": {...}}}` |
+| `MULTIGR8_STORAGE`, `MULTIGR8_STORAGE_CLASS` | `10Gi` | Each session's volume |
+| `MULTIGR8_CPU_REQUEST` … `MULTIGR8_MEMORY_LIMIT` | `500m`, `1Gi`, `2`, `4Gi` | The standard size |
+| `MULTIGR8_DATA` | | Flow history (and the key, if none is given) |
+
+An AgentSession:
+
+```yaml
+apiVersion: multigr8.gr8s.io/v1alpha1
+kind: AgentSession
+metadata: {name: fix-flaky-test, namespace: multigr8-agents}
+spec:
+  agent: claude
+  repo: https://github.com/atgreen/gr8s
+  branch: multigr8/fix-flaky-test
+  prompt: Find out why the raft election test fails one run in twenty, and fix it.
+  hosts: [ghcr.io]
+  size: large
+  running: true
+```
+
+## Development
+
+multigr8 is Common Lisp (SBCL), with a few small dependencies.
+
+```sh
+scripts/fetch-deps.sh          # dependencies into vendor/, from GitHub
+make test                      # unit and server tests
+make build                     # build/multigr8, one executable
+```
+
+Against any namespace you can make Pods in, with no install and no agent image:
+
+```sh
+make toolkit                   # tmux and the session scripts, as a ConfigMap
+scripts/dev-serve.sh           # the GUI on 127.0.0.1:8080, no login, no fencing
+node tests/e2e.mjs             # sessions, terminals, hooks, review, stop and start
+node tests/e2e-notify.mjs      # with MULTIGR8_NOTIFY_URL=http://127.0.0.1:9999/x MULTIGR8_HOOK_PORT=8081
+node tests/e2e-queue.mjs       # with MULTIGR8_MAX_RUNNING=2 and a "pinned" size
+```
+
+The development toolkit runs this machine's tmux through the image's loader,
+so the session image (fedora-toolbox) must have a glibc at least as new.
+
+### Verified, and not yet
+
+Verified on gr8s from inside a gr8 sandbox: sessions on two nodes, terminals
+with resize and reattach, stop and start on the same workspace, review and
+push errors, hooks and notifications, the queue, schedules and size classes.
+
+Not yet run on a live cluster, because a gr8 sandbox can't create
+cluster-scoped objects or build images: fencing (the ClusterNetworkPolicies,
+stand-in credentials, approvals and flow history against real gr8s flows), the
+admission policy, the AgentSession controller, the images, and a session
+surviving a node reboot. The object shapes follow gr8's, and the unit tests
+check them.
+
+## License
+
+Apache 2.0.

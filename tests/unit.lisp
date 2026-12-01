@@ -355,3 +355,44 @@
         (is (equal "AgentSession" (multigr8::jget claim "metadata" "ownerReferences" 0 "kind")))
         (is (equal "u1" (multigr8::jget claim "metadata" "ownerReferences" 0 "uid"))))))
   (is (multigr8::agent-session-wants-running-p (multigr8::parse-json "{\"spec\": {}}"))))
+
+;;; Network history and approvals from flows
+
+(test flow-history
+  (let* ((dir (format nil "/tmp/multigr8-test-~A/" (multigr8::hex (multigr8::random-bytes 4))))
+         (flow (multigr8::parse-json
+                "{\"pod\": \"s-x\", \"verdict\": \"FORWARDED\", \"time\": \"2026-12-01T00:00:00Z\",
+                  \"l7\": {\"host\": \"api.anthropic.com\", \"method\": \"POST\", \"path\": \"/v1/messages\", \"status\": 200},
+                  \"program\": \"/usr/local/bin/claude\"}")))
+    (with-config (:data-directory dir)
+      (unwind-protect
+           (progn
+             (multigr8::record-flow "s-x" flow)
+             (multigr8::record-flow "s-x" (multigr8::parse-json
+                                           "{\"pod\": \"s-x\", \"verdict\": \"DROPPED\", \"peerName\": \"pastebin.com\"}"))
+             (let ((history (multigr8::session-history "s-x")))
+               (is (= 2 (length history)))
+               (is (equal "pastebin.com" (multigr8::jget history 0 "host")) "newest first")
+               (is (equal "POST" (multigr8::jget history 1 "method")))
+               (is (equal "/usr/local/bin/claude" (multigr8::jget history 1 "program"))))
+             ;; A restarted GUI reads it back from its data directory.
+             (clrhash multigr8::*history*)
+             (is (= 2 (length (multigr8::session-history "s-x"))))
+             (multigr8::forget-session-history "s-x")
+             (is (= 0 (length (multigr8::session-history "s-x")))))
+        (uiop:delete-directory-tree (pathname dir) :validate t :if-does-not-exist :ignore)))))
+
+(test pending-flows-become-approvals
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+      (setf (gethash "s-x" multigr8::*sessions*) (record :hook "working"))
+      (multigr8::flow-event (multigr8::parse-json
+                             "{\"pod\": \"s-x\", \"verdict\": \"PENDING\", \"l7\": {\"host\": \"PyPI.org\"}}"))
+      (multigr8::flow-event (multigr8::parse-json
+                             "{\"pod\": \"s-x\", \"verdict\": \"PENDING\", \"l7\": {\"host\": \"pypi.org\"}}"))
+      (multigr8::flow-event (multigr8::parse-json
+                             "{\"pod\": \"other\", \"verdict\": \"PENDING\", \"l7\": {\"host\": \"evil.example\"}}"))
+      (let ((record (gethash "s-x" multigr8::*sessions*)))
+        (is (equal '("pypi.org") (mapcar #'car (multigr8::session-approvals record))))
+        (is (string= "needs-you" (multigr8::session-state record))))
+      (is (null (gethash "other" multigr8::*sessions*))))))

@@ -146,6 +146,13 @@ t.close();
   check(review.status === 200 && (review.data.untracked || "").includes("E2E"), "review lists the new file");
 }
 
+// Push reports git's own failure: this session has no git credential.
+{
+  const push = await call("POST", `/api/sessions/${name}/push`);
+  check(push.status === 200 && push.data.ok === false && push.data.output.length > 0,
+        `push without a credential fails with git's message (${(push.data.output || "").split("\n")[0]})`);
+}
+
 // Stop keeps the workspace; start resumes on it.
 check((await call("POST", `/api/sessions/${name}/stop`)).status === 200, "stop");
 await waitFor(name, (s) => s && s.state === "stopped" && !s.phase, "the session stops and its Pod goes");

@@ -413,6 +413,8 @@ To prove in milestone 1 or 4:
 
 Each step is usable on its own, and the first one tests the assumption everything else rests on.
 
+Status, 2026-12-01: all eight are built. Steps 1 to 3 and 5 to 7 were run end to end on gr8s from inside a gr8 sandbox (`tests/e2e*.mjs`), with sessions on two nodes. What a sandbox can't do is left to run on a cluster you administer: the fencing objects of step 4 against live gr8s (ClusterNetworkPolicies, stand-in credentials, approvals from real flows), the admission policy, the AgentSession controller of step 8, the images, and a node reboot. The README lists what was verified.
+
 1. **Proof by hand.** Apply the manifests with kubectl, start one session Pod, attach with `kubectl exec`, detach, reboot the laptop, reattach. Reboot the cluster's node, and check that the claim and the conversation come back. No GUI yet. Until gr8s is fixed, `kubectl exec -it` may not resize the terminal.
 2. **One terminal in a browser.** A minimal GUI that lists session Pods and attaches xterm.js to one of them.
 3. **Create and stop.** The new-session form, the clone step, stop and delete.
