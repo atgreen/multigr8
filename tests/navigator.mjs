@@ -31,7 +31,7 @@ for (const s of sessions) {
   if (s.state === "needs-you") expected["inbox:"]++;
   if (s.state === "finished") expected["review:"]++;
   if (s.mission) expected[`mission:${s.mission}`] = (expected[`mission:${s.mission}`] || 0) + 1;
-  if (s.project) expected[`project:${s.project}`] = (expected[`project:${s.project}`] || 0) + 1;
+  if (s.projectName) expected[`project:${s.projectName}`] = (expected[`project:${s.projectName}`] || 0) + 1;
 }
 const counts = await shown();
 const wrong = Object.entries(expected).filter(([key, n]) => counts[key] !== n);

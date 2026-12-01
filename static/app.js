@@ -13,6 +13,7 @@ const stateLabels = {
 const app = {
   sessions: new Map(),   // name -> session JSON
   missions: new Map(),   // name -> mission JSON
+  projects: new Map(),   // name -> project JSON (multigr8-kdw.1)
   selection: {kind: "view", key: "all"},  // what the list shows; see selectionTest
   pins: new Set(),       // pinned session names (this browser's)
   savedViews: [],        // [{name, query}] (this browser's); see viewTest
@@ -376,8 +377,8 @@ function paletteItems() {
   for (const v of VIEWS) items.push({kind: "view", label: v.label, run: () => select({kind: "view", key: v.key})});
   for (const v of app.savedViews) items.push({kind: "view", label: v.name, detail: v.query, run: () => select({kind: "saved", key: v.name})});
   for (const m of app.missions.values()) items.push({kind: "mission", label: m.name, detail: m.brief, run: () => select({kind: "mission", key: m.name})});
-  const projects = new Set([...app.sessions.values()].map((s) => s.project).filter(Boolean));
-  for (const p of projects) items.push({kind: "project", label: p, run: () => select({kind: "project", key: p})});
+  const projects = new Set([...app.projects.keys(), ...[...app.sessions.values()].map((s) => s.projectName).filter(Boolean)]);
+  for (const p of projects) items.push({kind: "project", label: app.projects.get(p)?.title || p, run: () => select({kind: "project", key: p})});
   for (const s of app.sessions.values()) {
     items.push({kind: "session", label: titleOf(s), detail: [stateLabels[s.state], s.name, s.mission].filter(Boolean).join(" · "),
                 run: () => openInPane(s.name)});
@@ -925,7 +926,7 @@ function selectionTest(selection) {
     case "inbox": return needsYou;
     case "review": return (s) => s.state === "finished";
     case "mission": return (s) => s.mission === selection.key;
-    case "project": return (s) => s.project === selection.key;
+    case "project": return (s) => s.projectName === selection.key || s.project === selection.key;
     case "pinned": return (s) => app.pins.has(s.name);
     default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).test;
   }
@@ -937,7 +938,7 @@ function selectionLabel(selection) {
     case "inbox": return "Inbox";
     case "review": return "Review";
     case "mission": return `Mission: ${selection.key}`;
-    case "project": return `Project: ${selection.key}`;
+    case "project": return `Project: ${app.projects.get(selection.key)?.title || selection.key}`;
     case "pinned": return "Pinned";
     default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).label;
   }
@@ -981,6 +982,7 @@ function navigatorCounts() {
                   saved: new Map(app.savedViews.map((v) => [v.name, 0])), missions: new Map(), projects: new Map()};
   const saved = app.savedViews.map((v) => [v.name, viewTest(v.query)]);
   for (const name of app.missions.keys()) counts.missions.set(name, 0);
+  for (const p of app.projects.values()) if (!p.deleting) counts.projects.set(p.name, 0);
   for (const s of app.sessions.values()) {
     if (needsYou(s)) counts.inbox++;
     if (s.state === "finished") counts.review++;
@@ -988,7 +990,7 @@ function navigatorCounts() {
     for (const view of VIEWS) if (view.test(s)) counts.views.set(view.key, counts.views.get(view.key) + 1);
     for (const [name, test] of saved) if (test(s)) counts.saved.set(name, counts.saved.get(name) + 1);
     if (s.mission) counts.missions.set(s.mission, (counts.missions.get(s.mission) || 0) + 1);
-    if (s.project) counts.projects.set(s.project, (counts.projects.get(s.project) || 0) + 1);
+    if (s.projectName) counts.projects.set(s.projectName, (counts.projects.get(s.projectName) || 0) + 1);
   }
   return counts;
 }
@@ -1028,7 +1030,11 @@ function renderNavigator() {
                               {title: [app.missions.get(name)?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · ")});
                })),
     ...section("projects", "Projects", sum(counts.projects),
-               projects.map(([name, n]) => entry("project", name, name, n))),
+               projects.map(([name, n]) => {
+                 const p = app.projects.get(name);
+                 return entry("project", name, p?.title || name, n,
+                              {title: p ? [p.repo, p.namespace, p.archived ? "archived" : ""].filter(Boolean).join(" · ") : ""});
+               })),
     entry("pinned", "", "Pinned", counts.pinned, {top: true}));
   if (focused) host.querySelector(`[data-nav="${CSS.escape(focused)}"]`)?.focus();
   renderBulk();
@@ -1881,6 +1887,20 @@ function followEvents() {
   events.addEventListener("mission", (event) => {
     const mission = JSON.parse(event.data);
     app.missions.set(mission.name, mission);
+    scheduleRail();
+  });
+  // Projects (multigr8-kdw.1), live, so one with no sessions yet is listed too.
+  events.addEventListener("projects", (event) => {
+    app.projects = new Map(JSON.parse(event.data).map((p) => [p.name, p]));
+    scheduleRail();
+  });
+  events.addEventListener("project", (event) => {
+    const p = JSON.parse(event.data);
+    app.projects.set(p.name, p);
+    scheduleRail();
+  });
+  events.addEventListener("project-removed", (event) => {
+    app.projects.delete(JSON.parse(event.data).name);
     scheduleRail();
   });
   events.addEventListener("mission-removed", (event) => {

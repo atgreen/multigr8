@@ -70,6 +70,13 @@ await until(async () => (await evaluate("typeof app")) === "object", 30);
 const labels = await evaluate(`(async () => { openPalette(); await new Promise((r) => setTimeout(r, 800));
   palette.items = paletteItems(); renderPalette(); const l = palette.shown.map((x) => x.label); $("#palette").close(); return l; })()`);
 check(labels.includes("New project…"), "the palette offers New project…");
+// The sidebar lists projects, one without sessions too.
+await fetch(`${it.base}/api/projects`, {method: "POST", headers: {Origin: it.base, "Content-Type": "application/json"},
+  body: JSON.stringify({name: "empty-one", title: "Empty one"})});
+check(await until(async () => (await evaluate(`[...document.querySelectorAll('[data-kind="project"]')].map((e) => e.textContent).join("|")`)).includes("Empty one0"), 10),
+      "the sidebar lists a project with no sessions yet, by its title");
+check((await evaluate(`[...document.querySelectorAll('[data-kind="project"]')].some((e) => e.dataset.key === "atgreen-cl-tuition" && e.textContent.endsWith("2"))`)),
+      "and counts a project's sessions");
 check(labels.includes("Archive project atgreen-cl-tuition"), "and Archive for each project");
 
 it.stop();

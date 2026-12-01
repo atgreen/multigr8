@@ -175,6 +175,8 @@ when given."
          ;; The agent it logs in once for everyone (multigr8-dfw).
          "login" (let ((login (jget spec "login"))) (if (plusp (length (or login ""))) login :null))
          "project" (or (repo-project (jget spec "repo")) :null)
+         ;; The Project it is in (multigr8-kdw.1): the one it was made in, else its repository's.
+         "projectName" (or (and claim (session-project-name claim)) :null)
          "tags" (or (jget spec "tags") #())
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)

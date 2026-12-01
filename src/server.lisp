@@ -429,6 +429,7 @@ configured one, or names the host it was sent to."
                                    +security-headers+))
                (write-ascii (format nil "event: sessions~%data: ~A~%~%" (to-json (sessions-json))) stream)
                (write-ascii (format nil "event: missions~%data: ~A~%~%" (to-json (missions-json))) stream)
+               (write-ascii (format nil "event: projects~%data: ~A~%~%" (to-json (projects-json))) stream)
                (write-ascii (format nil "event: usage~%data: ~A~%~%" (to-json (usage-json))) stream)
                (force-output stream)
                (loop while *running*
