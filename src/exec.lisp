@@ -38,7 +38,7 @@
                               (ignore-errors (close stream))
                               (ignore-errors (usocket:socket-close socket)))))
         (write-head stream (format nil "GET ~A HTTP/1.1" path)
-                    (append `(("Host" . ,(nth-value 1 (parse-url (kube-server kube))))
+                    (append `(("Host" . ,(host-header (kube-server kube)))
                               ("Upgrade" . "websocket")
                               ("Connection" . "Upgrade")
                               ("Sec-WebSocket-Key" . ,(base64-encode (random-bytes 16)))

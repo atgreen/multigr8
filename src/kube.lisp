@@ -118,7 +118,7 @@ until the server ends the watch. Returns the last resourceVersion seen."
                                                      (and resource-version
                                                           `(("resourceVersion" . ,resource-version)))
                                                      query)))
-                       (append `(("Host" . ,(nth-value 1 (parse-url (kube-server kube))))
+                       (append `(("Host" . ,(host-header (kube-server kube)))
                                  ("Accept" . "application/json"))
                                (kube-headers kube)))
            (force-output stream)

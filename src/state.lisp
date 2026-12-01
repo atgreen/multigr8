@@ -241,7 +241,7 @@ but allowing it still lets the agent's next try through.")
                  (unwind-protect
                       (progn
                         (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" (flows-path))
-                                    (append `(("Host" . ,(nth-value 1 (parse-url (kube-server *kube*))))
+                                    (append `(("Host" . ,(host-header (kube-server *kube*)))
                                               ("Accept" . "application/json"))
                                             (kube-headers *kube*)))
                         (force-output stream)

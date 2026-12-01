@@ -34,8 +34,13 @@ if [ -z "${MULTIGR8_REPO:-}" ]; then
   exit 0
 fi
 
-git clone ${MULTIGR8_BASE:+--branch "$MULTIGR8_BASE"} -- "$MULTIGR8_REPO" "$workdir"
+# With a git token, git answers the host's challenge with the session's
+# stand-in, read from the environment each time (it changes with every Pod),
+# and the egress proxy swaps in the real token for this repository alone.
+helper='!f() { test "$1" = get && test -n "$GIT_TOKEN" && echo username=x-access-token && echo "password=$GIT_TOKEN"; }; f'
+git -c credential.helper="$helper" clone ${MULTIGR8_BASE:+--branch "$MULTIGR8_BASE"} -- "$MULTIGR8_REPO" "$workdir"
 cd "$workdir"
+git config credential.helper "$helper"
 if [ -n "${MULTIGR8_BRANCH:-}" ]; then
   git checkout -b "$MULTIGR8_BRANCH"
 fi

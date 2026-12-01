@@ -1,1 +1,305 @@
+;;;; Unit tests: everything that needs no cluster.
+
 (in-package #:multigr8/tests)
+
+(in-suite multigr8)
+
+(defmacro with-config ((&rest options) &body body)
+  `(let ((multigr8::*config* (multigr8::make-config :namespace "agents" :secret (multigr8::utf8 "k")
+                                                    ,@options)))
+     ,@body))
+
+;;; Crypto and encodings
+
+(test digests
+  (is (string= "a9993e364706816aba3e25717850c26c9cd0d89d" (multigr8::hex (multigr8::sha1 "abc"))))
+  (is (string= "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+               (multigr8::hex (multigr8::sha256 "abc"))))
+  ;; RFC 4231 test case 2
+  (is (string= "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+               (multigr8::hex (multigr8::hmac-sha256 "Jefe" "what do ya want for nothing?")))))
+
+(test base64
+  (is (string= "Zm9vYmFy" (multigr8::base64-encode "foobar")))
+  (is (string= "Zm9vYg==" (multigr8::base64-encode "foob")))
+  (is (string= "Zm9vYg" (multigr8::base64-encode "foob" :url t)))
+  (is (equalp (multigr8::utf8 "foob") (multigr8::base64-decode "Zm9vYg==")))
+  (is (equalp (multigr8::utf8 "foob") (multigr8::base64-decode "Zm9vYg")))
+  (let ((bytes (multigr8::random-bytes 100)))
+    (is (equalp bytes (multigr8::base64-decode (multigr8::base64-encode bytes :url t))))))
+
+(test websocket-accept
+  (is (string= "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" (multigr8::ws-accept-key "dGhlIHNhbXBsZSBub25jZQ=="))))
+
+(test constant-time-equal
+  (is (multigr8::constant-time-equal "abc" "abc"))
+  (is (not (multigr8::constant-time-equal "abc" "abd")))
+  (is (not (multigr8::constant-time-equal "abc" "abcd"))))
+
+;;; JSON
+
+(test json
+  (let ((value (multigr8::parse-json "{\"a\": {\"b\": [1, 2, {\"c\": null}]}, \"t\": true, \"f\": false}")))
+    (is (= 2 (multigr8::jget value "a" "b" 1)))
+    (is (null (multigr8::jget value "a" "b" 2 "c")))
+    (is (eq t (multigr8::jget value "t")))
+    (is (null (multigr8::jget value "f")))
+    (is (null (multigr8::jget value "missing" "deeper"))))
+  (is (string= "{\"a\":1,\"b\":false}" (multigr8::to-json (multigr8::obj "a" 1 "b" nil "c" :omit))))
+  (let ((o (multigr8::obj)))
+    (setf (multigr8::jget o "x" "y") 3)
+    (is (string= "{\"x\":{\"y\":3}}" (multigr8::to-json o)))))
+
+;;; HTTP pieces
+
+(defun octet-stream (string)
+  (flexi-streams:make-in-memory-input-stream (multigr8::utf8 string)))
+
+(test http-parsing
+  (multiple-value-bind (scheme host port path) (multigr8::parse-url "https://example.com:6443/api/v1?x=1")
+    (is (equal '("https" "example.com" 6443 "/api/v1?x=1") (list scheme host port path))))
+  (is (equal '(("a" . "1 2") ("b" . "é")) (multigr8::parse-query "a=1+2&b=%C3%A9")))
+  (is (string= "a%2Fb%20c" (multigr8::url-encode "a/b c")))
+  (let* ((s (octet-stream (format nil "Content-Type: x~C~CX-Two:  2 ~C~C~C~Cbody" #\Return #\Newline
+                                  #\Return #\Newline #\Return #\Newline)))
+         (headers (multigr8::read-headers s)))
+    (is (equal "2" (multigr8::header "x-two" headers)))))
+
+(defun chunked (&rest pieces)
+  "PIECES as a chunked body, ended by the zero-length chunk."
+  (with-output-to-string (out)
+    (dolist (piece pieces)
+      (format out "~X~C~C~A~C~C" (length (multigr8::utf8 piece)) #\Return #\Newline piece #\Return #\Newline))
+    (format out "0~C~C~C~C" #\Return #\Newline #\Return #\Newline)))
+
+(test chunked-lines
+  ;; Lines split across chunks, and chunks holding several lines.
+  (let ((next (multigr8::make-line-reader
+               (octet-stream (chunked "{\"a\":" (format nil "1}~%{\"b\":2") (format nil "}~%~%")))
+               '(("transfer-encoding" . "chunked")))))
+    (is (string= "{\"a\":1}" (funcall next)))
+    (is (string= "{\"b\":2}" (funcall next)))
+    (is (string= "" (funcall next)))
+    (is (null (funcall next)))))
+
+(test websocket-frames
+  (dolist (mask '(nil t))
+    (dolist (size '(0 5 125 126 300 70000))
+      (let* ((payload (make-array size :element-type '(unsigned-byte 8) :initial-element 7))
+             (out (flexi-streams:make-in-memory-output-stream)))
+        (multigr8::ws-write-frame out multigr8::+ws-binary+ payload :mask mask)
+        (multiple-value-bind (opcode read fin)
+            (multigr8::ws-read-frame (flexi-streams:make-in-memory-input-stream
+                                      (flexi-streams:get-output-stream-sequence out)))
+          (is (= multigr8::+ws-binary+ opcode))
+          (is (equalp payload read))
+          (is (eq t fin)))))))
+
+;;; Validation and names
+
+(test validation
+  (is (multigr8::valid-hostname-p "registry.npmjs.org"))
+  (is (multigr8::valid-hostname-p "*.githubusercontent.com"))
+  (is (not (multigr8::valid-hostname-p "localhost")))
+  (is (not (multigr8::valid-hostname-p "bad_host.example")))
+  (is (not (multigr8::valid-hostname-p "-x.example")))
+  (is (multigr8::valid-branch-p "multigr8/fix-flaky-test"))
+  (dolist (bad '("../x" "a..b" "-x" "x/" "x.lock" "a b" "a//b" ".x" ""))
+    (is (not (multigr8::valid-branch-p bad)) "~S should be refused" bad))
+  (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "nope")))
+  (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "repo" "git@github.com:a/b")))
+  (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "hosts" (vector "not a host"))))
+  (is (multigr8::validate-spec (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b"
+                                              "branch" "x/y" "hosts" (vector "pypi.org")))))
+
+(test names
+  (is (string= "fix-the-flaky-raft-test" (multigr8::slug "Fix the flaky Raft test!")))
+  (let ((name (multigr8::session-name-for (multigr8::obj "title" "Fix: the flaky test" "agent" "bash"))))
+    (is (multigr8::starts-with-p "s-fix-the-flaky-test-" name))
+    (is (<= (length name) 63))))
+
+(test hook-token
+  (with-config ()
+    (is (string= "F780Xwd7U2dbjBruGkyPz_O3huyxmjOYJ2UoxOj4IXw" (multigr8::hook-token "s-x")))
+    (is (string/= (multigr8::hook-token "s-x") (multigr8::hook-token "s-y")))))
+
+;;; Pods
+
+(defun find-named (name vector)
+  (find name (coerce vector 'list) :key (lambda (x) (multigr8::jget x "name")) :test #'equal))
+
+(test session-pod
+  (with-config (:image "img" :hook-url "http://gui:8081")
+    (let* ((spec (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b" "branch" "x"
+                                "prompt" "do it"))
+           (pod (multigr8::build-pod "s-x" spec :credentials (list (multigr8::env-var "GIT_TOKEN" "gr8_1"))))
+           (agent (multigr8::jget pod "spec" "containers" 0))
+           (clone (multigr8::jget pod "spec" "initContainers" 0)))
+      (is (eq nil (multigr8::jget pod "spec" "automountServiceAccountToken")))
+      (is (eq t (multigr8::jget pod "spec" "securityContext" "runAsNonRoot")))
+      (is (equal "RuntimeDefault" (multigr8::jget pod "spec" "securityContext" "seccompProfile" "type")))
+      (is (equal "img" (multigr8::jget agent "image")))
+      (is (equalp #("multigr8-session" "claude") (multigr8::jget agent "command")))
+      (is (eq nil (multigr8::jget agent "securityContext" "allowPrivilegeEscalation")))
+      (is (equal "do it" (multigr8::jget (find-named "MULTIGR8_PROMPT" (multigr8::jget agent "env")) "value")))
+      (is (equal (multigr8::hook-token "s-x")
+                 (multigr8::jget (find-named "MULTIGR8_HOOK_TOKEN" (multigr8::jget agent "env")) "value")))
+      (is (find-named "GIT_TOKEN" (multigr8::jget clone "env")))
+      (is (equal "s-x" (multigr8::jget pod "metadata" "labels" "multigr8.gr8s.io/session")))
+      (is (null (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-ask")))
+      (is (null (find-named "egress-trust" (multigr8::jget pod "spec" "volumes"))))))
+  (with-config (:egress :gr8s :toolkit "tk")
+    (let ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash"))))
+      (is (equal "true" (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-ask")))
+      (is (equal "gr8s-egress" (multigr8::jget (find-named "egress-trust" (multigr8::jget pod "spec" "volumes"))
+                                               "projected" "sources" 0 "clusterTrustBundle" "name")))
+      (is (equal "tk" (multigr8::jget (find-named "toolkit" (multigr8::jget pod "spec" "volumes"))
+                                      "configMap" "name")))
+      (is (search "toolkit.txz" (multigr8::jget pod "spec" "initContainers" 0 "command" 2))))))
+
+(test claim-round-trip
+  (with-config ()
+    (let* ((spec (multigr8::obj "agent" "bash" "repo" "https://github.com/a/b" "branch" "x"
+                                "title" "T" "hosts" (vector "pypi.org")))
+           (claim (multigr8::build-claim "s-x" spec))
+           (back (multigr8::claim-spec claim)))
+      (is (equal "running" (multigr8::jget back "desired")))
+      (dolist (key '("agent" "repo" "branch" "title"))
+        (is (equal (multigr8::jget spec key) (multigr8::jget back key))))
+      (is (equalp #("pypi.org") (multigr8::jget back "hosts"))))))
+
+(test pod-lost
+  (flet ((pod (phase &optional reason container-reason)
+           (multigr8::parse-json
+            (format nil "{\"status\":{\"phase\":~S~@[,\"reason\":~S~],\"containerStatuses\":[{\"state\":{\"terminated\":{\"reason\":~S}}}]}}"
+                    phase reason (or container-reason "Error")))))
+    (is (multigr8::pod-lost-p (pod "Failed" "NodeShutdown")))
+    (is (multigr8::pod-lost-p (pod "Unknown")))
+    (is (multigr8::pod-lost-p (pod "Failed" nil "ContainerStatusUnknown")))
+    (is (not (multigr8::pod-lost-p (pod "Failed"))))
+    (is (not (multigr8::pod-lost-p (pod "Running"))))))
+
+;;; Egress
+
+(test network-policy
+  (with-config ()
+    (let* ((spec (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b" "hosts" (vector "pypi.org")))
+           (hosts (multigr8::session-hosts spec '("example.com")))
+           (policy (multigr8::session-network-policy "s-x" hosts)))
+      (is (member "api.anthropic.com" hosts :test #'string=))
+      (is (member "github.com" hosts :test #'string=))
+      (is (member "pypi.org" hosts :test #'string=))
+      (is (member "example.com" hosts :test #'string=))
+      (is (equal "Admin" (multigr8::jget policy "spec" "tier")))
+      (is (> (multigr8::jget policy "spec" "priority") 10))
+      (is (equal "agents" (multigr8::jget policy "spec" "subject" "pods" "namespaceSelector" "matchLabels"
+                                          "kubernetes.io/metadata.name")))
+      (is (equal "s-x" (multigr8::jget policy "spec" "subject" "pods" "podSelector" "matchLabels"
+                                       "multigr8.gr8s.io/session")))
+      (is (equal "Accept" (multigr8::jget policy "spec" "egress" 0 "action"))))))
+
+(test stand-ins
+  (is (cl-ppcre-free-match-p (multigr8::new-stand-in)))
+  (is (multigr8::starts-with-p "sk-ant-oat01-gr8_" (multigr8::new-stand-in "sk-ant-oat01-")))
+  (is (string/= (multigr8::new-stand-in) (multigr8::new-stand-in))))
+
+(defun cl-ppcre-free-match-p (string)
+  "STRING is gr8_ and 32 lowercase hex digits."
+  (and (= 36 (length string)) (multigr8::starts-with-p "gr8_" string)
+       (every (lambda (c) (digit-char-p c 16)) (subseq string 4))
+       (every (lambda (c) (not (upper-case-p c))) string)))
+
+(test credential-objects
+  (with-config ()
+    (let* ((credential (list :key "git-github.com" :env "GIT_TOKEN" :token "ghp_real"
+                             :hosts '("github.com" "api.github.com") :header "authorization"
+                             :template "Bearer {{ .Token }}" :prefix ""
+                             :paths (multigr8::git-credential-rule-paths "https://github.com/atgreen/gr8.git")))
+           (secret (multigr8::credential-secret "s-x" credential "gr8_abc" nil))
+           (profile (multigr8::session-security-profile "s-x" (list credential) nil))
+           (rule (multigr8::jget profile "spec" "rules" 0)))
+      (is (equal "gr8_abc" (multigr8::jget secret "metadata" "annotations" "gr8s.io/stand-in")))
+      (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))
+      (is (equal "s-x" (multigr8::jget profile "spec" "selector" "matchLabels" "multigr8.gr8s.io/session")))
+      (is (equal "ApiKey" (multigr8::jget rule "actions" "tokenTransformation" "type")))
+      (is (equal "Block" (multigr8::jget rule "actions" "tokenTransformation" "failStrategy")))
+      (is (equal "s-x-git-github.com" (multigr8::jget rule "actions" "tokenTransformation"
+                                                      "credentialRef" "secret" "name")))
+      (is (equalp '("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "/repos/atgreen/gr8")
+                  (mapcar (lambda (p) (multigr8::jget p "value"))
+                          (coerce (multigr8::jget rule "match" 0 "paths") 'list))))
+      (is (equal "Exact" (multigr8::jget rule "match" 0 "paths" 3 "type"))))))
+
+(test refuse-label
+  ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
+  (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))
+
+(test github-paths
+  (is (equal "a/b" (multigr8::github-repo-path "https://github.com/a/b.git")))
+  (is (equal "a/b" (multigr8::github-repo-path "https://github.com/a/b/")))
+  (is (null (multigr8::github-repo-path "https://gitlab.com/a/b")))
+  (is (null (multigr8::github-repo-path "https://github.com/a"))))
+
+;;; State
+
+(defun record (&key (phase "Running") (agent "claude") hook approvals activity (desired "running"))
+  (multigr8::make-session
+   :name "s-x"
+   :claim (multigr8::obj "metadata" (multigr8::obj "name" "s-x"
+                                                   "annotations" (multigr8::obj "multigr8.gr8s.io/agent" agent
+                                                                                "multigr8.gr8s.io/desired" desired)))
+   :pod (and phase (multigr8::obj "status" (multigr8::obj "phase" phase)))
+   :hook-state hook :approvals approvals :activity activity))
+
+(test session-states
+  (is (string= "starting" (multigr8::session-state (record :phase nil))))
+  (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
+  (is (string= "starting" (multigr8::session-state (record :phase "Pending"))))
+  (is (string= "failed" (multigr8::session-state (record :phase "Failed"))))
+  (is (string= "working" (multigr8::session-state (record))))
+  (is (string= "needs-you" (multigr8::session-state (record :hook "needs-input"))))
+  (is (string= "finished" (multigr8::session-state (record :hook "finished"))))
+  (is (string= "needs-you" (multigr8::session-state (record :hook "working" :approvals '(("x.org" . 0))))))
+  (is (string= "working" (multigr8::session-state (record :agent "bash" :activity (get-universal-time)))))
+  (is (string= "needs-you" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
+
+(test notification-text
+  (multiple-value-bind (title body)
+      (multigr8::notification-text (multigr8::obj "name" "s-x" "title" "Fix" "state" "needs-you"
+                                                   "approvals" (vector (multigr8::obj "host" "pypi.org"))))
+    (is (string= "Fix needs you" title))
+    (is (search "pypi.org" body)))
+  (is (string= "s-x finished"
+               (multigr8::notification-text (multigr8::obj "name" "s-x" "title" "" "state" "finished")))))
+
+(test hook-detail
+  (is (string= "Claude needs your permission to use Bash"
+               (multigr8::hook-detail "needs-input" "{\"message\":\"Claude needs your permission to use Bash\"}")))
+  (is (string= "finished its turn" (multigr8::hook-detail "finished" ""))))
+
+;;; Review
+
+(test review-sections
+  (let ((sections (multigr8::split-sections
+                   (format nil "@@branch b~%@@base origin/main abc~%@@status~%## b~% M x~%@@patch~%+a~%-b"))))
+    (is (string= "b" (gethash "branch" sections)))
+    (is (string= "origin/main abc" (gethash "base" sections)))
+    (is (string= (format nil "## b~% M x") (gethash "status" sections)))
+    (is (string= (format nil "+a~%-b") (gethash "patch" sections)))))
+
+;;; Login
+
+(test passwords
+  (let ((hash (multigr8::hash-password "correct horse" :iterations 1000)))
+    (is (multigr8::check-password "correct horse" hash))
+    (is (not (multigr8::check-password "wrong" hash)))
+    (is (not (multigr8::check-password "correct horse" "plain")))))
+
+(test cookies
+  (with-config ()
+    (let ((cookie (multigr8::make-login-cookie)))
+      (is (multigr8::valid-login-cookie-p cookie))
+      (is (not (multigr8::valid-login-cookie-p (concatenate 'string cookie "x"))))
+      (is (not (multigr8::valid-login-cookie-p "user.99999999999.forged")))
+      (let ((multigr8::*config* (multigr8::make-config :secret (multigr8::utf8 "other"))))
+        (is (not (multigr8::valid-login-cookie-p cookie)))))))

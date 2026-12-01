@@ -141,6 +141,14 @@ send them), and NIL at its end."
   (join "&" (loop for (k . v) in alist
                   collect (format nil "~A=~A" (url-encode k) (url-encode (princ-to-string v))))))
 
+(defun host-header (url)
+  "The Host header for URL: its host, with the port when it is not the scheme's own."
+  (multiple-value-bind (scheme host port) (parse-url url)
+    (let ((host (if (find #\: host) (format nil "[~A]" host) host)))
+      (if (= port (if (string= scheme "https") 443 80))
+          host
+          (format nil "~A:~D" host port)))))
+
 (defun parse-url (url)
   "(values scheme host port path) of an http or https URL."
   (let* ((scheme-end (search "://" url))
@@ -191,10 +199,10 @@ send them), and NIL at its end."
   (multiple-value-bind (stream socket) (open-connection url :tls tls :timeout timeout)
     (unwind-protect
          (multiple-value-bind (scheme host port path) (parse-url url)
-           (declare (ignore scheme port))
+           (declare (ignore scheme host port))
            (let ((body (and body (octets body))))
              (write-head stream (format nil "~A ~A HTTP/1.1" method path)
-                         (append `(("Host" . ,host) ("Connection" . "close")
+                         (append `(("Host" . ,(host-header url)) ("Connection" . "close")
                                    ("Content-Length" . ,(and body (length body))))
                                  headers))
              (when body (write-sequence body stream))
