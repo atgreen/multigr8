@@ -1674,7 +1674,12 @@ function openMissionDialog() {
   $("#mission-agent").replaceChildren(...app.config.agents.map((a) => el("option", {value: a.name}, a.name)));
   $("#mission-size").replaceChildren(...(app.config.sizes || ["standard"]).map((size) => el("option", {value: size}, size)));
   updateMissionDialog();
+  $("#mission-create").disabled = false;
   $("#mission-dialog").showModal();
+  // Without the Mission resource, say what to install rather than fail on Create (multigr8-4h5).
+  api("GET", "/api/missions/status").then((status) => {
+    if (!status.on) { $("#mission-error").textContent = status.hint; $("#mission-create").disabled = true; }
+  }).catch(() => {});
 }
 
 async function fetchGitHubItems() {

@@ -14,8 +14,11 @@ import http from "node:http";
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
 const NOTE = "multigr8.gr8s.io/";
 
-export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17} = {}) {
+export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17,
+                               missionsInstalled = true} = {}) {
   let version = 1;
+  // Whether the Mission resource is installed: a test can install it later.
+  let missionsRoute = missionsInstalled;
   const flowWatchers = new Set();
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map(), events: new Map(),
                  secrets: new Map(), gr8runs: new Map()};
@@ -153,6 +156,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     }
     // /api/v1/namespaces/NS/RESOURCE[/NAME[/SUBRESOURCE]], or for Missions
     // /apis/multigr8.gr8s.io/v1alpha1/namespaces/NS/missions[/NAME[/status]]
+    if (!missionsRoute && parts[1] === "multigr8.gr8s.io" && parts[5] === "missions") {
+      count("missions not installed");
+      return send(response, 404, {kind: "Status", code: 404, message: "route not found"});
+    }
     if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "missions") {
       parts = ["api", "v1", ...parts.slice(3)];
     } else if (parts[0] === "apis" && parts[1] === "gr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "gr8runs") {
@@ -288,6 +295,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         namespace,
         stats: () => ({...stats}),
         execs: () => [...execs],
+        installMissions: () => { missionsRoute = true; },
         // A Secret in the fake namespace, its DATA as strings.
         secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),
           data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString("base64")]))}),

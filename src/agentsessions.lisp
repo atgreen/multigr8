@@ -103,16 +103,28 @@
   (loop for object being the hash-values of *agent-sessions*
         do (report-agent-session object)))
 
+(defvar *resource-recheck-seconds* 60
+  "How often the GUI looks again for a resource that isn't installed: Missions and
+AgentSessions turn on without a restart once it is (MULTIGR8_RECHECK_SECONDS, for tests).")
+
 (defun watch-agent-sessions ()
-  "Run the controller, if the AgentSession resource is installed."
-  (loop while *running*
-        do (handler-case
-               (progn
-                 (kube-request "GET" (agent-sessions-path) :query '(("limit" . "1")))
-                 (list-and-watch (agent-sessions-path) #'agent-session-event
-                                 :running (lambda () *running*)))
-             (kube-error (e)
-               (if (member (kube-error-status e) '(403 404))
-                   (progn (log-info "AgentSession controller off: ~A" (kube-error-message e))
-                          (return))
-                   (progn (log-warn "AgentSessions: ~A" e) (sleep 10)))))))
+  "Run the controller while the AgentSession resource is installed, and look for it
+again every *RESOURCE-RECHECK-SECONDS* while it isn't."
+  (let ((off nil))
+    (loop while *running*
+          do (handler-case
+                 (progn
+                   (kube-request "GET" (agent-sessions-path) :query '(("limit" . "1")))
+                   (when off
+                     (log-info "AgentSession controller on: the resource is installed")
+                     (setf off nil))
+                   (list-and-watch (agent-sessions-path) #'agent-session-event
+                                   :running (lambda () *running*)))
+               (kube-error (e)
+                 (if (member (kube-error-status e) '(403 404))
+                     (progn (unless off
+                              (log-info "AgentSession controller off: ~A; looking again every ~D s"
+                                        (kube-error-message e) *resource-recheck-seconds*))
+                            (setf off t)
+                            (sleep *resource-recheck-seconds*))
+                     (progn (log-warn "AgentSessions: ~A" e) (sleep 10))))))))

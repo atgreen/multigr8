@@ -188,6 +188,7 @@ node tests/passkeys.mjs                              # add a passkey, then log i
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 from an image volume
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
+node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

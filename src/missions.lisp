@@ -447,18 +447,31 @@ and move pipelines on."
             unless (member name names :test #'equal)
               do (remhash name *missions*)))))
 
+(defvar *missions-off* nil
+  "Why Missions are off, the API's words, while the Mission resource isn't installed.")
+
+(defparameter +missions-hint+
+  "Missions need the Mission resource on the cluster: kubectl apply -f deploy/crd.yaml")
+
 (defun watch-missions ()
-  "Follow Missions, if the resource is installed."
+  "Follow Missions while the resource is installed, and look for it again every
+*RESOURCE-RECHECK-SECONDS* while it isn't (multigr8-4h5)."
   (loop while *running*
         do (handler-case
                (progn
                  (kube-request "GET" (missions-path) :query '(("limit" . "1")))
+                 (when *missions-off*
+                   (log-info "Missions on: the Mission resource is installed")
+                   (setf *missions-off* nil))
                  (list-and-watch (missions-path) #'mission-event
                                  :running (lambda () *running*) :on-resync #'reset-missions))
              (kube-error (e)
                (if (member (kube-error-status e) '(403 404))
-                   (progn (log-info "Missions off: ~A" (kube-error-message e))
-                          (return))
+                   (progn (unless *missions-off*
+                            (log-info "Missions off: ~A; looking again every ~D s"
+                                      (kube-error-message e) *resource-recheck-seconds*))
+                          (setf *missions-off* (kube-error-message e))
+                          (sleep *resource-recheck-seconds*))
                    (progn (log-warn "Missions: ~A" e) (sleep 10)))))))
 
 ;;; Best of N: keeping one (multigr8-5co.4)

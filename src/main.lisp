@@ -74,6 +74,7 @@ since running session Pods hold tokens made from it."
     (setf *push-insecure* (and (env "MULTIGR8_PUSH_INSECURE") t))
     (setf *alert-hook-refusals* (parse-integer (env "MULTIGR8_ALERT_HOOK_REFUSALS" "30")))
     (setf *discard-seconds* (* 3600 (parse-integer (env "MULTIGR8_DISCARD_HOURS" "24"))))
+    (setf *resource-recheck-seconds* (parse-integer (env "MULTIGR8_RECHECK_SECONDS" "60")))
     ;; MULTIGR8_STUCK_SECONDS is for tests; people set minutes.
     (setf *stuck-seconds* (cond ((env "MULTIGR8_STUCK_SECONDS") (parse-integer (env "MULTIGR8_STUCK_SECONDS")))
                                 ((env "MULTIGR8_STUCK_MINUTES") (* 60 (parse-integer (env "MULTIGR8_STUCK_MINUTES"))))
