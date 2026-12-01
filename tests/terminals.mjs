@@ -63,6 +63,10 @@ const made = await evaluate(`(() => {
 })()`);
 check(names.every((n) => made[n] >= 1), `every session opened made a socket (${Object.keys(made).length} sessions)`);
 check(shown.every((n) => made[n] >= 2), `the panes still showing reconnected (${shown.map((n) => made[n]).join(", ")} sockets)`);
+// Every attach fails here, so each retry should wait twice as long, 500 ms up to
+// 10 s: about 6 tries in the 20 s a pane has been open, not one every 500 ms
+// (multigr8-20k.8).
+check(shown.every((n) => made[n] <= 8), `a terminal that can't attach backs off (${shown.map((n) => made[n]).join(", ")} tries; at most 8)`);
 const strays = await evaluate(`(() => {
   const shown = new Set(app.panes.map((p) => p.name));
   return __sockets.filter((s) => !shown.has(s.name) && s.closed === null).map((s) => s.name);

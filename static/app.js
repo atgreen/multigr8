@@ -393,7 +393,6 @@ function connect(pane) {
   socket.binaryType = "arraybuffer";
   pane.socket = socket;
   socket.onopen = () => {
-    pane.retry = 0;
     pane.term.reset();
     sendSize(pane, pane.term.cols, pane.term.rows);
   };
@@ -404,6 +403,9 @@ function connect(pane) {
       if (message.type === "exit") pane.term.write("\r\n\x1b[2m[detached]\x1b[0m\r\n");
       return;
     }
+    // Only a terminal that shows something has attached: a failed attach opens too,
+    // then says why and closes, and must go on backing off (multigr8-20k.8).
+    pane.retry = 0;
     pane.term.write(new Uint8Array(event.data));
   };
   socket.onclose = () => {
