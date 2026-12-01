@@ -276,6 +276,27 @@ function ensureTerminal(pane) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($(".terminal-host", pane.element));
+  // What tmux copies (a drag, in its copy mode) reaches the clipboard by OSC 52,
+  // "52;SELECTION;BASE64", tmux leaving SELECTION empty. Written only: a query ("?")
+  // would type the user's clipboard into the session.
+  term.parser.registerOscHandler(52, (data) => {
+    const [selection, encoded] = data.split(";");
+    if (encoded === undefined || encoded === "?" || !(selection === "" || selection.includes("c"))) return true;
+    try {
+      const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+      navigator.clipboard?.writeText(new TextDecoder().decode(bytes)).catch(() => {});
+    } catch {}
+    return true;
+  });
+  // A selection made with Shift held (past tmux's mouse) copies with Ctrl+C, which
+  // otherwise interrupts; Ctrl+Shift+C always copies.
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown" || !event.ctrlKey || event.key.toLowerCase() !== "c") return true;
+    if (!event.shiftKey && !term.hasSelection()) return true;
+    if (term.hasSelection()) navigator.clipboard?.writeText(term.getSelection());
+    event.preventDefault();
+    return false;
+  });
   term.onData((data) => {
     if (app.ctrl && data.length === 1) {
       const code = data.toUpperCase().charCodeAt(0);
