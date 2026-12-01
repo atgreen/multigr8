@@ -441,6 +441,12 @@
                      (string (code-char 3)) 42))
     (signals multigr8::bad-request (multigr8::validate-input bad))))
 
+(test missions-a-session-may-move-to
+  (is (string= "flaky-tests" (multigr8::validate-mission-name "flaky-tests")))
+  (is (string= "" (multigr8::validate-mission-name "")))
+  (dolist (bad (list "Flaky Tests" "-x" (make-string 64 :initial-element #\a) 7))
+    (signals multigr8::bad-request (multigr8::validate-mission-name bad))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

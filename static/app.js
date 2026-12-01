@@ -16,6 +16,7 @@ const app = {
   selection: {kind: "view", key: "all"},  // what the list shows; see selectionTest
   pins: new Set(),       // pinned session names (this browser's)
   savedViews: [],        // [{name, query}] (this browser's); see viewTest
+  marked: new Set(),     // sessions marked for a bulk action
   collapsed: new Set(),  // collapsed navigator sections (this browser's)
   panes: [],             // [{name, element, term, fit, socket, ...}] in pane order
   focused: 0,
@@ -78,6 +79,79 @@ function railOrder() {
     .sort((a, b) => (b.created || "").localeCompare(a.created || ""))
     .map((session) => session.name);
   return rail.order;
+}
+
+// ---------------------------------------------------------------- bulk actions
+
+// Marked sessions, and what can be done to all of them at once (multigr8-eco.3):
+// Shift-click marks one, Select all marks every one shown, Escape clears. Each action
+// says how many it will touch before it does, then runs eight at a time.
+function toggleMark(name) {
+  if (app.marked.has(name)) app.marked.delete(name); else app.marked.add(name);
+  scheduleRail();
+}
+
+async function bulkRun(verb, names, run) {
+  let done = 0, failed = 0;
+  const queue = [...names];
+  await Promise.all(Array.from({length: Math.min(8, queue.length)}, async () => {
+    while (queue.length) {
+      const name = queue.shift();
+      try { await run(name); done++; } catch (_) { failed++; }
+    }
+  }));
+  toast(`${verb} ${done} of ${names.length}${failed ? `; ${failed} failed` : ""}`, failed ? "error" : "info");
+}
+
+function bulkActions() {
+  const names = () => [...app.marked];
+  const path = (name) => `/api/sessions/${encodeURIComponent(name)}`;
+  const confirmed = (what) => confirm(`${what} ${app.marked.size} session${app.marked.size === 1 ? "" : "s"}?`);
+  const simple = (label, verb, method, suffix) => [label, async () => {
+    if (!confirmed(label)) return;
+    await bulkRun(verb, names(), (name) => api(method, path(name) + suffix));
+    if (method === "DELETE") app.marked.clear();
+    scheduleRail();
+  }];
+  return [
+    simple("Stop", "Stopped", "POST", "/stop"),
+    simple("Start", "Started", "POST", "/start"),
+    simple("Restart", "Restarted", "POST", "/restart"),
+    simple("Delete", "Deleted", "DELETE", ""),
+    ["Tag", async () => {
+      const text = prompt(`Tags to add to ${app.marked.size} sessions, separated by commas:`);
+      if (!text) return;
+      const add = text.split(/[\s,]+/).filter(Boolean);
+      await bulkRun("Tagged", names(), (name) => {
+        const tags = [...new Set([...(app.sessions.get(name)?.tags || []), ...add])];
+        return api("PATCH", path(name), {tags});
+      });
+    }],
+    ["Move to mission", async () => {
+      const mission = prompt(`Move ${app.marked.size} sessions to which mission? (empty: out of any)`, "");
+      if (mission === null) return;
+      await bulkRun("Moved", names(), (name) => api("PATCH", path(name), {mission: mission.trim()}));
+    }],
+    ["Broadcast", async () => {
+      const text = prompt(`Type into ${app.marked.size} sessions, then Enter:`);
+      if (!text) return;
+      if (!confirmed("Type into")) return;
+      await bulkRun("Typed into", names(), (name) => api("POST", path(name) + "/input", {text, enter: true}));
+    }],
+    ["Clear", () => { app.marked.clear(); scheduleRail(); }],
+  ];
+}
+
+function renderBulk() {
+  const bar = $("#bulk");
+  // Marks on sessions since gone don't count.
+  for (const name of app.marked) if (!app.sessions.has(name)) app.marked.delete(name);
+  bar.hidden = app.marked.size === 0;
+  $("#select-all").hidden = app.selection.kind === "inbox" || app.marked.size > 0;
+  if (bar.hidden) return;
+  bar.replaceChildren(el("span", {class: "bulk-count"}, `${app.marked.size} marked`),
+    ...bulkActions().map(([label, run]) =>
+      el("button", {class: label === "Delete" ? "danger" : "", "data-bulk": label, onclick: run}, label)));
 }
 
 // ---------------------------------------------------------------- the inbox
@@ -300,6 +374,7 @@ function selectionLabel(selection) {
 
 function select(selection) {
   app.selection = selection;
+  app.marked.clear();
   rail.order = null;
   remember("multigr8.selection", selection);
   showView("wall");
@@ -381,6 +456,7 @@ function renderNavigator() {
                projects.map(([name, n]) => entry("project", name, name, n))),
     entry("pinned", "", "Pinned", counts.pinned, {top: true}));
   if (focused) host.querySelector(`[data-nav="${CSS.escape(focused)}"]`)?.focus();
+  renderBulk();
   $("#list-head").textContent = `${selectionLabel(app.selection)} · ${railOrder().length}`;
 }
 
@@ -502,8 +578,10 @@ function renderRail() {
       rail.rows.set(session.name, row);
       list.append(row.element);
     }
-    if (row.session !== session || row.open !== open) {
-      row.element.className = `session state-${session.state}${open ? " open" : ""}`;
+    const marked = app.marked.has(session.name);
+    if (row.session !== session || row.open !== open || row.marked !== marked) {
+      row.marked = marked;
+      row.element.className = `session state-${session.state}${open ? " open" : ""}${marked ? " marked" : ""}`;
       row.element.replaceChildren(...railRowContent(session));
       row.session = session;
       row.open = open;
@@ -550,6 +628,7 @@ function followRail() {
   const open = (event) => {
     const item = event.target.closest("li[data-name]");
     if (!item) return;
+    if (event.shiftKey) { toggleMark(item.dataset.name); return; }
     if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
     if (event.target.closest(".tag-edit")) { editTags(item.dataset.name); return; }
     openInPane(item.dataset.name);
@@ -1157,6 +1236,13 @@ async function main() {
   followRail();
   followPeek();
   document.addEventListener("keydown", inboxKeys);
+  $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && app.marked.size && !event.target.closest("input, textarea, .xterm, dialog")) {
+      app.marked.clear();
+      scheduleRail();
+    }
+  });
   $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
   showView("wall");
   followEvents();

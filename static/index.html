@@ -37,7 +37,11 @@
       <div class="connection" id="connection">connecting…</div>
     </nav>
     <section class="wall" id="wall" aria-label="Sessions">
-      <div class="wall-head" id="list-head"></div>
+      <div class="wall-head">
+        <span id="list-head"></span>
+        <button id="select-all" title="Mark every session shown (Shift-click marks one)">Select all</button>
+        <div class="bulk" id="bulk" hidden></div>
+      </div>
       <div class="rail-empty" id="rail-empty">No sessions here.</div>
       <div class="inbox" id="inbox" hidden></div>
       <ul id="session-list"></ul>

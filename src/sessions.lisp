@@ -433,6 +433,29 @@ BAD-REQUEST for anything else (multigr8-bl1.5)."
                       (obj "metadata" (obj "annotations" (obj (note "tags") (to-json (coerce tags 'vector))))))
     name))
 
+(defun validate-mission-name (mission)
+  "MISSION, a Mission's name to move a session to, or \"\" for none; BAD-REQUEST else."
+  (unless (and (stringp mission)
+               (or (string= mission "")
+                   (and (<= (length mission) 63)
+                        (every (lambda (c) (or (char<= #\a c #\z) (char<= #\0 c #\9) (char= c #\-))) mission)
+                        (char/= (char mission 0) #\-) (char/= (char mission (1- (length mission))) #\-))))
+    (bad-request "~S is not a mission's name" mission))
+  mission)
+
+(defun set-session-mission (name mission)
+  "Move session NAME to MISSION, or out of any for \"\": its claim's annotation and
+label, and its Pod's label (multigr8-eco.3)."
+  (validate-mission-name mission)
+  (let ((label (if (string= mission "") :null mission)))
+    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                      (obj "metadata" (obj "annotations" (obj (note "mission") mission)
+                                           "labels" (obj +label-mission+ label))))
+    (ignore-errors
+     (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
+                       (obj "metadata" (obj "labels" (obj +label-mission+ label))))))
+  name)
+
 (defun set-desired (name desired)
   (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
                     (obj "metadata" (obj "annotations" (obj (note "desired") desired)))))
