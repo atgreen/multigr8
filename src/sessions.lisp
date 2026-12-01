@@ -402,7 +402,9 @@ later, or when MAX-RUNNING sessions already run. Unless START, it is made stoppe
 MISSION's spec.maxRunning when it has one (multigr8-str.2)."
   (and (under-cap-p (config-max-running *config*) (running-count))
        (or (null mission) (equal mission "")
-           (under-cap-p (mission-max-running mission) (running-count mission)))))
+           (and (under-cap-p (mission-max-running mission) (running-count mission))
+                ;; A mission over its budget starts nothing more (multigr8-666.2).
+                (not (mission-over-budget-p mission))))))
 
 (defun queue-order (claims priority)
   "CLAIMS in the order the queue starts them: the higher PRIORITY of their mission

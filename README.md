@@ -168,6 +168,7 @@ node tests/caps.mjs                                  # per-mission caps, and pri
 node tests/backlog.mjs                               # a list worked through a few at a time
 node tests/schedule.mjs                              # scheduled missions: a dated run when due
 node tests/spend.mjs                                 # spend reported by agents, per session and mission
+node tests/budget.mjs                                # a mission's budget pauses it, Raise budget resumes
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

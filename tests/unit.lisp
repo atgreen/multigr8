@@ -625,6 +625,18 @@
                                                    (multigr8::obj "usd" 0.35d0 "input" 5 "output" 2)))))
          1d-9)))
 
+(test budgets
+  ;; A mission's budget pauses it (multigr8-666.2).
+  (is (multigr8::over-budget-p 1 1.10d0))
+  (is (multigr8::over-budget-p 1 1))
+  (is (not (multigr8::over-budget-p 1 0.99d0)))
+  (is (not (multigr8::over-budget-p nil 500)))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 1)))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 2.5d0)))
+  (signals multigr8::bad-request
+    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 0)))
+  (signals multigr8::bad-request (multigr8::validate-budget "lots")))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
