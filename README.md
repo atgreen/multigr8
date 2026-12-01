@@ -174,6 +174,7 @@ node tests/capacity.mjs                              # sessions start only where
 node tests/health.mjs                                # the health page, and one alert for a burst of bad hooks
 node tests/spend-days.mjs                            # a daily ledger of reported spend
 node tests/scale-review.mjs                          # Review with 30 finished of 100 in one project: git asked once each
+node tests/refusals.mjs                              # held or refused hosts explained on the session's tmux status line
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

@@ -33,7 +33,9 @@
   (check nil)
   ;; What its agent last reported it spent (RECORD-SPEND), and when that was last
   ;; written to its claim.
-  (spend nil) (spend-saved 0))
+  (spend nil) (spend-saved 0)
+  ;; Hosts whose refusal its terminal was told of, as (host . time).
+  (explained '()))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -457,11 +459,61 @@ non-empty line, telling browsers when that line changed, at most once a second."
 
 ;;; Flows: approvals and history
 
+;;; A refused host, explained in the session's terminal (multigr8-1uy.11): on a
+;;; laptop gr8 says why a connection failed; in a Pod the GUI, which sees the flows,
+;;; says it on tmux's status line, where it doesn't mix with the agent's output.
+
+(defparameter +explain-again-seconds+ 600
+  "A host's refusal is explained again in a session only after this long.")
+
+(defun refusal-message (host verdict)
+  "The terminal's explanation of a connection to HOST with VERDICT; NIL unless it
+was held or refused."
+  (cond ((equal verdict "PENDING")
+         (format nil "multigr8: ~A is not on this session's allowed hosts; the connection waits until you approve it in multigr8." host))
+        ((member verdict '("DROPPED" "DENIED" "REFUSED") :test #'equal)
+         (format nil "multigr8: ~A was refused: it is not allowed for this session. Allow it in multigr8 to reach it." host))))
+
+(defun explain-due-p (explained host now)
+  "True unless HOST was explained in EXPLAINED ((host . time)...) lately."
+  (let ((last (cdr (assoc host explained :test #'string=))))
+    (or (null last) (>= (- now last) +explain-again-seconds+))))
+
+(defparameter +explain-script+
+  "for c in $(\"$1\" -S \"$2\" list-clients -F '#{client_name}'); do
+  \"$1\" -S \"$2\" display-message -c \"$c\" -d 15000 \"$3\"
+done"
+  "Show $3 on the status line of every terminal attached to the session's tmux ($1,
+socket $2). From outside tmux, display-message reaches a client only when named;
+with none attached the inbox's approval card says the same.")
+
+(defun explain-refusal (name host verdict)
+  "Tell session NAME's terminal why HOST was held or refused, once a while."
+  (let ((message (refusal-message host verdict))
+        (now (get-universal-time)))
+    (when (and message
+               (with-state
+                 (let ((record (session-record name)))
+                   (when (and record (explain-due-p (session-explained record) host now))
+                     (setf (session-explained record)
+                           (acons host now (remove host (session-explained record) :key #'car :test #'string=)))
+                     t))))
+      (spawn "explain refusal"
+             (lambda ()
+               (ignore-errors
+                (destructuring-bind (tmux socket-flag socket) (session-tmux)
+                  (declare (ignore socket-flag))
+                  (exec-run (sessions-namespace) name "agent"
+                            (list "sh" "-c" +explain-script+ "explain" tmux socket message)))))))))
+
+
 (defun flow-event (flow)
   (let* ((pod (jget flow "pod"))
          (name (and pod (with-state (and (gethash pod *sessions*) pod)))))
     (when name
       (record-flow name flow)
+      (when (flow-host flow)
+        (explain-refusal name (string-downcase (flow-host flow)) (jget flow "verdict")))
       (when (pending-flow-p flow)
         (let ((host (string-downcase (flow-host flow))))
           (updating (record name)

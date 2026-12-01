@@ -16,6 +16,7 @@ const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17} = {}) {
   let version = 1;
+  const flowWatchers = new Set();
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map()};
   const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set()};
   const stats = {};
@@ -108,6 +109,15 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     const url = new URL(request.url, "http://fake");
     if (url.pathname === "/fake/stats") return send(response, 200, {...stats});
     let parts = url.pathname.split("/").filter(Boolean);
+    // gr8s's flow stream, which a test feeds with flow() (a JSON line per flow).
+    if (url.pathname === `/apis/gr8s.io/v1/namespaces/${namespace}/flows` && url.searchParams.get("watch") === "true") {
+      count("watch flows");
+      response.writeHead(200, {"Content-Type": "application/json"});
+      response.flushHeaders();
+      flowWatchers.add(response);
+      response.on("close", () => flowWatchers.delete(response));
+      return;
+    }
     // With nodes: /api/v1/nodes, and every Pod at /api/v1/pods. Pods go to the
     // first node, as a scheduler that never refuses would put them.
     if (nodes && request.method === "GET" && url.pathname === "/api/v1/nodes") {
@@ -235,12 +245,14 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         stats: () => ({...stats}),
         execs: () => [...execs],
         onExec: (f) => { execOutput = f; },
+        // A flow, as gr8s streams them; resolves to how many watchers got it.
+        flow: (flow) => { for (const r of flowWatchers) r.write(JSON.stringify(flow) + "\n"); return flowWatchers.size; },
         // The running sessions, with their agents.
         running: () => [...store.pods.keys()].map((name) => ({
           name, agent: store.persistentvolumeclaims.get(name)?.metadata.annotations[NOTE + "agent"],
         })),
         close: () => {
-          for (const set of Object.values(watchers)) for (const r of set) r.end();
+          for (const set of [...Object.values(watchers), flowWatchers]) for (const r of set) r.end();
           server.closeAllConnections?.();
           server.close();
         },

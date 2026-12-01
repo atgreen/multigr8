@@ -701,6 +701,19 @@
                        (coerce (multigr8::ledger-days ledger after-midnight 3) 'list))))
     (is (= 0 (multigr8::jget (aref (multigr8::ledger-days ledger after-midnight 3) 0) "usd")))))
 
+(test refusals-explained-in-the-terminal
+  ;; A refused host, explained where the agent's user looks (multigr8-1uy.11).
+  (is (search "pypi.org" (multigr8::refusal-message "pypi.org" "PENDING")))
+  (is (search "approve" (multigr8::refusal-message "pypi.org" "PENDING")))
+  (is (search "refused" (multigr8::refusal-message "evil.example" "DROPPED")))
+  (is (null (multigr8::refusal-message "pypi.org" "FORWARDED")))
+  (let ((explained '()) (now 10000))
+    (is (multigr8::explain-due-p explained "pypi.org" now))
+    (push (cons "pypi.org" now) explained)
+    (is (not (multigr8::explain-due-p explained "pypi.org" (+ now 60))))
+    (is (multigr8::explain-due-p explained "other.org" (+ now 60)))
+    (is (multigr8::explain-due-p explained "pypi.org" (+ now 700)))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
