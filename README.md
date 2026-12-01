@@ -180,6 +180,7 @@ node tests/audit.mjs                                 # every action on a session
 node tests/lessons.mjs                               # a lesson kept from Send back reaches the next session in the project
 node tests/search.mjs                                # search everywhere, among 100 sessions, from the palette
 node tests/fork.mjs                                  # fork a session onto a copy of its claim
+node tests/rewind.mjs                                # snapshots at each finished turn, and rewinding to one
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

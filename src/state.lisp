@@ -269,7 +269,11 @@ the history store, each as {time, kind, text}."
       (when (and was (not (equal was now)))
         (timeline-add record "state" (format nil "~A → ~A" was now))
         (when (member now '("stopped" "failed") :test #'equal)
-          (setf *queue-due* t)))
+          (setf *queue-due* t))
+        ;; A finished turn is a point to rewind to (multigr8-uuz.6).
+        (when (and (equal now "finished") (equal "Running" (jget (session-pod record) "status" "phase")))
+          (let ((name (session-name record)))
+            (spawn "snapshot" (lambda () (ignore-errors (take-snapshot name)))))))
       (when (or (null (session-since record)) (not (equal was now)))
         (setf (session-since record) (get-universal-time))
         (setf (gethash "since" json) (iso-time (session-since record)))))

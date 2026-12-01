@@ -130,6 +130,22 @@ async function forkSession(name) {
   } catch (error) { toast(error.message, "error"); }
 }
 
+// Rewind (multigr8-uuz.6): a fork as the session was at one of its snapshots.
+async function rewindSession(name, snapshot) {
+  if (!snapshot) {
+    let snapshots;
+    try { snapshots = await api("GET", `/api/sessions/${encodeURIComponent(name)}/snapshots`); } catch (error) { toast(error.message, "error"); return; }
+    if (!snapshots.length) { toast("No snapshots yet: one is taken each time the agent finishes a turn", "error"); return; }
+    const answer = prompt(`Rewind to which snapshot? (UTC)\n${snapshots.map((s, i) => `${i + 1}. ${s}`).join("\n")}`, String(snapshots.length));
+    snapshot = snapshots[Number(answer) - 1];
+    if (!snapshot) return;
+  }
+  try {
+    const {name: fork} = await api("POST", `/api/sessions/${encodeURIComponent(name)}/rewind`, {snapshot});
+    toast(`Rewinding ${titleOf(app.sessions.get(name))} to ${snapshot} in ${fork}; it starts once its copy is made`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
 async function useTemplate(t) {
   try {
     const made = await api("POST", `/api/templates/${encodeURIComponent(t.key)}/use`);
@@ -142,7 +158,9 @@ function paletteItems() {
   const items = [
     ...(templateSource() ? [{kind: "do", label: "Save as template…", detail: `this ${templateSource().kind}`, run: saveTemplate}] : []),
     ...(templateSource()?.kind === "session" ? [{kind: "do", label: "Fork this session", detail: titleOf(app.sessions.get(templateSource().from)),
-                                                 run: () => forkSession(templateSource().from)}] : []),
+                                                 run: () => forkSession(templateSource().from)},
+                                                {kind: "do", label: "Rewind this session…", detail: "a fork from an earlier turn",
+                                                 run: () => rewindSession(templateSource().from)}] : []),
     ...templates.map((t) => ({kind: "template", label: `New from template: ${t.name}`, detail: t.kind,
                               run: () => useTemplate(t)})),
     {kind: "do", label: "New session", run: openNewDialog},
@@ -1455,7 +1473,10 @@ async function showTimeline(name) {
     ...events.map((e) => el("li", {class: `timeline-${e.kind}`},
       el("time", {datetime: e.time}, time(e.time)),
       el("span", {class: "timeline-kind"}, e.kind),
-      el("span", {class: "timeline-text"}, e.text)))));
+      el("span", {class: "timeline-text"}, e.text),
+      // A finished turn's snapshot: start a new session from there (multigr8-uuz.6).
+      ...(e.kind === "snapshot" ? [el("button", {class: "rewind", "data-snapshot": e.text,
+                                                  onclick: () => rewindSession(name, e.text)}, "Rewind here")] : [])))));
   const list = $("#drawer-body .timeline");
   if (list) list.lastElementChild?.scrollIntoView({block: "end"});
 }

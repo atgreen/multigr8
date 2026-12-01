@@ -824,7 +824,27 @@
     (is (equal "Fix flakes (fork)" (multigr8::jget spec "title")))
     (is (equal "m" (multigr8::jget spec "mission")))
     (is (equal "" (multigr8::jget spec "startAt"))))
-  (is (equal "s-x (fork)" (multigr8::jget (multigr8::fork-spec (multigr8::obj "agent" "bash" "title" "") "s-x") "title"))))
+  (is (equal "s-x (fork)" (multigr8::jget (multigr8::fork-spec (multigr8::obj "agent" "bash" "title" "") "s-x") "title")))
+  (is (equal "Go (as of 20261201-100000)"
+             (multigr8::jget (multigr8::fork-spec (multigr8::obj "agent" "bash" "title" "Go") "s-x" :snapshot "20261201-100000") "title"))))
+
+(test rewind
+  ;; Snapshots at each finished turn, and a fork from one (multigr8-uuz.6).
+  (is (equal '("20261201-100000" "20261201-110000")
+             (multigr8::add-snapshot-stamp '("20261201-100000") "20261201-110000")))
+  (is (= 20 (length (reduce #'multigr8::add-snapshot-stamp
+                            (loop for i below 25 collect (format nil "20261201-~6,'0D" i))
+                            :initial-value '()))))
+  (is (equal "20261201-000024" (car (last (reduce #'multigr8::add-snapshot-stamp
+                                                  (loop for i below 25 collect (format nil "20261201-~6,'0D" i))
+                                                  :initial-value '())))))
+  (is (multigr8::snapshot-stamp-p "20261201-100000"))
+  (is (not (multigr8::snapshot-stamp-p "20261201-10000; rm -rf /")))
+  (with-config ()
+    (let* ((pod (multigr8::copier-pod "s-x-fork-ab12c" "s-x" :snapshot "20261201-100000"))
+           (command (coerce (multigr8::jget (aref (multigr8::jget pod "spec" "containers") 0) "command") 'list)))
+      (is (member "20261201-100000" command :test #'equal))
+      (is (some (lambda (arg) (search "refs/multigr8/snapshots" arg)) command)))))
 
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))

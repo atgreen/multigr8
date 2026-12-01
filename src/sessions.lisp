@@ -593,17 +593,105 @@ Returns what it did, or NIL."
 ;;; on node-local storage the new claim lands on the parent's node. The fork then
 ;;; starts as any session that has run before: its agent resumes the conversation.
 
-(defun fork-spec (spec parent)
-  "The spec of a fork of session PARENT, of SPEC: the same work, titled as a fork."
-  (let ((copy (alexandria:copy-hash-table spec)))
-    (setf (gethash "title" copy) (format nil "~A (fork)" (let ((title (jget spec "title")))
-                                                           (if (plusp (length (or title ""))) title parent)))
+(defun fork-spec (spec parent &key snapshot)
+  "The spec of a fork of session PARENT, of SPEC: the same work, titled as a fork,
+or as of SNAPSHOT for a rewind."
+  (let ((copy (alexandria:copy-hash-table spec))
+        (title (let ((title (jget spec "title"))) (if (plusp (length (or title ""))) title parent))))
+    (setf (gethash "title" copy) (if snapshot
+                                     (format nil "~A (as of ~A)" title snapshot)
+                                     (format nil "~A (fork)" title))
           (gethash "startAt" copy) "")
     copy))
 
-(defun copier-pod (fork parent)
-  "The Pod copying PARENT's claim into FORK's: not a session (it has no session
-label), restricted as a session is, the parent's claim read-only."
+;;; Rewind (multigr8-uuz.6): at each finished turn a snapshot, in the session's own
+;;; claim: ~/work's files, untracked ones too, as a commit under
+;;; refs/multigr8/snapshots/STAMP (git shares what didn't change), and the agent's
+;;; conversation beside it; the last 20. A rewind is a fork that then restores one.
+
+(defparameter +snapshot-script+ "# Snapshot $HOME's session: ~/work's files as a commit under refs/multigr8/snapshots/$1,
+# and the agent's conversation beside it; keep the last 20. Prints the stamp.
+set -e
+stamp=$1
+dir=$HOME/.multigr8/snapshots
+mkdir -p \"$dir/$stamp\"
+if [ -d \"$HOME/work/.git\" ]; then
+  cd \"$HOME/work\"
+  # A fresh index of every file, untracked ones too, beside the real one.
+  index=$(mktemp -d)/index
+  GIT_INDEX_FILE=$index git add -A
+  tree=$(GIT_INDEX_FILE=$index git write-tree)
+  rm -rf \"$(dirname \"$index\")\"
+  parent=$(git rev-parse -q --verify HEAD || true)
+  commit=$(git -c user.name=multigr8 -c user.email=multigr8@localhost commit-tree \"$tree\" ${parent:+-p \"$parent\"} -m \"multigr8 snapshot $stamp\")
+  git update-ref \"refs/multigr8/snapshots/$stamp\" \"$commit\"
+fi
+[ -d \"$HOME/.claude/projects\" ] && cp -a \"$HOME/.claude/projects\" \"$dir/$stamp/claude-projects\"
+# The oldest go past 20.
+ls -1 \"$dir\" | sort | head -n -20 | while read old; do
+  rm -rf \"$dir/$old\"
+  [ -d \"$HOME/work/.git\" ] && git -C \"$HOME/work\" update-ref -d \"refs/multigr8/snapshots/$old\" || true
+done
+echo \"$stamp\""
+  "Run in a session, as sh -c SCRIPT snapshot STAMP.")
+
+(defparameter +restore-script+ "# Restore snapshot $1 in the home at $2: ~/work's files as they were, HEAD at the
+# commit they were made on, and the agent's conversation as it was.
+set -e
+stamp=$1 home=$2
+snap=\"refs/multigr8/snapshots/$stamp\"
+if [ -d \"$home/work/.git\" ] && git -C \"$home/work\" rev-parse -q --verify \"$snap\" >/dev/null; then
+  cd \"$home/work\"
+  if git rev-parse -q --verify \"$snap^\" >/dev/null; then git reset -q --hard \"$snap^\"; fi
+  git clean -fdq
+  git checkout -q \"$snap\" -- .
+  git reset -q
+fi
+if [ -d \"$home/.multigr8/snapshots/$stamp/claude-projects\" ]; then
+  rm -rf \"$home/.claude/projects\"
+  mkdir -p \"$home/.claude\"
+  cp -a \"$home/.multigr8/snapshots/$stamp/claude-projects\" \"$home/.claude/projects\"
+fi
+echo \"restored $stamp\""
+  "Run by a fork's copier, as sh -c SCRIPT restore STAMP HOME.")
+
+(defparameter +snapshots-kept+ 20)
+
+(defun snapshot-stamp-p (stamp)
+  (and (stringp stamp) (= 15 (length stamp))
+       (every #'digit-char-p (subseq stamp 0 8)) (char= #\- (char stamp 8))
+       (every #'digit-char-p (subseq stamp 9))))
+
+(defun add-snapshot-stamp (stamps stamp)
+  "STAMPS with STAMP added, the last +SNAPSHOTS-KEPT+, oldest first."
+  (let ((all (append (remove stamp stamps :test #'equal) (list stamp))))
+    (last all +snapshots-kept+)))
+
+(defun session-snapshots (name)
+  "Session NAME's snapshots, oldest first, from its claim."
+  (let ((record (or (session-record name) (bad-request "no session ~A" name))))
+    (remove "" (uiop:split-string (or (annotation (session-claim record) (note "snapshots")) "") :separator " ")
+            :test #'string=)))
+
+(defun take-snapshot (name)
+  "Snapshot running session NAME, and note it on its claim and timeline."
+  (let ((stamp (multiple-value-bind (s mi h d mo y) (decode-universal-time (get-universal-time) 0)
+                 (format nil "~4,'0D~2,'0D~2,'0D-~2,'0D~2,'0D~2,'0D" y mo d h mi s))))
+    (multiple-value-bind (out failure)
+        (ignore-errors (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +snapshot-script+ "snapshot" stamp)))
+      (when (and (null failure) out (search stamp out))
+        (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                          (obj "metadata" (obj "annotations"
+                                               (obj (note "snapshots")
+                                                    (format nil "~{~A~^ ~}" (add-snapshot-stamp (session-snapshots name) stamp))))))
+        (let ((record (session-record name)))
+          (when record (timeline-add record "snapshot" stamp)))
+        stamp))))
+
+(defun copier-pod (fork parent &key snapshot)
+  "The Pod copying PARENT's claim into FORK's, then, for a rewind, restoring
+SNAPSHOT: not a session (it has no session label), restricted as a session is, the
+parent's claim read-only."
   (let ((image (if (config-toolkit *config*) (config-toolkit-image *config*) (config-image *config*))))
     (obj "apiVersion" "v1" "kind" "Pod"
          "metadata" (obj "name" (format nil "~A-copy" fork)
@@ -615,7 +703,10 @@ label), restricted as a session is, the parent's claim read-only."
                                             "seccompProfile" (obj "type" "RuntimeDefault"))
                      "containers" (arr (obj "name" "copy" "image" image
                                             ;; tar, not cp -a: the new claim's root isn't ours to retime.
-                                            "command" (arr "sh" "-c" "(cd /from && tar cf - .) | (cd /to && tar xf - --no-overwrite-dir)")
+                                            "command" (if snapshot
+                                                          (arr "sh" "-c" "(cd /from && tar cf - .) | (cd /to && tar xf - --no-overwrite-dir) && sh -c \"$0\" restore \"$1\" /to"
+                                                               +restore-script+ snapshot)
+                                                          (arr "sh" "-c" "(cd /from && tar cf - .) | (cd /to && tar xf - --no-overwrite-dir)"))
                                             "securityContext" (restricted-security-context)
                                             "volumeMounts" (arr (obj "name" "from" "mountPath" "/from" "readOnly" t)
                                                                 (obj "name" "to" "mountPath" "/to"))))
@@ -624,15 +715,20 @@ label), restricted as a session is, the parent's claim read-only."
 
 (defparameter +fork-copy-seconds+ 900 "How long a fork's copy may take.")
 
-(defun fork-session (parent)
-  "Fork session PARENT: a stopped session on an empty claim, filled by a copier
-Pod, then started. Returns the fork's name at once; it starts when the copy is done."
+(defun fork-session (parent &key snapshot)
+  "Fork session PARENT, as it is or, given SNAPSHOT, as it was then: a stopped
+session on an empty claim, filled by a copier Pod, then started. Returns the fork's
+name at once; it starts when the copy is done."
+  (when snapshot
+    (unless (and (snapshot-stamp-p snapshot) (member snapshot (session-snapshots parent) :test #'equal))
+      (bad-request "~A has no snapshot ~A" parent snapshot)))
   (let* ((claim (or (get-claim parent) (bad-request "no session ~A" parent)))
-         (fork (create-session (fork-spec (claim-spec claim) parent) :start nil)))
+         (fork (create-session (fork-spec (claim-spec claim) parent :snapshot snapshot) :start nil)))
     (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" fork)
                       (obj "metadata" (obj "annotations" (obj (note "forked-from") parent))))
-    (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent))
-    (audit parent "fork" (format nil "forked it into ~A" fork) :user "operator")
+    (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent :snapshot snapshot))
+    (audit parent (if snapshot "rewind" "fork")
+           (format nil "~:[forked it~;rewound it, as of ~:*~A,~] into ~A" snapshot fork) :user "operator")
     (audit fork "fork" (format nil "copying ~A's workspace and conversation" parent))
     (spawn "fork copy"
            (lambda ()
