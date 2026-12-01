@@ -672,6 +672,17 @@
       (is (null (multigr8::fit-node capacity 1/2 1 (multigr8::obj "size" "huge"))))
       (is (equal "big" (multigr8::fit-node capacity 1/2 1 (multigr8::obj "size" "big")))))))
 
+(test health
+  ;; The GUI's own health, and when to raise an alert (multigr8-666.4).
+  (is (= 3 (multigr8::count-since '(100 150 159 30) 99)))
+  (let ((fine (multigr8::obj "hookRefusedPerMinute" 3 "heapUsed" 100 "heapSize" 1000
+                             "watches" (vector (multigr8::obj "path" "/pods" "lag" 50)))))
+    (is (null (multigr8::health-alerts fine 30 600))))
+  (let ((bad (multigr8::obj "hookRefusedPerMinute" 45 "heapUsed" 950 "heapSize" 1000
+                            "watches" (vector (multigr8::obj "path" "/pods" "lag" 50)
+                                              (multigr8::obj "path" "/claims" "lag" 900)))))
+    (is (equal '("hooks" "memory" "watch /claims") (mapcar #'car (multigr8::health-alerts bad 30 600))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

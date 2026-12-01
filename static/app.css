@@ -277,3 +277,5 @@ body.login { display: grid; place-items: center; }
   .inbox { max-width: none; }
 }
 @media (pointer: coarse) { .keys { display: flex; } }
+
+.health tr.bad td, .health tr.bad th { color: var(--failed, #c33); font-weight: 600; }

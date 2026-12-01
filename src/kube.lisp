@@ -102,6 +102,10 @@ NIL, and any other failure signals a KUBE-ERROR."
   (kube-request "PATCH" path :body patch :kube kube
                              :content-type "application/merge-patch+json"))
 
+(defvar *watch-seen* (make-hash-table :test 'equal :synchronized t)
+  "When each watched path last heard from the server, an event or a bookmark: its
+lag, on the health page.")
+
 (defun kube-watch (path handler &key query resource-version (kube *kube*) (timeout-seconds 300))
   "Watch the collection at PATH, calling HANDLER with each event's type and object,
 until the server ends the watch. Returns the last resourceVersion seen."
@@ -130,11 +134,13 @@ until the server ends the watch. Returns the last resourceVersion seen."
                (let ((body (ignore-errors (parse-json (read-body stream headers)))))
                  (error 'kube-error :status status :reason (jget body "reason")
                                     :message (or (jget body "message") "watch refused"))))
+             (setf (gethash path *watch-seen*) (get-universal-time))
              (loop with next = (make-line-reader stream headers)
                    for line = (funcall next)
                    while line
                    when (plusp (length line))
-                     do (let* ((event (parse-json line))
+                     do (setf (gethash path *watch-seen*) (get-universal-time))
+                        (let* ((event (parse-json line))
                                (type (jget event "type"))
                                (object (jget event "object")))
                           (when (string= type "ERROR")

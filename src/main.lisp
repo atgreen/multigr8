@@ -70,6 +70,7 @@ since running session Pods hold tokens made from it."
                   (cons (subseq source 0 slash) (subseq source (1+ slash)))
                   (cons (kube-namespace *kube*) source)))))
     (setf *allow-no-login* (and (env "MULTIGR8_NO_LOGIN") t))
+    (setf *alert-hook-refusals* (parse-integer (env "MULTIGR8_ALERT_HOOK_REFUSALS" "30")))
     (setf *discard-seconds* (* 3600 (parse-integer (env "MULTIGR8_DISCARD_HOURS" "24"))))
     ;; MULTIGR8_STUCK_SECONDS is for tests; people set minutes.
     (setf *stuck-seconds* (cond ((env "MULTIGR8_STUCK_SECONDS") (parse-integer (env "MULTIGR8_STUCK_SECONDS")))

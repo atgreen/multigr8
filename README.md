@@ -97,6 +97,7 @@ The GUI reads its environment.
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
 | `MULTIGR8_GITHUB_TOKEN` | | The operator's GitHub token for checks, pull requests and merges, if not git-github.com in the credentials Secret; sessions never hold it |
+| `MULTIGR8_ALERT_HOOK_REFUSALS` | `30` | Hook requests refused in a minute that raise an alert through the notification channel |
 | `MULTIGR8_DISCARD_HOURS` | `24` | How long the takes of a best-of-N mission not kept stay before they are deleted |
 | `MULTIGR8_STUCK_MINUTES` | `10` | A working session whose screen doesn't change, and that makes no tool call, for this long is stuck |
 | `MULTIGR8_SIZES` | | `{"large": {"cpu": "8", "memory": "16Gi", "nodeSelector": {...}}}` |
@@ -170,6 +171,7 @@ node tests/schedule.mjs                              # scheduled missions: a dat
 node tests/spend.mjs                                 # spend reported by agents, per session and mission
 node tests/budget.mjs                                # a mission's budget pauses it, Raise budget resumes
 node tests/capacity.mjs                              # sessions start only where they fit a node
+node tests/health.mjs                                # the health page, and one alert for a burst of bad hooks
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

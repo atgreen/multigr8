@@ -177,6 +177,8 @@ configured one, or names the host it was sent to."
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
         ((route "GET" "api" "missions") (respond-json request (missions-json)))
+        ((route "GET" "api" "health")
+         (respond-json request (health-figures)))
         ((route "GET" "api" "capacity")
          (respond-json request (capacity-json)))
         ((route "POST" "api" "missions" '* "budget")
@@ -283,7 +285,8 @@ configured one, or names the host it was sent to."
                 (t
                (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
           (respond request 204))
-        (respond request 403 :body "no"))))
+        (progn (note-hook-refused)
+               (respond request 403 :body "no")))))
 
 ;;; Events
 
@@ -342,6 +345,7 @@ configured one, or names the host it was sent to."
           (ws-close browser :code 1011)
           (return-from serve-terminal)))
       (log-info "terminal opened on ~A from ~A" name (request-address request))
+      (count-terminal 1)
       (let ((pump (bt:make-thread
                    (lambda ()
                      (let ((last-ping (get-universal-time)))
@@ -375,6 +379,7 @@ configured one, or names the host it was sent to."
                                             (exec-write exec (or (jget message "data") "")))))))))
                (error () nil))
           (finish)
+          (count-terminal -1)
           (ignore-errors (bt:join-thread pump))
           (log-info "terminal closed on ~A" name))))))
 

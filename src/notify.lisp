@@ -39,6 +39,19 @@
                                    :body body :timeout 10)
                    (error (e) (log-warn "notify ~A: ~A" url e)))))))))
 
+(defun notify-operator (title body &key (tags "warning"))
+  "Tell the operator something about the GUI itself: tabs, and the webhook."
+  (publish "notify" (obj "name" :null "title" title "body" body "state" "alert"))
+  (when-let (url (config-notify-url *config*))
+    (spawn "notify"
+           (lambda ()
+             (handler-case
+                 (http-request "POST" url
+                               :headers `(("Title" . ,(ascii-header title)) ("Tags" . ,tags)
+                                          ("Content-Type" . "text/plain; charset=utf-8"))
+                               :body body :timeout 10)
+               (error (e) (log-warn "notify ~A: ~A" url e)))))))
+
 (defun ascii-header (string)
   "STRING with anything that cannot go in a header line replaced."
   (map 'string (lambda (c) (if (and (<= 32 (char-code c) 126)) c #\?)) string))

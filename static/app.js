@@ -1245,6 +1245,23 @@ function disconnect(pane) {
 
 // ---------------------------------------------------------------- drawers
 
+// Health (multigr8-666.4): the GUI's own figures.
+async function showHealth() {
+  let h;
+  try { h = await api("GET", "/api/health"); } catch (error) { toast(error.message, "error"); return; }
+  const mib = (bytes) => `${Math.round(bytes / 2 ** 20)} MiB`;
+  const ago = (s) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`;
+  const row = (label, value, bad = false) => el("tr", {class: bad ? "bad" : ""}, el("th", {}, label), el("td", {}, value));
+  openDrawer("Health", el("table", {class: "flows health"}, el("tbody", {},
+    row("Sessions known", String(h.sessions)),
+    row("Terminals open", String(h.terminals)),
+    row("Event streams open", String(h.eventStreams)),
+    row("Heap", `${mib(h.heapUsed)} of ${mib(h.heapSize)}`, h.heapUsed > 0.9 * h.heapSize),
+    row("Threads", String(h.threads)),
+    row("Hooks refused, last minute", String(h.hookRefusedPerMinute), h.hookRefusedPerMinute >= 30),
+    ...h.watches.map((w) => row(`Watch ${w.path.split("/").slice(-1)[0]}`, `heard from ${ago(w.lag)} ago`, w.lag > 600)))));
+}
+
 // Capacity (multigr8-666.3): each node, what is free on it, its sessions.
 async function showCapacity() {
   const gib = (bytes) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -1531,8 +1548,9 @@ function followEvents() {
     const note = JSON.parse(event.data);
     toast(`${note.title}: ${note.body}`, note.state === "finished" ? "info" : "attention");
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-      const notification = new Notification(note.title, {body: note.body, tag: note.name, icon: "/static/icon.svg"});
-      notification.onclick = () => { window.focus(); openInPane(note.name); };
+      const notification = new Notification(note.title, {body: note.body, tag: note.name || "health", icon: "/static/icon.svg"});
+      // An alert about the GUI itself has no session: it opens the health page.
+      notification.onclick = () => { window.focus(); note.name ? openInPane(note.name) : showHealth(); };
     }
   });
 }
@@ -1584,6 +1602,7 @@ async function main() {
   document.addEventListener("keydown", inboxKeys);
   $("#compare").addEventListener("click", () => showCompare(app.selection.key));
   $("#capacity").addEventListener("click", showCapacity);
+  $("#health").addEventListener("click", showHealth);
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && app.marked.size && !event.target.closest("input, textarea, .xterm, dialog")) {

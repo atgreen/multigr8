@@ -656,6 +656,8 @@ that has been quiet too long now needs you (multigr8-20k.7)."
                                              do (flush-live-lines) (publish-clock-changes)
                                                 ;; A slot freed: fill it now, not at the next housekeeping.
                                                 (when (shiftf *queue-due* nil) (run-queue))
+                                                (handler-case (check-health)
+                                                  (error (e) (log-warn "health: ~A" e)))
                                                 (sleep 1))))
     (spawn "housekeeping"
            (lambda () (loop while *running*
