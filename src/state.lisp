@@ -123,14 +123,17 @@ call or state report. A session nothing was heard from isn't judged."
           ((session-stuck-p record) "stuck")
           (t "working"))))
 
-(defun running-count ()
-  "How many sessions run or are starting, queued ones not counted."
+(defun running-count (&optional mission)
+  "How many sessions run or are starting, queued ones not counted; only MISSION's
+when given."
   (with-state
     (loop for record being the hash-values of *sessions*
+          for claim = (session-claim record)
           ;; A Pod still up holds its slot, whatever its agent did.
-          count (or (member (session-state record) '("starting" "working" "needs-you" "finished")
+          count (and (or (null mission) (and claim (equal mission (annotation claim (note "mission")))))
+                     (or (member (session-state record) '("starting" "working" "needs-you" "finished")
                             :test #'equal)
-                    (equal "Running" (jget (session-pod record) "status" "phase"))))))
+                         (equal "Running" (jget (session-pod record) "status" "phase")))))))
 
 (defun note-started (name)
   (with-state
@@ -249,13 +252,18 @@ the history store, each as {time, kind, text}."
 (defun take-dirty-missions ()
   (bt:with-lock-held (*dirty-missions-lock*) (shiftf *dirty-missions* '())))
 
+(defvar *queue-due* nil
+  "True when a session stopped, freeing a slot the queue may fill (RUN-QUEUE).")
+
 (defun changed (record &optional previous-state)
   "Tell browsers about RECORD, and notify when it newly needs you or finished."
   (let ((json (session-json record)))
     (let ((was (session-published record))
           (now (jget json "state")))
       (when (and was (not (equal was now)))
-        (timeline-add record "state" (format nil "~A → ~A" was now)))
+        (timeline-add record "state" (format nil "~A → ~A" was now))
+        (when (member now '("stopped" "failed") :test #'equal)
+          (setf *queue-due* t)))
       (when (or (null (session-since record)) (not (equal was now)))
         (setf (session-since record) (get-universal-time))
         (setf (gethash "since" json) (iso-time (session-since record)))))
@@ -511,12 +519,16 @@ the exit status multigr8-session set. NIL for what isn't there."
     (exec-run (sessions-namespace) name "agent"
               (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit}"))))))
 
-(defun housekeeping ()
+(defun run-queue ()
+  "Start the queued sessions there is room for."
   (handler-case
       (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
                                                     when (session-claim r) collect (session-claim r)))))
         (log-info "session ~A: started from the queue" name))
-    (error (e) (log-warn "queue: ~A" e)))
+    (error (e) (log-warn "queue: ~A" e))))
+
+(defun housekeeping ()
+  (run-queue)
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
@@ -585,7 +597,11 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (spawn "mission counts" #'report-missions-loop)
     ;; Each second: live lines held back, and states the clock changes (silence,
     ;; stuck) as soon as they do.
-    (spawn "live lines" (lambda () (loop while *running* do (flush-live-lines) (publish-clock-changes) (sleep 1))))
+    (spawn "live lines" (lambda () (loop while *running*
+                                             do (flush-live-lines) (publish-clock-changes)
+                                                ;; A slot freed: fill it now, not at the next housekeeping.
+                                                (when (shiftf *queue-due* nil) (run-queue))
+                                                (sleep 1))))
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)

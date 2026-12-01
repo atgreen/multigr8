@@ -541,6 +541,26 @@
       (is (search "Your part: Backfill" (multigr8::jget (cdr (third after)) "prompt")))))
   (is (multigr8::validate-mission (multigr8::obj "brief" "Move to Postgres." "strategy" "pipeline" "agent" "claude"))))
 
+(test queue-order-and-caps
+  ;; Higher priority first, then oldest; a mission at its cap waits (multigr8-str.2).
+  (flet ((claim (name created mission)
+           (multigr8::obj "metadata" (multigr8::obj "name" name "annotations"
+                                                    (multigr8::obj "multigr8.gr8s.io/created" created
+                                                                   "multigr8.gr8s.io/mission" mission)))))
+    (let ((claims (list (claim "a" "2026-01-01T00:00:01Z" "low") (claim "b" "2026-01-01T00:00:02Z" "high")
+                        (claim "c" "2026-01-01T00:00:00Z" "low") (claim "d" "2026-01-01T00:00:03Z" "high")))
+          (priority (lambda (mission) (if (equal mission "high") 5 0))))
+      (is (equal '("b" "d" "c" "a")
+                 (mapcar #'multigr8::object-name (multigr8::queue-order claims priority))))))
+  (is (multigr8::under-cap-p nil 50))
+  (is (multigr8::under-cap-p 3 2))
+  (is (not (multigr8::under-cap-p 3 3)))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "priority" 5 "maxRunning" 3)))
+  (signals multigr8::bad-request
+    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "maxRunning" 0)))
+  (signals multigr8::bad-request
+    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "priority" "high"))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

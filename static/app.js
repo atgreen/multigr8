@@ -1394,6 +1394,8 @@ async function createMission() {
   };
   if (data.strategy === "parallel") data.items = missionItems();
   if (data.strategy === "bestOf") data.n = Number(form.n.value);
+  if (form.maxRunning.value) data.maxRunning = Number(form.maxRunning.value);
+  if (Number(form.priority.value)) data.priority = Number(form.priority.value);
   $("#mission-create").disabled = true;
   try {
     const {name} = await api("POST", "/api/missions", data);

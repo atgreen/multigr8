@@ -34,6 +34,8 @@
          "strategy" (or (jget spec "strategy") "solo")
          "items" (length (jlist spec "items"))
          "n" (or (jget spec "n") :null)
+         "priority" (or (jget spec "priority") 0)
+         "maxRunning" (or (jget spec "maxRunning") :null)
          "agent" (or (jget spec "agent") "claude")
          "repo" (or (jget spec "repo") "")
          "project" (or (repo-project (jget spec "repo")) :null)
@@ -68,6 +70,16 @@ in the order they should land. Then stop."
         when (and trimmed (plusp (length trimmed)))
           collect (truncate-string trimmed 2000) into items
         finally (return (subseq items 0 (min (length items) +mission-max-items+)))))
+
+(defun mission-priority (mission)
+  "MISSION's spec.priority, higher starting first; 0 without one."
+  (let ((p (and mission (jget (with-state (gethash mission *missions*)) "spec" "priority"))))
+    (if (integerp p) p 0)))
+
+(defun mission-max-running (mission)
+  "How many of MISSION's sessions may run at once (spec.maxRunning); NIL, no limit."
+  (let ((n (and mission (jget (with-state (gethash mission *missions*)) "spec" "maxRunning"))))
+    (and (integerp n) (plusp n) n)))
 
 (defun mission-sessions (object)
   "The sessions Mission OBJECT asks for, as (name . spec) pairs."
@@ -266,6 +278,12 @@ What each of its sessions runs with is checked as a session's is."
       (bad-request "each item must be a line of text"))
     (when (and (equal strategy "parallel") (null items))
       (bad-request "a parallel mission needs items, one session each"))
+    (let ((priority (jget spec "priority")))
+      (unless (or (null priority) (and (integerp priority) (<= -100 priority 100)))
+        (bad-request "priority is a whole number from -100 to 100")))
+    (let ((cap (jget spec "maxRunning")))
+      (unless (or (null cap) (and (integerp cap) (<= 1 cap 200)))
+        (bad-request "at most running is a whole number from 1 to 200")))
     (when (equal strategy "bestOf")
       (let ((n (jget spec "n")))
         (unless (and (integerp n) (<= 1 n 20)) (bad-request "best of n needs n from 1 to 20"))))
@@ -280,6 +298,8 @@ What each of its sessions runs with is checked as a session's is."
        "spec" (obj "brief" (jget spec "brief") "strategy" (or (jget spec "strategy") "solo")
                    "items" (coerce (jlist spec "items") 'vector)
                    "n" (if (equal (jget spec "strategy") "bestOf") (jget spec "n") :omit)
+                   "priority" (or (jget spec "priority") :omit)
+                   "maxRunning" (or (jget spec "maxRunning") :omit)
                    "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
                    "hosts" (or (jget spec "hosts") #())
                    "size" (let ((size (jget spec "size"))) (if (member size '(nil "" "standard") :test #'equal) "" size)))))

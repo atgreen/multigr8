@@ -370,7 +370,7 @@ variables (stand-ins, from egress.lisp)."
 later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped."
   (validate-spec spec)
   (let* ((name (or name (session-name-for spec)))
-         (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p)))))
+         (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p (jget spec "mission"))))))
          (spec (let ((copy (alexandria:copy-hash-table spec)))
                  (setf (gethash "desired" copy) (cond ((not start) "stopped") (queued "queued") (t "running")))
                  copy))
@@ -387,21 +387,34 @@ later, or when MAX-RUNNING sessions already run. Unless START, it is made stoppe
               (or (jget spec "repo") "no repository"))
     name))
 
-(defun room-to-run-p ()
-  "True when one more session may run now."
-  (let ((max (config-max-running *config*)))
-    (or (null max) (< (running-count) max))))
+(defun under-cap-p (cap count)
+  "True when COUNT running leaves room under CAP; no CAP, no limit."
+  (or (null cap) (< count cap)))
+
+(defun room-to-run-p (&optional mission)
+  "True when one more session may run now: under MULTIGR8_MAX_RUNNING, and under
+MISSION's spec.maxRunning when it has one (multigr8-str.2)."
+  (and (under-cap-p (config-max-running *config*) (running-count))
+       (or (null mission) (equal mission "")
+           (under-cap-p (mission-max-running mission) (running-count mission)))))
+
+(defun queue-order (claims priority)
+  "CLAIMS in the order the queue starts them: the higher PRIORITY of their mission
+first, then the oldest."
+  (flet ((created (c) (or (annotation c (note "created")) ""))
+         (rank (c) (funcall priority (annotation c (note "mission")))))
+    (stable-sort (sort (copy-list claims) #'string< :key #'created) #'> :key #'rank)))
 
 (defun start-queued (claims)
-  "Start the queued sessions among CLAIMS that are due, oldest first, while
-there is room. Returns the names started."
-  (let ((queued (sort (remove-if-not (lambda (c) (and (equal (annotation c (note "desired")) "queued")
-                                                      (start-due-p (claim-spec c))))
-                                     claims)
-                      #'string< :key (lambda (c) (or (annotation c (note "created")) ""))))
+  "Start the queued sessions among CLAIMS that are due, by QUEUE-ORDER, while there
+is room; one whose mission is at its cap waits for it. Returns the names started."
+  (let ((queued (queue-order (remove-if-not (lambda (c) (and (equal (annotation c (note "desired")) "queued")
+                                                             (start-due-p (claim-spec c))))
+                                            claims)
+                             #'mission-priority))
         (started '()))
     (dolist (claim queued)
-      (when (room-to-run-p)
+      (when (room-to-run-p (annotation claim (note "mission")))
         (set-desired (object-name claim) "running")
         (create-pod-for claim)
         (note-started (object-name claim))
