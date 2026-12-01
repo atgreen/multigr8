@@ -188,7 +188,7 @@ configured one, or names the host it was sent to."
          (respond-json request (obj "name" (start-session (known-session (third parts))))))
         ((route "POST" "api" "sessions" '* "input")
          (let ((body (body-json request)))
-           (respond-json request (obj "name" (send-input (known-session (third parts)) (jget body "text")
+           (respond-json request (obj "name" (send-input (known-session (third parts)) (or (jget body "text") "")
                                                          :enter (jget body "enter"))))))
         ((route "POST" "api" "sessions" '* "restart")
          (respond-json request (obj "name" (restart-session (known-session (third parts))))))

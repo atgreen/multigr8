@@ -153,6 +153,7 @@ node tests/live-lines.mjs                            # what each agent is doing,
 node tests/screens.mjs                               # screens pushed from the Pod, on hover
 node tests/stuck.mjs                                 # a session that stops moving shows as stuck
 node tests/timeline.mjs                              # what happened, in order, beside the terminal
+node tests/inbox.mjs                                 # the Inbox, cleared by keyboard
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

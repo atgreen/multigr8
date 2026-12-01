@@ -21,7 +21,9 @@
   ;; Its recent screens, as (hash . time), newest first: a loop shows as the same few.
   (screen-history '())
   ;; What happened, as (time kind text), newest first (multigr8-3wz.3).
-  (events '()))
+  (events '())
+  ;; When its state last changed, as browsers saw it: the inbox's order.
+  (since nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -153,6 +155,7 @@ call or state report. A session nothing was heard from isn't judged."
          "tags" (or (jget spec "tags") #())
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)
+         "since" (if (session-since record) (iso-time (session-since record)) :null)
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)
@@ -246,7 +249,10 @@ the history store, each as {time, kind, text}."
     (let ((was (session-published record))
           (now (jget json "state")))
       (when (and was (not (equal was now)))
-        (timeline-add record "state" (format nil "~A → ~A" was now))))
+        (timeline-add record "state" (format nil "~A → ~A" was now)))
+      (when (or (null (session-since record)) (not (equal was now)))
+        (setf (session-since record) (get-universal-time))
+        (setf (gethash "since" json) (iso-time (session-since record)))))
     (publish "session" json)
     (mark-mission-dirty (jget json "mission"))
     (let ((state (jget json "state")))

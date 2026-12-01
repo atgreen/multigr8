@@ -422,6 +422,8 @@
         (is (string= "$ make" (first texts)))
         (is (search "needs-input" (second texts)))
         (is (string= "working → needs-you" (third texts)))
+        ;; When it began to need you, for the inbox's order.
+        (is (stringp (multigr8::jget (multigr8::session-json record) "since")))
         (is (every (lambda (e) (stringp (multigr8::jget e "time"))) timeline)))
       ;; Capped, newest kept.
       (dotimes (i 300)
@@ -433,6 +435,8 @@
   ;; What may be typed into a session from the GUI (multigr8-eco.1).
   (is (string= "yes, go ahead" (multigr8::validate-input "yes, go ahead")))
   (is (string= (format nil "line one~%line two") (multigr8::validate-input (format nil "line one~%line two"))))
+  ;; Nothing but Enter is a nudge.
+  (is (string= "" (multigr8::validate-input "" :enter t)))
   (dolist (bad (list "" (make-string 5000 :initial-element #\a) (format nil "~C[31m" (code-char 27))
                      (string (code-char 3)) 42))
     (signals multigr8::bad-request (multigr8::validate-input bad))))

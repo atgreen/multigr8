@@ -80,6 +80,153 @@ function railOrder() {
   return rail.order;
 }
 
+// ---------------------------------------------------------------- the inbox
+
+// The Inbox (multigr8-eco.2): a card for each session that needs you, oldest wait
+// first, saying why and offering what answers it, by mouse or by key. A card you act
+// on leaves until its session's state changes again.
+const inbox = {cards: new Map(), handled: new Map(), focus: null};
+
+const inboxKey = (s) => `${s.state}|${s.since}|${(s.approvals || []).map((a) => a.host).join(",")}`;
+
+function inboxSessions() {
+  return [...app.sessions.values()]
+    .filter((s) => needsYou(s) && inbox.handled.get(s.name) !== inboxKey(s))
+    .sort((a, b) => (a.since || "").localeCompare(b.since || ""));
+}
+
+function waited(s) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(s.since || Date.now())) / 60000));
+  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+}
+
+function handled(name) {
+  const s = app.sessions.get(name);
+  if (s) inbox.handled.set(name, inboxKey(s));
+  const next = inboxSessions()[0];
+  inbox.focus = next ? next.name : null;
+  scheduleRail();
+}
+
+async function act(name, method, path, body, done) {
+  try {
+    await api(method, `/api/sessions/${encodeURIComponent(name)}${path}`, body);
+    if (done) toast(done);
+    handled(name);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+function inboxCardBody(s) {
+  const button = (label, key, run, cls = "") =>
+    el("button", {class: cls, title: key ? `${label} (${key})` : label, "data-act": label.toLowerCase(), onclick: run},
+       key ? `${label} · ${key}` : label);
+  const approvals = s.approvals || [];
+  const why = [];
+  const actions = [];
+  if (approvals.length) {
+    why.push(el("p", {class: "card-why"}, `Wants to reach ${approvals.map((a) => a.host).join(", ")}`));
+    for (const [i, a] of approvals.entries()) {
+      actions.push(button(`Allow ${a.host}`, i ? "" : "a", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true}, `${a.host} allowed`), "primary"),
+                   button(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`)));
+    }
+  } else if (s.state === "needs-you") {
+    why.push(el("p", {class: "card-why"}, s.detail || "is waiting for you"));
+  } else if (s.state === "stuck") {
+    why.push(el("p", {class: "card-why"}, `No change for a while${s.lastLine ? `; last: ${s.lastLine}` : ""}`),
+             el("pre", {class: "card-screen"}, ""));
+    actions.push(button("Nudge", "n", () => act(s.name, "POST", "/input", {text: "", enter: true}, `Nudged ${titleOf(s)}`)),
+                 button("Restart", "", () => act(s.name, "POST", "/restart", null, `Restarting ${titleOf(s)}`)));
+  } else if (s.state === "failed") {
+    why.push(el("p", {class: "card-why"}, s.detail || "failed"));
+    actions.push(button("Restart", "", () => act(s.name, "POST", "/restart", null, `Restarting ${titleOf(s)}`), "primary"));
+  }
+  actions.push(button("Open", "o", () => openInPane(s.name)),
+               button("Skip", "s", () => handled(s.name)),
+               button("Stop", "x", () => act(s.name, "POST", "/stop", null, `Stopping ${titleOf(s)}`), "danger"));
+  return {why, actions};
+}
+
+function inboxCard(s) {
+  const reply = el("form", {class: "card-reply"},
+    el("input", {name: "reply", placeholder: "Reply, and press Enter (r)", autocomplete: "off"}));
+  reply.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = reply.reply.value.trim();
+    if (!text) return;
+    reply.reply.value = "";
+    act(s.name, "POST", "/input", {text, enter: true}, `Answered ${titleOf(s)}`);
+  });
+  const element = el("article", {class: "card", tabindex: "0", "data-name": s.name},
+    el("header", {class: "card-head"}), el("div", {class: "card-info"}), reply, el("div", {class: "card-actions"}));
+  element.addEventListener("focus", () => { inbox.focus = s.name; });
+  return {element, key: null, screen: false};
+}
+
+function renderInbox() {
+  const host = $("#inbox");
+  const sessions = inboxSessions();
+  const wanted = new Set(sessions.map((s) => s.name));
+  for (const [name, card] of inbox.cards) if (!wanted.has(name)) { card.element.remove(); inbox.cards.delete(name); }
+  if (!sessions.length) {
+    host.replaceChildren(el("p", {class: "inbox-zero"}, "Nothing needs you."));
+    inbox.cards.clear();
+    return;
+  }
+  host.querySelector(".inbox-zero")?.remove();
+  if (!wanted.has(inbox.focus)) inbox.focus = sessions[0].name;
+  sessions.forEach((s, i) => {
+    let card = inbox.cards.get(s.name);
+    if (!card) { card = inboxCard(s); inbox.cards.set(s.name, card); }
+    const key = `${inboxKey(s)}|${s.detail}|${s.lastLine}|${s.title}`;
+    if (card.key !== key) {
+      card.key = key;
+      const {why, actions} = inboxCardBody(s);
+      $(".card-head", card.element).replaceChildren(
+        el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state),
+        el("span", {class: "card-title"}, titleOf(s)),
+        el("span", {class: "card-meta"}, [s.mission, s.project, `waiting ${waited(s)}`].filter(Boolean).join(" · ")));
+      $(".card-info", card.element).replaceChildren(...why);
+      $(".card-actions", card.element).replaceChildren(...actions);
+      $(".card-reply", card.element).hidden = !(s.state === "needs-you" && !(s.approvals || []).length);
+      if (s.state === "stuck") {
+        api("GET", `/api/sessions/${encodeURIComponent(s.name)}/screen`).then(({text}) => {
+          const pre = card.element.querySelector(".card-screen");
+          if (pre) pre.textContent = text.split("\n").slice(-8).join("\n");
+        }).catch(() => {});
+      }
+    }
+    card.element.classList.toggle("focused", s.name === inbox.focus);
+    if (host.children[i] !== card.element) host.insertBefore(card.element, host.children[i] || null);
+  });
+}
+
+function inboxKeys(event) {
+  if (app.view !== "wall" || app.selection.kind !== "inbox") return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const typing = event.target.closest("input, textarea, select, .xterm");
+  if (typing) { if (event.key === "Escape") event.target.blur(); return; }
+  const sessions = inboxSessions();
+  if (!sessions.length) return;
+  const at = Math.max(0, sessions.findIndex((s) => s.name === inbox.focus));
+  const card = inbox.cards.get(sessions[at].name);
+  const press = (act) => card?.element.querySelector(`[data-act^="${act}"]`)?.click();
+  switch (event.key) {
+    case "j": inbox.focus = sessions[Math.min(sessions.length - 1, at + 1)].name; break;
+    case "k": inbox.focus = sessions[Math.max(0, at - 1)].name; break;
+    case "a": press("allow"); break;
+    case "d": press("refuse"); break;
+    case "r": card?.element.querySelector(".card-reply:not([hidden]) input")?.focus(); event.preventDefault(); return;
+    case "n": press("nudge"); break;
+    case "o": press("open"); break;
+    case "s": press("skip"); break;
+    case "x": press("stop"); break;
+    default: return;
+  }
+  event.preventDefault();
+  scheduleRail();
+  requestAnimationFrame(() => inbox.cards.get(inbox.focus)?.element.scrollIntoView({block: "nearest"}));
+}
+
 // ---------------------------------------------------------------- the navigator
 
 // The sidebar's sections, each with a live count (docs/prd.md, "The screen"):
@@ -124,11 +271,13 @@ function viewTest(query) {
 
 function savedView(name) { return app.savedViews.find((v) => v.name === name); }
 
+function needsYou(s) { return s.state === "needs-you" || s.state === "stuck" || s.state === "failed"; }
+
 function selectionTest(selection) {
   switch (selection.kind) {
     case "saved": return viewTest(savedView(selection.key)?.query || "");
-    // The Inbox is what needs you: asked for you, or stuck.
-    case "inbox": return (s) => s.state === "needs-you" || s.state === "stuck";
+    // The Inbox is what needs you: asked for you, stuck, or failed.
+    case "inbox": return needsYou;
     case "review": return (s) => s.state === "finished";
     case "mission": return (s) => s.mission === selection.key;
     case "project": return (s) => s.project === selection.key;
@@ -187,7 +336,7 @@ function navigatorCounts() {
   const saved = app.savedViews.map((v) => [v.name, viewTest(v.query)]);
   for (const name of app.missions.keys()) counts.missions.set(name, 0);
   for (const s of app.sessions.values()) {
-    if (s.state === "needs-you" || s.state === "stuck") counts.inbox++;
+    if (needsYou(s)) counts.inbox++;
     if (s.state === "finished") counts.review++;
     if (app.pins.has(s.name)) counts.pinned++;
     for (const view of VIEWS) if (view.test(s)) counts.views.set(view.key, counts.views.get(view.key) + 1);
@@ -325,8 +474,12 @@ function railRowContent(session) {
 function renderRail() {
   const list = $("#session-list");
   const scroller = list.parentElement;
-  const order = railOrder();
-  $("#rail-empty").hidden = order.length > 0;
+  const inbox = app.selection.kind === "inbox";
+  $("#inbox").hidden = !inbox;
+  list.hidden = inbox;
+  if (inbox) renderInbox();
+  const order = inbox ? [] : railOrder();
+  $("#rail-empty").hidden = inbox || order.length > 0;
   const width = list.clientWidth;
   const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
   const tileWidth = Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);
@@ -1003,6 +1156,7 @@ async function main() {
   followMissionDialog();
   followRail();
   followPeek();
+  document.addEventListener("keydown", inboxKeys);
   $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
   showView("wall");
   followEvents();

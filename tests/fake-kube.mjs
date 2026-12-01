@@ -8,6 +8,7 @@
 // 404 for anything else (so the AgentSession controller turns itself off, and
 // exec fails as it would on a lost Pod). GET /fake/stats counts requests by
 // kind, so a test can check what the GUI asks for at steady state.
+import crypto from "node:crypto";
 import http from "node:http";
 
 export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
@@ -182,12 +183,31 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     });
   });
 
+  // Exec, as far as the GUI's client needs it: the WebSocket upgrade, a Success on
+  // the status channel, and a close. Each command is kept for tests to look at.
+  const execs = [];
+  server.on("upgrade", (request, socket) => {
+    const url = new URL(request.url, "http://fake");
+    const match = /^\/api\/v1\/namespaces\/[^/]+\/pods\/([^/]+)\/exec$/.exec(url.pathname);
+    if (!match || !store.pods.has(match[1])) { socket.end("HTTP/1.1 404 Not Found\r\n\r\n"); return; }
+    count("exec");
+    execs.push({pod: match[1], command: url.searchParams.getAll("command")});
+    const accept = crypto.createHash("sha1")
+      .update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                 `Sec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n`);
+    const status = Buffer.concat([Buffer.from([3]), Buffer.from(JSON.stringify({metadata: {}, status: "Success"}))]);
+    socket.write(Buffer.concat([Buffer.from([0x82, status.length]), status, Buffer.from([0x88, 0x00])]));
+    socket.end();
+  });
+
   return new Promise((resolve) => {
     server.listen(port, "127.0.0.1", () => {
       resolve({
         url: `http://127.0.0.1:${server.address().port}`,
         namespace,
         stats: () => ({...stats}),
+        execs: () => [...execs],
         // The running sessions, with their agents.
         running: () => [...store.pods.keys()].map((name) => ({
           name, agent: store.persistentvolumeclaims.get(name)?.metadata.annotations[NOTE + "agent"],
