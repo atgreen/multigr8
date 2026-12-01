@@ -273,6 +273,42 @@ the session's claim."
     (obj "local" (or (session-check record) (obj "status" "not run"))
          "github" (github-checks name))))
 
+(defun overlaps-with (name changed)
+  "The sessions in CHANGED, an alist of session to files it changed, that changed a
+file NAME did too, each as (session file...)."
+  (let ((mine (cdr (assoc name changed :test #'equal))))
+    (loop for (other . files) in changed
+          for both = (intersection files mine :test #'equal)
+          unless (or (equal other name) (null both))
+            collect (cons other (sort (copy-list both) #'string<)))))
+
+(defun session-overlaps (name)
+  "Sessions in flight in NAME's project that changed a file it changed too
+(multigr8-5co.5): each {session, title, files}, from their summaries, asked of each
+running session's git only when its state has changed since the last time."
+  (let* ((record (or (session-record name) (bad-request "no session ~A" name)))
+         (project (repo-project (jget (claim-spec (session-claim record)) "repo")))
+         (peers (and project
+                     (with-state
+                       (loop for r being the hash-values of *sessions*
+                             for claim = (session-claim r)
+                             when (and claim (equal project (repo-project (jget (claim-spec claim) "repo")))
+                                       (or (equal (session-name r) name)
+                                           (equal "Running" (jget (session-pod r) "status" "phase"))))
+                               collect (session-name r)))))
+         (changed (loop for peer in peers
+                        for summary = (ignore-errors (session-summary peer))
+                        when summary
+                          collect (cons peer (map 'list (lambda (f) (jget f "path")) (jget summary "files"))))))
+    (coerce (loop for (other . files) in (overlaps-with name changed)
+                  collect (obj "session" other
+                               "title" (or (let ((r (session-record other)))
+                                             (and r (let ((title (jget (claim-spec (session-claim r)) "title")))
+                                                      (and (plusp (length title)) title))))
+                                           other)
+                               "files" (coerce files 'vector)))
+            'vector)))
+
 (defun push-branch (name)
   "Push the session's branch to its remote; git's output."
   (multiple-value-bind (out failure)

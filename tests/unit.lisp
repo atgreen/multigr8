@@ -514,6 +514,14 @@
       (is (not (multigr8::discard-due-p (claim (- now 60)) now)))
       (is (not (multigr8::discard-due-p (claim nil) now))))))
 
+(test overlaps-between-sessions
+  ;; Files two sessions in flight both changed (multigr8-5co.5).
+  (let ((changed '(("s-a" "src/raft.lisp" "README.md") ("s-b" "src/raft.lisp" "src/wal.lisp")
+                   ("s-c" "src/wal.lisp") ("s-d" "docs/x.md"))))
+    (is (equal '(("s-b" "src/raft.lisp")) (multigr8::overlaps-with "s-a" changed)))
+    (is (equal '(("s-a" "src/raft.lisp") ("s-c" "src/wal.lisp")) (multigr8::overlaps-with "s-b" changed)))
+    (is (null (multigr8::overlaps-with "s-d" changed)))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

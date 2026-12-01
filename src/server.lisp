@@ -218,6 +218,8 @@ configured one, or names the host it was sent to."
          (respond-json request (run-check (known-session (third parts))) :status 202))
         ((route "GET" "api" "sessions" '* "checks")
          (respond-json request (session-checks (known-session (third parts)))))
+        ((route "GET" "api" "sessions" '* "overlaps")
+         (respond-json request (session-overlaps (known-session (third parts)))))
         ((route "GET" "api" "sessions" '* "summary")
          (respond-json request (session-summary (known-session (third parts)))))
         ((route "GET" "api" "sessions" '* "timeline")

@@ -305,7 +305,12 @@ function summaryLine(summary) {
 function reviewCard(s) {
   const element = el("article", {class: "card review-card", tabindex: "0", "data-name": s.name},
     el("header", {class: "card-head"}), el("p", {class: "card-why summary"}), el("ul", {class: "card-files"}),
-    el("p", {class: "card-checks"}), el("pre", {class: "card-screen check-output"}), el("div", {class: "card-actions"}));
+    el("p", {class: "card-checks"}), el("pre", {class: "card-screen check-output"}), el("div", {class: "card-overlaps"}),
+    el("div", {class: "card-actions"}));
+  // Before work leaves, a warning when another session changed the same files.
+  const overlapping = () => card.overlaps?.length
+    ? `${card.overlaps.map((o) => `${o.title} also changed ${o.files.join(", ")}`).join("; ")}. Go ahead anyway?` : null;
+  const card = {element, key: null, overlaps: []};
   const run = async (method, path, body, done, after) => {
     try {
       const result = await api(method, `/api/sessions/${encodeURIComponent(s.name)}${path}`, body);
@@ -320,10 +325,17 @@ function reviewCard(s) {
       await run("POST", "/check", null, null);
       showChecks(s.name, element, true);
     }),
-    button("Push", () => run("POST", "/push", null, (r) => r.ok ? `Pushed ${titleOf(s)}` : `Push failed: ${r.output}`), "primary"),
+    button("Push", () => {
+      const warning = overlapping();
+      if (warning && !confirm(warning)) return;
+      run("POST", "/push", null, (r) => r.ok ? `Pushed ${titleOf(s)}` : `Push failed: ${r.output}`);
+    }, "primary"),
     button("Open PR", () => run("POST", "/pr", null, (r) => `Opened pull request #${r.number}`)),
     button("Merge", () => {
-      if (confirm(`Squash-merge ${titleOf(s)}'s pull request?`)) run("POST", "/merge", null, `Merged ${titleOf(s)}`);
+      const warning = overlapping();
+      if (confirm(warning ? `${warning} (Squash-merge ${titleOf(s)}'s pull request.)` : `Squash-merge ${titleOf(s)}'s pull request?`)) {
+        run("POST", "/merge", null, `Merged ${titleOf(s)}`);
+      }
     }),
     button("Send back", () => {
       const notes = prompt(`Notes for ${titleOf(s)}; it goes back to work on them:`);
@@ -333,7 +345,20 @@ function reviewCard(s) {
       if (confirm(`Discard ${titleOf(s)} and its workspace? Unpushed work is lost.`)) run("DELETE", "", null, `Discarded ${titleOf(s)}`);
     }, "danger"),
     button("Open", () => openInPane(s.name)));
-  return {element, key: null};
+  return card;
+}
+
+async function showOverlaps(s, card) {
+  try {
+    card.overlaps = await api("GET", `/api/sessions/${encodeURIComponent(s.name)}/overlaps`);
+  } catch (_) { card.overlaps = []; }
+  $(".card-overlaps", card.element).replaceChildren(...card.overlaps.map((o) =>
+    el("p", {class: "overlap"}, `⚠ ${o.title} also changed ${o.files.join(", ")} `,
+       el("button", {"data-tell": o.session, onclick: () =>
+         api("POST", `/api/sessions/${encodeURIComponent(o.session)}/input`, {
+           text: `Another session (${titleOf(s)}) also changed ${o.files.join(", ")}. Check its branch ${s.branch || ""} before you push, and keep your changes to these files small.`,
+           enter: true}).then(() => toast(`Told ${o.title}`)).catch((error) => toast(error.message, "error"))},
+         `Tell ${o.title}`))));
 }
 
 // A review card's checks (multigr8-5co.2): the repository's own and GitHub's; while
@@ -375,6 +400,7 @@ function renderReview() {
       card.key = key;
       $(".summary", card.element).textContent = summaryLine(null);
       showChecks(s.name, card.element);
+      showOverlaps(s, card);
       api("GET", `/api/sessions/${encodeURIComponent(s.name)}/summary`).then((summary) => {
         $(".summary", card.element).textContent = summaryLine(summary);
         $(".card-files", card.element).replaceChildren(...summary.files.slice(0, 8).map((f) =>
