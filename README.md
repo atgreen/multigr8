@@ -183,6 +183,7 @@ node tests/fork.mjs                                  # fork a session onto a cop
 node tests/rewind.mjs                                # snapshots at each finished turn, and rewinding to one
 node tests/login.mjs                                 # password login in a real browser
 node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
+node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

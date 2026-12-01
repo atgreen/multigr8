@@ -23,6 +23,8 @@
   (multiple-value-bind (title body) (notification-text session)
     (publish "notify" (obj "name" (jget session "name") "title" title "body" body
                            "state" (jget session "state")))
+    ;; Phones without ntfy, through their browsers' push services (multigr8-5r0).
+    (push-notification title body :url (format nil "/#~A" (jget session "name")) :tag (jget session "name"))
     (when-let (url (config-notify-url *config*))
       (let ((link (and (config-public-url *config*)
                        (format nil "~A/#~A" (string-right-trim "/" (config-public-url *config*))
@@ -42,6 +44,7 @@
 (defun notify-operator (title body &key (tags "warning"))
   "Tell the operator something about the GUI itself: tabs, and the webhook."
   (publish "notify" (obj "name" :null "title" title "body" body "state" "alert"))
+  (push-notification title body :tag "health")
   (when-let (url (config-notify-url *config*))
     (spawn "notify"
            (lambda ()

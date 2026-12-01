@@ -29,6 +29,7 @@
                (:file "review")
                (:file "auth")
                (:file "passkeys")
+               (:file "webpush")
                (:file "health")
                (:file "server")
                (:file "main"))

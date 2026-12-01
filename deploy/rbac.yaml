@@ -34,7 +34,7 @@ rules:
   # multigr8-templates (multigr8-uuz.1), and the lessons, multigr8-lessons (multigr8-uuz.3).
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["multigr8-spend", "multigr8-templates", "multigr8-lessons", "multigr8-passkeys"]
+    resourceNames: ["multigr8-spend", "multigr8-templates", "multigr8-lessons", "multigr8-passkeys", "multigr8-push"]
     verbs: ["get", "patch"]
   - apiGroups: [""]
     resources: ["configmaps"]

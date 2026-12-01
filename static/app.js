@@ -146,6 +146,24 @@ async function rewindSession(name, snapshot) {
   } catch (error) { toast(error.message, "error"); }
 }
 
+// Web Push (multigr8-5r0): with the page closed, the browser's push service brings
+// the GUI's notifications; the service worker shows them.
+async function subscribePush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  try {
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    const {publicKey} = await api("GET", "/api/push/key");
+    const subscription = await registration.pushManager.getSubscription()
+      || await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64.decode(publicKey)});
+    await api("POST", "/api/push/subscriptions", subscription.toJSON());
+    return true;
+  } catch (error) {
+    console.warn("web push:", error);
+    return false;
+  }
+}
+
 // Passkeys (multigr8-uss): added here, while logged in; used on the login page.
 const b64 = {
   decode: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
@@ -1752,7 +1770,9 @@ async function main() {
   $("#notify-toggle").addEventListener("click", async () => {
     if (!("Notification" in window)) { toast("This browser has no notifications."); return; }
     const permission = await Notification.requestPermission();
-    toast(permission === "granted" ? "Notifications on for this browser." : "Notifications are off.");
+    if (permission !== "granted") { toast("Notifications are off."); return; }
+    toast((await subscribePush()) ? "Notifications on for this browser, even with multigr8 closed."
+                                  : "Notifications on for this browser while multigr8 is open.");
   });
   window.addEventListener("resize", fitAll);
 

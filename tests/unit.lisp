@@ -888,6 +888,33 @@
   (is (null (multigr8::take-challenge (multigr8::octets "{\"challenge\":\"AAAA\"}"))))
   (is (null (multigr8::take-challenge (multigr8::octets "not json")))))
 
+(test web-push-crypto
+  ;; What Web Push needs (multigr8-5r0): HKDF (RFC 5869, test case 1), AES-128-GCM
+  ;; (the GCM spec's test cases 1 and 2), P-256 keys from a scalar, ECDH, ES256.
+  (flet ((hex (s) (multigr8::unhex s)))
+    (is (equalp (hex "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+                (multigr8::hkdf (hex "000102030405060708090a0b0c") (make-array 22 :element-type '(unsigned-byte 8) :initial-element #x0b)
+                                (hex "f0f1f2f3f4f5f6f7f8f9") 42)))
+    (let ((key (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
+          (iv (make-array 12 :element-type '(unsigned-byte 8) :initial-element 0)))
+      (is (equalp (hex "58e2fccefa7e3061367f1d57a4e7455a")
+                  (multigr8::aes-128-gcm-encrypt key iv (make-array 0 :element-type '(unsigned-byte 8)))))
+      (is (equalp (hex "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf")
+                  (multigr8::aes-128-gcm-encrypt key iv (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)))))
+    (let* ((a (multigr8::p256-scalar (multigr8::sha256 "alice")))
+           (b (multigr8::p256-scalar (multigr8::sha256 "bob")))
+           (a-point (multigr8::p256-public-point a))
+           (b-point (multigr8::p256-public-point b)))
+      (is (= 65 (length a-point)))
+      (is (= 4 (aref a-point 0)))
+      (is (equalp (multigr8::ecdh a b-point) (multigr8::ecdh b a-point)))
+      (is (= 32 (length (multigr8::ecdh a b-point))))
+      (let* ((message (multigr8::octets "a JWT's signing input"))
+             (raw (multigr8::es256-sign a message)))
+        (is (= 64 (length raw)))
+        (is (multigr8::es256-verify (subseq a-point 1 33) (subseq a-point 33) message (multigr8::raw-signature-der raw)))
+        (is (not (multigr8::es256-verify (subseq b-point 1 33) (subseq b-point 33) message (multigr8::raw-signature-der raw))))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
