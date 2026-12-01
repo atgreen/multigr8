@@ -71,9 +71,18 @@ case $agent in
   *) report_activity=yes ;;
 esac
 seen= reported=0
+shown=
 
-# The Pod lives as long as the tmux session does.
+# The Pod lives as long as the tmux session does. Each second, the screen goes to
+# the GUI when it changed: the tiles' thumbnails, and the live line of an agent
+# without tool hooks.
 while tmux -S "$socket" has-session -t main 2>/dev/null; do
+  screen=$(tmux -S "$socket" capture-pane -p -t main 2>/dev/null || true)
+  sum=$(printf '%s' "$screen" | cksum)
+  if [ "$sum" != "$shown" ]; then
+    shown=$sum
+    printf '%s' "$screen" | multigr8-hook screen
+  fi
   if [ -n "$report_activity" ]; then
     activity=$(tmux -S "$socket" display-message -p -t main '#{window_activity}' 2>/dev/null || true)
     now=$(date +%s)
@@ -82,6 +91,6 @@ while tmux -S "$socket" has-session -t main 2>/dev/null; do
       multigr8-hook activity </dev/null
     fi
   fi
-  sleep 5
+  sleep 1
 done
 multigr8-hook finished >/dev/null 2>&1 || true

@@ -14,7 +14,10 @@
   (published nil)
   ;; What the agent is doing, from its last tool call, and when browsers were last
   ;; told of it (multigr8-3wz.1).
-  (doing nil) (doing-published 0))
+  (doing nil) (doing-published 0)
+  ;; The screen its own process last pushed, when, and its last line: the live line
+  ;; of an agent without tool hooks (multigr8-3wz.2).
+  (screen nil) (screen-time nil) (last-line nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -121,6 +124,7 @@ but allowing it still lets the agent's next try through.")
          "project" (or (repo-project (jget spec "repo")) :null)
          "tags" (or (jget spec "tags") #())
          "doing" (or (session-doing record) :null)
+         "lastLine" (or (session-last-line record) :null)
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)
@@ -295,19 +299,53 @@ time is when the GUI heard it, not the Pod's clock, and nothing is written back.
 (defvar *pending-live-lines* '()
   "Sessions whose live line changed within a second of the last time browsers were told.")
 
+(defun publish-soon (record)
+  "Tell browsers of RECORD's live line now, or with the next FLUSH-LIVE-LINES when they
+heard of it less than a second ago."
+  (let ((now (get-universal-time)))
+    (if (>= (- now (session-doing-published record)) 1)
+        (progn (setf (session-doing-published record) now)
+               (changed record))
+        (with-state (pushnew (session-name record) *pending-live-lines* :test #'equal)))))
+
 (defun record-doing (name body)
   "Session NAME's agent is about to run a tool, its PreToolUse event BODY: keep the
-line saying so, and tell browsers, at most once a second per session; the rest wait
-for FLUSH-LIVE-LINES. Nothing is written to the cluster."
+line saying so, and tell browsers, at most once a second per session. Nothing is
+written to the cluster."
   (let ((line (doing-line (ignore-errors (parse-json body))))
         (record (session-record name)))
     (when (and line record)
-      (let ((now (get-universal-time)))
-        (with-state (setf (session-doing record) line))
-        (if (>= (- now (session-doing-published record)) 1)
-            (progn (setf (session-doing-published record) now)
-                   (changed record))
-            (with-state (pushnew name *pending-live-lines* :test #'equal)))))))
+      (with-state (setf (session-doing record) line))
+      (publish-soon record))))
+
+(defparameter +screen-lines+ 60 "How many of a screen's last lines the GUI keeps.")
+(defparameter +screen-columns+ 240 "How much of each line it keeps.")
+
+(defun split-lines (text) (split-sequence:split-sequence #\Newline text))
+
+(defun cap-screen (text)
+  "TEXT's last +SCREEN-LINES+ lines, each cut to +SCREEN-COLUMNS+, trailing blanks gone."
+  (let* ((lines (split-lines (string-right-trim '(#\Newline #\Space #\Return) text)))
+         (lines (last lines +screen-lines+)))
+    (format nil "~{~A~^~%~}"
+            (mapcar (lambda (line) (let ((line (string-right-trim '(#\Space #\Return) line)))
+                                     (subseq line 0 (min (length line) +screen-columns+))))
+                    lines))))
+
+(defun record-screen (name text)
+  "Session NAME's own process pushed its screen, TEXT: keep it, capped, and its last
+non-empty line, telling browsers when that line changed, at most once a second."
+  (let ((record (session-record name)))
+    (when record
+      (let* ((screen (cap-screen (or text "")))
+             (line (find-if (lambda (l) (plusp (length (string-trim " " l)))) (reverse (split-lines screen)))))
+        (let ((changed-line (with-state
+                              (setf (session-screen record) screen
+                                    (session-screen-time record) (get-universal-time))
+                              (unless (equal line (session-last-line record))
+                                (setf (session-last-line record) (and line (truncate-string (string-trim " " line) 80)))
+                                t))))
+          (when changed-line (publish-soon record)))))))
 
 (defun flush-live-lines ()
   "Tell browsers the live lines held back since the last second."
@@ -415,6 +453,11 @@ the exit status multigr8-session set. NIL for what isn't there."
         ;; a laptop), are asked.
         (when (and (null (config-hook-url *config*))
                    pod (equal (jget pod "status" "phase") "Running"))
+          ;; Its screen too, as its own process would push it.
+          (let ((screen (ignore-errors
+                         (exec-run (sessions-namespace) name "agent"
+                                   (append (session-tmux) '("capture-pane" "-p" "-t" "main"))))))
+            (when screen (record-screen name screen)))
           (multiple-value-bind (activity exit) (tmux-report name)
             (when (or (and activity (not (agent-has-hooks-p (annotation claim (note "agent")))))
                       (and exit (not (equal exit (session-hook-state record)))))

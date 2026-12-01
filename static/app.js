@@ -314,8 +314,8 @@ function railRowContent(session) {
     children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
   } else if (session.detail && session.state !== "working") {
     children.push(el("span", {class: "session-note"}, session.detail));
-  } else if (session.doing && session.state === "working") {
-    children.push(el("span", {class: "session-note doing"}, session.doing));
+  } else if ((session.doing || session.lastLine) && session.state === "working") {
+    children.push(el("span", {class: "session-note doing"}, session.doing || session.lastLine));
   }
   return children;
 }
@@ -361,6 +361,33 @@ function renderRail() {
   for (const session of app.sessions.values()) if (session.state === "needs-you") waiting++;
   document.title = waiting ? `(${waiting}) multigr8` : "multigr8";
   renderNavigator();
+}
+
+// Resting on a tile shows its screen, as its session last pushed it.
+function followPeek() {
+  const list = $("#session-list");
+  const peek = $("#peek");
+  let timer = 0, over = null;
+  const hide = () => { clearTimeout(timer); over = null; peek.hidden = true; };
+  list.addEventListener("mouseover", (event) => {
+    const item = event.target.closest("li[data-name]");
+    if (!item || item === over) return;
+    hide();
+    over = item;
+    timer = setTimeout(async () => {
+      try {
+        const {text} = await api("GET", `/api/sessions/${encodeURIComponent(item.dataset.name)}/screen`);
+        if (over !== item || !text) return;
+        peek.querySelector("pre").textContent = text.split("\n").slice(-24).join("\n");
+        const box = item.getBoundingClientRect();
+        peek.style.left = `${Math.min(box.left, innerWidth - 620)}px`;
+        peek.style.top = `${box.bottom + 6 + 360 < innerHeight ? box.bottom + 6 : Math.max(8, box.top - 366)}px`;
+        peek.hidden = false;
+      } catch (_) { /* no screen yet */ }
+    }, 400);
+  });
+  list.addEventListener("mouseleave", hide);
+  list.parentElement.addEventListener("scroll", hide, {passive: true});
 }
 
 function followRail() {
@@ -955,6 +982,7 @@ async function main() {
   followNavigator();
   followMissionDialog();
   followRail();
+  followPeek();
   $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
   showView("wall");
   followEvents();

@@ -149,6 +149,7 @@ node tests/wall.mjs                                  # a mission's sessions as t
 node tests/new-mission.mjs                           # the New mission dialog
 node tests/views.mjs                                 # tags and saved views
 node tests/live-lines.mjs                            # what each agent is doing, on its tile
+node tests/screens.mjs                               # screens pushed from the Pod, on hover
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

@@ -358,6 +358,24 @@
                (is (some (lambda (m) (search "$ make test" m)) (messages)))))
         (multigr8::unsubscribe subscriber)))))
 
+(test screens-are-kept-capped-and-give-a-last-line
+  ;; What a session's own process pushes of its screen (multigr8-3wz.2).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+      (let ((record (record :agent "bash")))
+        (setf (gethash "s-x" multigr8::*sessions*) record)
+        (multigr8::record-screen "s-x" (format nil "$ make~%building...~%  ~%~%"))
+        (is (search "building..." (multigr8::session-screen record)))
+        (is (string= "building..." (multigr8::jget (multigr8::session-json record) "lastLine")))
+        (is (integerp (multigr8::session-screen-time record)))
+        ;; Capped: the last lines, each cut short, however much is posted.
+        (multigr8::record-screen "s-x" (with-output-to-string (s)
+                                         (dotimes (i 500) (format s "line ~D ~A~%" i (make-string 400 :initial-element #\x)))))
+        (let ((lines (multigr8::split-lines (multigr8::session-screen record))))
+          (is (<= (length lines) multigr8::+screen-lines+))
+          (is (every (lambda (line) (<= (length line) multigr8::+screen-columns+)) lines))
+          (is (search "line 499" (car (last lines)))))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
