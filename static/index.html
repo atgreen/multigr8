@@ -110,7 +110,7 @@
         <label id="mission-n-label" hidden>N <input name="n" type="number" min="1" max="20" value="3"></label>
         <label title="How many of its sessions run at once; the rest wait">At most running <input name="maxRunning" type="number" min="1" max="200" placeholder="any"></label>
         <label title="Higher starts first when sessions are queued">Priority <input name="priority" type="number" min="-100" max="100" value="0"></label>
-        <label title="Pause its sessions when their reported spend reaches this many dollars">Budget $ <input name="budget" type="number" min="0.01" step="0.01" placeholder="none"></label>
+        <label title="Its sessions wait to start while the subscription's 5-hour usage is at or above this percent; it can only be lower than the GUI's own">Usage ceiling % <input name="usageCeiling" type="number" min="1" max="100" step="1" placeholder="90"></label>
         <label title="Run again on a schedule: cron, five fields in UTC, like 0 2 * * * for 02:00 nightly">Schedule <input name="schedule" placeholder="once" pattern="\S+( \S+){4}"></label>
       </div>
       <label id="mission-items-label">Items, one per line

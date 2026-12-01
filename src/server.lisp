@@ -203,6 +203,7 @@ configured one, or names the host it was sent to."
                                              'vector)
                             "egress" (string-downcase (config-egress *config*))
                             "sizes" (coerce (cons "standard" (mapcar #'size-name (config-sizes *config*))) 'vector)
+                            "usageCeiling" *usage-ceiling*
                             "maxRunning" (or (config-max-running *config*) :null)
                             "namespace" (sessions-namespace)
                             "notify" (and (config-notify-url *config*) t))))
@@ -252,8 +253,6 @@ configured one, or names the host it was sent to."
          (respond-json request (health-figures)))
         ((route "GET" "api" "capacity")
          (respond-json request (capacity-json)))
-        ((route "POST" "api" "missions" '* "budget")
-         (respond-json request (raise-budget (third parts) (jget (body-json request) "budget"))))
         ((route "POST" "api" "missions" '* "keep")
          (respond-json request (keep-mission-session (third parts) (jget (body-json request) "session"))))
         ((route "GET" "api" "missions" "status")

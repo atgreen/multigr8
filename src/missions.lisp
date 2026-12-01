@@ -43,7 +43,7 @@
          "project" (or (repo-project (jget spec "repo")) :null)
          "created" (or (jget object "metadata" "creationTimestamp") "")
          "spend" (mission-spend (object-name object))
-         "budget" (or (jget spec "budget") :null)
+         "usageCeiling" (or (jget spec "usageCeiling") :null)
          "status" (or (jget object "status") (obj)))))
 
 (defun missions-json ()
@@ -362,55 +362,16 @@ its sessions. Only the last 50 runs are kept on the status."
                                                      (setf (gethash "status" object) (obj))))
                               (iso-time (stamp-time run))))))))))
 
-;;; Budgets (multigr8-666.2): spec.budget, in dollars of reported spend.
+;;; Usage ceilings (multigr8-6lz.2): spec.usageCeiling, a percent of the 5-hour
+;;; window, lower than the GUI's own, at which the mission's sessions wait.
 
-(defun validate-budget (budget)
-  (unless (and (realp budget) (< 0 budget 100000))
-    (bad-request "a budget is dollars, more than 0"))
-  budget)
+(defun mission-usage-ceiling (mission)
+  (let ((spec (and mission (jget (with-state (gethash mission *missions*)) "spec"))))
+    (jget spec "usageCeiling")))
 
-(defun over-budget-p (budget spend)
-  "True when SPEND has reached BUDGET; no BUDGET, never."
-  (and (realp budget) (>= spend budget)))
-
-(defun mission-over-budget-p (mission)
-  (let ((object (and mission (with-state (gethash mission *missions*)))))
-    (and object (over-budget-p (jget object "spec" "budget") (mission-spend mission)))))
-
-(defun enforce-budget (object)
-  "When OBJECT's spend has reached its budget, stop its running sessions, keeping
-their workspaces, and say so on status.overBudget, which the inbox shows; its
-queued sessions wait (ROOM-TO-RUN-P)."
-  (let* ((mission (object-name object))
-         (budget (jget object "spec" "budget"))
-         (spend (mission-spend mission)))
-    (when (and (over-budget-p budget spend) (null (jget object "status" "overBudget")))
-      (let ((running (with-state
-                       (loop for record being the hash-values of *sessions*
-                             for claim = (session-claim record)
-                             when (and claim (equal mission (annotation claim (note "mission")))
-                                       (not (member (session-state record) '("queued" "stopped" "failed") :test #'equal)))
-                               collect (session-name record)))))
-        (log-info "mission ~A: spent $~,2F of its $~,2F budget; pausing ~D sessions" mission spend budget (length running))
-        (dolist (name running)
-          (ignore-errors (stop-session name))
-          (audit name "pause" (format nil "stopped it: mission ~A spent $~,2F of its $~,2F budget" mission spend budget)))
-        (kube-merge-patch (missions-path mission "status")
-                          (obj "status" (obj "overBudget" (obj "at" (iso-time) "spend" spend "budget" budget)
-                                             "paused" (coerce running 'vector))))))))
-
-(defun raise-budget (mission budget)
-  "Set MISSION's budget to BUDGET; when that is above its spend, clear the pause
-and queue the sessions it stopped."
-  (validate-budget budget)
-  (let ((object (or (with-state (gethash mission *missions*)) (bad-request "no mission ~A" mission))))
-    (kube-merge-patch (missions-path mission) (obj "spec" (obj "budget" budget)))
-    (unless (over-budget-p budget (mission-spend mission))
-      (dolist (name (jlist object "status" "paused"))
-        (ignore-errors (set-desired name "queued")))
-      (setf *queue-due* t)
-      (kube-merge-patch (missions-path mission "status") (obj "status" (obj "overBudget" :null "paused" :null))))
-    (obj "budget" budget)))
+(defun mission-ceiling (mission)
+  "The ceiling MISSION's sessions wait at; the GUI's own without a mission."
+  (effective-ceiling (and mission (plusp (length mission)) (mission-usage-ceiling mission))))
 
 (defun report-dirty-missions ()
   "Write status.counts of each mission a session change touched since the last time,
@@ -420,8 +381,6 @@ and move pipelines on."
       (when object
         (handler-case (advance-pipeline object)
           (error (e) (log-warn "mission ~A plan: ~A" mission e)))
-        (handler-case (enforce-budget object)
-          (error (e) (log-warn "mission ~A budget: ~A" mission e)))
         (when (equal "backlog" (jget object "spec" "strategy"))
           (handler-case (advance-backlog object)
             (error (e) (log-warn "mission ~A backlog: ~A" mission e))))
@@ -538,7 +497,9 @@ What each of its sessions runs with is checked as a session's is."
     (let ((cap (jget spec "maxRunning")))
       (unless (or (null cap) (and (integerp cap) (<= 1 cap 200)))
         (bad-request "at most running is a whole number from 1 to 200")))
-    (when (jget spec "budget") (validate-budget (jget spec "budget")))
+    (let ((ceiling (jget spec "usageCeiling")))
+      (unless (or (null ceiling) (and (integerp ceiling) (<= 1 ceiling 100)))
+        (bad-request "the usage ceiling is a whole percent from 1 to 100")))
     (let ((schedule (jget spec "schedule")))
       (when (plusp (length (or schedule "")))
         (unless (parse-cron schedule)
@@ -561,7 +522,7 @@ What each of its sessions runs with is checked as a session's is."
                    "n" (if (equal (jget spec "strategy") "bestOf") (jget spec "n") :omit)
                    "priority" (or (jget spec "priority") :omit)
                    "maxRunning" (or (jget spec "maxRunning") :omit)
-                   "budget" (or (jget spec "budget") :omit)
+                   "usageCeiling" (or (jget spec "usageCeiling") :omit)
                    "schedule" (let ((s (jget spec "schedule"))) (if (plusp (length (or s ""))) s :omit))
                    "parallel" (if (equal (jget spec "strategy") "backlog") (or (jget spec "parallel") 2) :omit)
                    "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")

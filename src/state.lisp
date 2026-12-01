@@ -151,10 +151,13 @@ when given."
         (setf (gethash (note "desired") (object-annotations (session-claim record))) "running")))))
 
 (defun queue-detail (claim)
-  (let ((at (annotation claim (note "start-at"))))
-    (if (and at (plusp (length at)) (not (start-due-p (claim-spec claim))))
-        (format nil "starts at ~A" at)
-        "waiting for a free slot")))
+  (let* ((at (annotation claim (note "start-at")))
+         (ceiling (mission-ceiling (annotation claim (note "mission"))))
+         (hold (usage-hold ceiling)))
+    (cond ((and at (plusp (length at)) (not (start-due-p (claim-spec claim))))
+           (format nil "starts at ~A" at))
+          (hold (hold-words hold ceiling))
+          (t "waiting for a free slot"))))
 
 (defun session-json (record)
   (let* ((claim (session-claim record))
@@ -796,6 +799,10 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (spawn "live lines" (lambda () (loop while *running*
                                              do (flush-live-lines) (publish-clock-changes)
                                                 ;; A slot freed: fill it now, not at the next housekeeping.
+                                                ;; A usage window reset: held sessions may start.
+                                                (when (expire-usage)
+                                                  (setf *queue-due* t)
+                                                  (publish "usage" (usage-json)))
                                                 (when (shiftf *queue-due* nil) (run-queue))
                                                 (save-ledger)
                                                 (handler-case (check-health)

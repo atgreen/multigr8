@@ -98,6 +98,7 @@ The GUI reads its environment.
 | `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state |
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
+| `MULTIGR8_USAGE_CEILING` | `90` | While the subscription's 5-hour usage is at or above this percent, queued sessions wait; a mission may set a lower `usageCeiling` |
 | `MULTIGR8_GITHUB_TOKEN` | | The operator's GitHub token for checks, pull requests and merges, if not git-github.com in the credentials Secret; sessions never hold it |
 | `MULTIGR8_ALERT_HOOK_REFUSALS` | `30` | Hook requests refused in a minute that raise an alert through the notification channel |
 | `MULTIGR8_DISCARD_HOURS` | `24` | How long the takes of a best-of-N mission not kept stay before they are deleted |
@@ -171,7 +172,7 @@ node tests/caps.mjs                                  # per-mission caps, and pri
 node tests/backlog.mjs                               # a list worked through a few at a time
 node tests/schedule.mjs                              # scheduled missions: a dated run when due
 node tests/spend.mjs                                 # spend reported by agents, per session and mission
-node tests/budget.mjs                                # a mission's budget pauses it, Raise budget resumes
+node tests/ceiling.mjs                               # above the 5-hour usage ceiling the queue holds; a mission's lower one holds only it
 node tests/capacity.mjs                              # sessions start only where they fit a node
 node tests/health.mjs                                # the health page, and one alert for a burst of bad hooks
 node tests/spend-days.mjs                            # a daily ledger of reported spend

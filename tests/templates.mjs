@@ -12,7 +12,7 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 const it = await startGuiOnFake({sessions: 1, running: 1});
 const missions = `${it.fake.url}/apis/multigr8.gr8s.io/v1alpha1/namespaces/${it.fake.namespace}/missions`;
 const spec = {brief: "Fix each flaky test.", strategy: "backlog", items: ["a", "b", "c"], parallel: 2,
-              budget: 5, agent: "claude", repo: "https://github.com/example/repo-0"};
+              usageCeiling: 50, agent: "claude", repo: "https://github.com/example/repo-0"};
 await fetch(missions, {method: "POST", headers: {"Content-Type": "application/json"},
   body: JSON.stringify({apiVersion: "multigr8.gr8s.io/v1alpha1", kind: "Mission", metadata: {name: "flakes-x1y2z"}, spec})});
 
@@ -38,13 +38,13 @@ await evaluate(`select({kind: "mission", key: "flakes-x1y2z"}); window.prompt = 
 check(await runPaletteItem("Save as template…"), "the palette offers Save as template for the selected mission");
 check(await until(async () => "nightly-flakes" in await templates(), 5), "the template is kept in the cluster, in multigr8-templates");
 const kept = JSON.parse((await templates())["nightly-flakes"]);
-check(kept.kind === "mission" && kept.spec.parallel === 2 && kept.spec.budget === 5 && kept.spec.items.length === 3,
-      "with the mission's strategy, items, parallel and budget");
+check(kept.kind === "mission" && kept.spec.parallel === 2 && kept.spec.usageCeiling === 50 && kept.spec.items.length === 3,
+      "with the mission's strategy, items, parallel and usage ceiling");
 
 check(await runPaletteItem("New from template: Nightly flakes"), "New from template is in the palette");
 check(await until(async () => (await evaluate("app.missions.size")) === 2, 10), "and makes a mission in one step");
 const made = (await (await fetch(missions)).json()).items.find((m) => m.metadata.name !== "flakes-x1y2z");
-check(made.spec.strategy === "backlog" && made.spec.parallel === 2 && made.spec.budget === 5 &&
+check(made.spec.strategy === "backlog" && made.spec.parallel === 2 && made.spec.usageCeiling === 50 &&
       JSON.stringify(made.spec.items) === JSON.stringify(spec.items) && made.spec.brief === spec.brief,
       `the same mission (${made.metadata.name})`);
 

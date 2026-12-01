@@ -277,13 +277,13 @@ Acceptance:
 - **Spend:** tokens and estimated dollars per session, mission and day.
   - Source, best first: the agent's own usage reports, through hooks or a status line; then counts of model-API requests from gr8s flow records.
   - Every estimate is labelled as one.
-- **Budgets:** a mission's budget pauses its sessions when reached, and puts one card in the inbox.
+- **Usage ceilings** (replacing dollar budgets: agents run on subscriptions): while the subscription's 5-hour usage is at or above the GUI's ceiling, or a mission's lower one, queued sessions wait, saying why, and start when the window resets.
 - **Capacity:** nodes, their free CPU and memory, and sessions per node, on one page. The queue starts a session only where it fits. Sizes map to nodes, as now.
 - **Health:** the GUI's own page (watch lag, open sockets, memory, hook error rate). Alerts go to the same notification channel.
 
 Acceptance:
 - **Spend:** a mission's spend matches the sum of its sessions' spend.
-- **Budgets:** a budget of $1 pauses a running mission within one minute of being exceeded.
+- **Usage ceilings:** a session queued above the ceiling starts within seconds of the window's reset.
 
 ### Phase 10. Memory and craft
 

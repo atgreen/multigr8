@@ -353,6 +353,38 @@
       (dolist (strategy multigr8::+mission-strategies+)
         (is (search strategy enum) "the CRD allows strategy ~A" strategy)))))
 
+;; Usage ceilings (multigr8-6lz.2): above the 5-hour ceiling, nothing new starts
+;; from the queue; a mission may set a lower one for itself.
+(test usage-ceilings
+  (let* ((multigr8::*usage* (make-hash-table :test 'equal))
+         (multigr8::*usage-ceiling* 90)
+         (epoch (encode-universal-time 0 0 0 1 1 1970 0))
+         (reset 1800000000)
+         (now (+ epoch reset -3600)))
+    (is (null (multigr8::usage-hold 90 now)) "no reading, no hold")
+    (multigr8::record-usage (usage-report 85 reset) now)
+    (is (null (multigr8::usage-hold 90 now)))
+    (is (equal 85 (car (multigr8::usage-hold 80 now))) "a lower ceiling holds")
+    (multigr8::record-usage (usage-report 92 reset) now)
+    (is (equal 92 (car (multigr8::usage-hold 90 now))))
+    ;; The window resets: the hold ends, and EXPIRE-USAGE says so once.
+    (let ((later (+ epoch reset 1)))
+      (is (null (multigr8::usage-hold 90 later)))
+      (is (multigr8::expire-usage later))
+      (is (not (multigr8::expire-usage later)))))
+  (is (= 70 (multigr8::effective-ceiling 70 90)))
+  (is (= 90 (multigr8::effective-ceiling nil 90)))
+  (is (= 90 (multigr8::effective-ceiling 95 90)) "a mission can't raise the global ceiling")
+  (signals multigr8::bad-request (multigr8::validate-mission (multigr8::obj "brief" "b" "agent" "bash" "usageCeiling" 0)))
+  (signals multigr8::bad-request (multigr8::validate-mission (multigr8::obj "brief" "b" "agent" "bash" "usageCeiling" 101)))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "b" "agent" "bash" "usageCeiling" 60)))
+  (is (= 60 (multigr8::jget (multigr8::mission-object "m" (multigr8::obj "brief" "b" "agent" "bash" "usageCeiling" 60))
+                            "spec" "usageCeiling")))
+  ;; Dollar budgets are gone.
+  (is (not (fboundp 'multigr8::enforce-budget)))
+  (is (null (multigr8::jget (multigr8::mission-object "m" (multigr8::obj "brief" "b" "agent" "bash" "budget" 5))
+                            "spec" "budget"))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))
@@ -748,18 +780,6 @@
                                                    (multigr8::obj "usd" 0.35d0 "input" 5 "output" 2)))))
          1d-9)))
 
-(test budgets
-  ;; A mission's budget pauses it (multigr8-666.2).
-  (is (multigr8::over-budget-p 1 1.10d0))
-  (is (multigr8::over-budget-p 1 1))
-  (is (not (multigr8::over-budget-p 1 0.99d0)))
-  (is (not (multigr8::over-budget-p nil 500)))
-  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 1)))
-  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 2.5d0)))
-  (signals multigr8::bad-request
-    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "budget" 0)))
-  (signals multigr8::bad-request (multigr8::validate-budget "lots")))
-
 (test capacity
   ;; Nodes, what is free on them, and where a session fits (multigr8-666.3).
   (is (= 1/2 (multigr8::parse-quantity "500m")))
@@ -851,10 +871,10 @@
     (is (null (nth-value 1 (gethash "mission" template)))))
   (let ((template (multigr8::mission-template
                    (multigr8::obj "brief" "Fix them." "strategy" "backlog" "items" #("a" "b") "parallel" 3
-                                  "agent" "claude" "budget" 5 "schedule" "0 2 * * *"))))
+                                  "agent" "claude" "usageCeiling" 50 "schedule" "0 2 * * *"))))
     (is (equal "backlog" (multigr8::jget template "strategy")))
     (is (= 3 (multigr8::jget template "parallel")))
-    (is (= 5 (multigr8::jget template "budget"))))
+    (is (= 50 (multigr8::jget template "usageCeiling"))))
   (is (equal "nightly-deps" (multigr8::template-key "Nightly deps!")))
   (signals multigr8::bad-request (multigr8::template-key "!!!"))
   (signals multigr8::bad-request (multigr8::validate-template (multigr8::obj "kind" "pizza" "spec" (multigr8::obj))))

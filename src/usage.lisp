@@ -24,6 +24,10 @@ percent and a universal time.")
 
 (defvar *usage-lock* (bt:make-lock "usage"))
 
+(defvar *usage-ceiling* 90
+  "The 5-hour usage, in percent, at and above which nothing new starts from the
+queue (MULTIGR8_USAGE_CEILING); a mission may set a lower one (multigr8-6lz.2).")
+
 (defun unix-time (seconds)
   (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))
 
@@ -73,4 +77,31 @@ changed the reading."
 (defun note-usage (text)
   "Keep a session's report of the account's usage, telling browsers when it moved."
   (when (record-usage text)
+    ;; A new window may let held sessions start.
+    (setf *queue-due* t)
     (publish "usage" (usage-json))))
+
+;;; Ceilings (multigr8-6lz.2). Running sessions carry on; the agent itself stops at
+;;; the limit. What waits is what hasn't started: the queue starts nothing while the
+;;; 5-hour window is at its ceiling, and starts again when the window resets.
+
+(defun effective-ceiling (mission-ceiling &optional (global *usage-ceiling*))
+  "The ceiling a mission's sessions wait at: its own when lower than GLOBAL."
+  (if (and (realp mission-ceiling) (< mission-ceiling global)) mission-ceiling global))
+
+(defun usage-hold (ceiling &optional (now (get-universal-time)))
+  "The 5-hour reading, (percent . resets-at), when it is at or above CEILING; else NIL."
+  (let ((reading (bt:with-lock-held (*usage-lock*) (gethash "fiveHour" *usage*))))
+    (and reading (> (cdr reading) now) (>= (car reading) ceiling) reading)))
+
+(defun expire-usage (&optional (now (get-universal-time)))
+  "Forget windows that have reset; true when one did, so held sessions may start."
+  (bt:with-lock-held (*usage-lock*)
+    (let ((ended (loop for name being the hash-keys of *usage* using (hash-value stored)
+                       when (<= (cdr stored) now) collect name)))
+      (dolist (name ended) (remhash name *usage*))
+      (and ended t))))
+
+(defun hold-words (reading ceiling)
+  (format nil "holding: 5-hour usage is at ~D%, at or above ~D%, until it resets at ~A UTC"
+          (car reading) ceiling (subseq (iso-time (cdr reading)) 11 16)))

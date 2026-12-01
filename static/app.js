@@ -667,44 +667,17 @@ function inboxCard(s) {
   return {element, key: null, screen: false};
 }
 
-// A mission over its budget is paused, and asks here, once (multigr8-666.2).
-const overBudget = () => [...app.missions.values()].filter((m) => m.status?.overBudget);
-
-function budgetCard(m) {
-  const over = m.status.overBudget;
-  const raise = async () => {
-    const answer = prompt(`New budget for ${m.name}, in dollars (spent ${dollars(m.spend ?? over.spend)})`,
-                          String(Math.ceil((m.spend ?? over.spend) * 2)));
-    if (!answer) return;
-    try {
-      await api("POST", `/api/missions/${encodeURIComponent(m.name)}/budget`, {budget: Number(answer)});
-      toast(`Raised ${m.name}'s budget to $${Number(answer)}`);
-    } catch (error) { toast(error.message, "error"); }
-  };
-  return el("article", {class: "card budget-card", "data-mission": m.name},
-    el("div", {class: "card-head"}, el("span", {class: "badge failed"}, "Over budget"),
-       el("span", {class: "card-title"}, m.name)),
-    el("p", {class: "card-info"},
-       `Spent ${dollars(over.spend)} of its $${over.budget} budget; its ${(m.status.paused || []).length} running sessions were stopped, their work kept, and nothing more starts.`),
-    el("div", {class: "card-actions"}, el("button", {class: "primary", "data-act": "raise budget", onclick: raise}, "Raise budget"),
-       el("button", {onclick: () => select({kind: "mission", key: m.name})}, "Show mission")));
-}
-
 function renderInbox() {
   const host = $("#inbox");
   const sessions = inboxSessions();
-  const missions = overBudget();
   const wanted = new Set(sessions.map((s) => s.name));
   for (const [name, card] of inbox.cards) if (!wanted.has(name)) { card.element.remove(); inbox.cards.delete(name); }
-  host.querySelectorAll(".budget-card").forEach((card) => card.remove());
-  if (!sessions.length && !missions.length) {
+  if (!sessions.length) {
     host.replaceChildren(el("p", {class: "inbox-zero"}, "Nothing needs you."));
     inbox.cards.clear();
     return;
   }
   host.querySelector(".inbox-zero")?.remove();
-  host.prepend(...missions.map(budgetCard));
-  if (!sessions.length) return;
   if (!wanted.has(inbox.focus)) inbox.focus = sessions[0].name;
   sessions.forEach((s, i) => {
     let card = inbox.cards.get(s.name);
@@ -869,7 +842,6 @@ function navigatorCounts() {
                   saved: new Map(app.savedViews.map((v) => [v.name, 0])), missions: new Map(), projects: new Map()};
   const saved = app.savedViews.map((v) => [v.name, viewTest(v.query)]);
   for (const name of app.missions.keys()) counts.missions.set(name, 0);
-  counts.inbox += overBudget().length;
   for (const s of app.sessions.values()) {
     if (needsYou(s)) counts.inbox++;
     if (s.state === "finished") counts.review++;
@@ -1674,6 +1646,8 @@ function openMissionDialog() {
   $("#mission-agent").replaceChildren(...app.config.agents.map((a) => el("option", {value: a.name}, a.name)));
   $("#mission-size").replaceChildren(...(app.config.sizes || ["standard"]).map((size) => el("option", {value: size}, size)));
   updateMissionDialog();
+  $("#mission-form").usageCeiling.placeholder = String(app.config.usageCeiling ?? 90);
+  $("#mission-form").usageCeiling.max = String(app.config.usageCeiling ?? 100);
   $("#mission-create").disabled = false;
   $("#mission-dialog").showModal();
   // Without the Mission resource, say what to install rather than fail on Create (multigr8-4h5).
@@ -1709,7 +1683,7 @@ async function createMission() {
   else if (form.maxRunning.value) data.maxRunning = Number(form.maxRunning.value);
   if (Number(form.priority.value)) data.priority = Number(form.priority.value);
   if (form.schedule.value.trim()) data.schedule = form.schedule.value.trim();
-  if (Number(form.budget.value) > 0) data.budget = Number(form.budget.value);
+  if (Number(form.usageCeiling.value) > 0) data.usageCeiling = Number(form.usageCeiling.value);
   $("#mission-create").disabled = true;
   try {
     const {name} = await api("POST", "/api/missions", data);

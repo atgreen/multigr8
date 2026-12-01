@@ -437,10 +437,10 @@ later, or when MAX-RUNNING sessions already run. Unless START, it is made stoppe
   "True when one more session may run now: under MULTIGR8_MAX_RUNNING, and under
 MISSION's spec.maxRunning when it has one (multigr8-str.2)."
   (and (under-cap-p (config-max-running *config*) (running-count))
+       ;; Not while the subscription's 5-hour window is at its ceiling (multigr8-6lz.2).
+       (not (usage-hold (mission-ceiling mission)))
        (or (null mission) (equal mission "")
-           (and (under-cap-p (mission-max-running mission) (running-count mission))
-                ;; A mission over its budget starts nothing more (multigr8-666.2).
-                (not (mission-over-budget-p mission))))))
+           (under-cap-p (mission-max-running mission) (running-count mission)))))
 
 (defun queue-order (claims priority)
   "CLAIMS in the order the queue starts them: the higher PRIORITY of their mission

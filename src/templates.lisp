@@ -12,7 +12,7 @@
 
 (defparameter +mission-template-fields+
   '("brief" "strategy" "items" "n" "agent" "repo" "base" "hosts" "size"
-    "priority" "maxRunning" "parallel" "budget" "schedule"))
+    "priority" "maxRunning" "parallel" "usageCeiling" "schedule"))
 
 (defun keep-fields (spec fields)
   (let ((kept (obj)))
