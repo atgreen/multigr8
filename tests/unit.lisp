@@ -561,6 +561,28 @@
   (signals multigr8::bad-request
     (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "priority" "high"))))
 
+(test backlogs
+  ;; K at a time through a list; a failure retried once, then parked (multigr8-str.3).
+  (multiple-value-bind (stops retried parked)
+      (multigr8::backlog-step "fix" '(("s-fix-1" . "finished") ("s-fix-2" . "working") ("s-fix-3" . "failed")
+                                      ("s-fix-4" . "failed") ("s-fix-4-r" . "failed") ("s-fix-5" . "queued"))
+                              '(4) '())
+    (is (equal '("s-fix-1" "s-fix-3" "s-fix-4" "s-fix-4-r") (sort (copy-list stops) #'string<)))
+    (is (equal '(3 4) (sort (copy-list retried) #'<)))
+    (is (equal '(4) parked)))
+  (flet ((mission (status)
+           (multigr8::obj "metadata" (multigr8::obj "name" "fix")
+                          "spec" (multigr8::obj "brief" "Fix it." "strategy" "backlog" "parallel" 2
+                                                "items" #("a" "b" "c"))
+                          "status" status)))
+    (is (equal '("s-fix-1" "s-fix-2" "s-fix-3") (mapcar #'car (multigr8::mission-sessions (mission (multigr8::obj))))))
+    (let ((with-retry (multigr8::mission-sessions (mission (multigr8::obj "retried" #(2))))))
+      (is (equal "s-fix-2-r" (car (fourth with-retry))))
+      (is (search "b" (multigr8::jget (cdr (fourth with-retry)) "title")))))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "backlog" "agent" "claude" "items" #("a") "parallel" 2)))
+  (signals multigr8::bad-request
+    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "backlog" "agent" "claude" "items" #()))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

@@ -165,6 +165,7 @@ node tests/compare.mjs                               # best of N: compare and ke
 node tests/overlap.mjs                               # sessions that changed the same files
 node tests/pipeline.mjs                              # a plan session, then one per item of its plan
 node tests/caps.mjs                                  # per-mission caps, and priority in the queue
+node tests/backlog.mjs                               # a list worked through a few at a time
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

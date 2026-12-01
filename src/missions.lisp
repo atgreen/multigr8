@@ -10,7 +10,8 @@
 ;;;; keeps every Mission it sees, as the browser groups sessions by them, and its
 ;;;; controller (multigr8-bl1.2) makes the sessions a mission asks for: one per item
 ;;;; (parallel), n on the brief (bestOf), one (solo), or one that plans and then one
-;;;; per item of its plan (pipeline, recorded in status.plan). It makes each once,
+;;;; per item of its plan (pipeline, recorded in status.plan), or one per item worked
+;;;; through spec.parallel at a time (backlog, multigr8-str.3). It makes each once,
 ;;;; recording it in status.made, so a session the user deletes stays deleted, and it
 ;;;; deletes them with the mission. status.counts follows their states.
 
@@ -77,8 +78,12 @@ in the order they should land. Then stop."
     (if (integerp p) p 0)))
 
 (defun mission-max-running (mission)
-  "How many of MISSION's sessions may run at once (spec.maxRunning); NIL, no limit."
-  (let ((n (and mission (jget (with-state (gethash mission *missions*)) "spec" "maxRunning"))))
+  "How many of MISSION's sessions may run at once: a backlog's spec.parallel (2 by
+default), else spec.maxRunning; NIL, no limit."
+  (let* ((spec (and mission (jget (with-state (gethash mission *missions*)) "spec")))
+         (n (if (equal "backlog" (jget spec "strategy"))
+                (or (jget spec "parallel") 2)
+                (jget spec "maxRunning"))))
     (and (integerp n) (plusp n) n)))
 
 (defun mission-sessions (object)
@@ -108,6 +113,18 @@ in the order they should land. Then stop."
                              collect (session (format nil "s-~A-~D" base i) item
                                               (format nil "~A~%~%The plan:~%~{- ~A~%~}~%Your part: ~A"
                                                       brief plan item))))))
+              ((equal strategy "backlog")
+               (let ((items (jlist spec "items")))
+                 (append (loop for item in items
+                               for i from 1
+                               collect (session (format nil "s-~A-~D" base i) item
+                                                (format nil "~A~%~%~A" brief item)))
+                         (loop for i in (jlist object "status" "retried")
+                               for item = (and (integerp i) (nth (1- i) items))
+                               when item
+                                 collect (session (format nil "s-~A-~D-r" base i) (format nil "~A (retry)" item)
+                                                  (format nil "~A~%~%~A~%~%An earlier try at this failed; ~
+                                                               its workspace is session s-~A-~D." brief item base i))))))
               ((equal strategy "bestOf")
                (loop for i from 1 to (max 1 (min 20 (or (jget spec "n") 2)))
                      collect (session (format nil "s-~A-~D" base i) (format nil "~A (take ~D)" brief i) brief)))
@@ -181,6 +198,58 @@ for; a plan with no items is refused, on status.refused."
                                             (obj "plan" (coerce items 'vector))
                                             (obj "refused" "the plan session wrote no plan items to .multigr8/plan.md"))))))))
 
+(defun backlog-index (name base)
+  "Session NAME's item number in backlog BASE, and whether it is the item's retry."
+  (let ((prefix (format nil "s-~A-" base)))
+    (when (and (> (length name) (length prefix)) (string= prefix name :end2 (length prefix)))
+      (let* ((rest (subseq name (length prefix)))
+             (retry (and (> (length rest) 2) (string= "-r" rest :start2 (- (length rest) 2))))
+             (digits (if retry (subseq rest 0 (- (length rest) 2)) rest)))
+        (and (plusp (length digits)) (every #'digit-char-p digits)
+             (values (parse-integer digits) retry))))))
+
+(defun backlog-step (base states retried parked)
+  "What backlog BASE does next, given its sessions' STATES ((name . state)...) and
+the item numbers RETRIED and PARKED so far: (values sessions-to-stop retried parked).
+A finished session is stopped, freeing its slot for the next; a failed one is
+stopped and retried once, and a failed retry parks its item."
+  (let ((stops '()) (retried (copy-list retried)) (parked (copy-list parked)))
+    (loop for (name . state) in states
+          do (multiple-value-bind (index retry) (backlog-index name base)
+               (when index
+                 (cond ((equal state "finished") (push name stops))
+                       ((equal state "failed")
+                        (push name stops)
+                        (if retry (pushnew index parked) (pushnew index retried)))))))
+    (values (nreverse stops) retried parked)))
+
+(defun advance-backlog (object)
+  "Move backlog OBJECT on (BACKLOG-STEP): stop what finished or failed, and record
+retries and parked items on its status; the controller makes the retries."
+  (let* ((mission (object-name object))
+         (base (slug mission :max 40))
+         (states (with-state
+                   (loop for record being the hash-values of *sessions*
+                         for claim = (session-claim record)
+                         when (and claim (equal mission (annotation claim (note "mission"))))
+                           collect (cons (session-name record) (session-state record)))))
+         (old-retried (jlist object "status" "retried"))
+         (old-parked (jlist object "status" "parked")))
+    (multiple-value-bind (stops retried parked)
+        (backlog-step base states old-retried
+                      (loop for item in old-parked
+                            for i = (position item (jlist object "spec" "items") :test #'equal)
+                            when i collect (1+ i)))
+      (dolist (name stops)
+        (log-info "mission ~A: ~A is done; stopping it for the next" mission name)
+        (ignore-errors (stop-session name)))
+      (unless (and (= (length retried) (length old-retried)) (= (length parked) (length old-parked)))
+        (kube-merge-patch (missions-path mission "status")
+                          (obj "status" (obj "retried" (coerce (sort retried #'<) 'vector)
+                                             "parked" (coerce (loop for i in (sort parked #'<)
+                                                                    collect (nth (1- i) (jlist object "spec" "items")))
+                                                              'vector))))))))
+
 (defun report-dirty-missions ()
   "Write status.counts of each mission a session change touched since the last time,
 and move pipelines on."
@@ -189,6 +258,9 @@ and move pipelines on."
       (when object
         (handler-case (advance-pipeline object)
           (error (e) (log-warn "mission ~A plan: ~A" mission e)))
+        (when (equal "backlog" (jget object "spec" "strategy"))
+          (handler-case (advance-backlog object)
+            (error (e) (log-warn "mission ~A backlog: ~A" mission e))))
         (multiple-value-bind (counts total) (mission-counts mission)
           (handler-case
               (kube-merge-patch (missions-path mission "status")
@@ -260,7 +332,7 @@ discarded; housekeeping deletes them after *DISCARD-SECONDS*."
 
 ;;; Making one (the New mission dialog, multigr8-bl1.6)
 
-(defparameter +mission-strategies+ '("parallel" "bestOf" "pipeline" "solo"))
+(defparameter +mission-strategies+ '("parallel" "backlog" "bestOf" "pipeline" "solo"))
 
 (defun validate-mission (spec)
   "Check a new mission's SPEC (a JSON object from the dialog); signal BAD-REQUEST.
@@ -276,8 +348,11 @@ What each of its sessions runs with is checked as a session's is."
       (bad-request "a mission has at most ~D items" +mission-max-items+))
     (unless (every (lambda (item) (and (stringp item) (< 0 (length item) 2001))) items)
       (bad-request "each item must be a line of text"))
-    (when (and (equal strategy "parallel") (null items))
-      (bad-request "a parallel mission needs items, one session each"))
+    (when (and (member strategy '("parallel" "backlog") :test #'equal) (null items))
+      (bad-request "a ~A mission needs items, one session each" strategy))
+    (let ((parallel (jget spec "parallel")))
+      (unless (or (null parallel) (and (integerp parallel) (<= 1 parallel 50)))
+        (bad-request "working at once is a whole number from 1 to 50")))
     (let ((priority (jget spec "priority")))
       (unless (or (null priority) (and (integerp priority) (<= -100 priority 100)))
         (bad-request "priority is a whole number from -100 to 100")))
@@ -300,6 +375,7 @@ What each of its sessions runs with is checked as a session's is."
                    "n" (if (equal (jget spec "strategy") "bestOf") (jget spec "n") :omit)
                    "priority" (or (jget spec "priority") :omit)
                    "maxRunning" (or (jget spec "maxRunning") :omit)
+                   "parallel" (if (equal (jget spec "strategy") "backlog") (or (jget spec "parallel") 2) :omit)
                    "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
                    "hosts" (or (jget spec "hosts") #())
                    "size" (let ((size (jget spec "size"))) (if (member size '(nil "" "standard") :test #'equal) "" size)))))

@@ -352,6 +352,10 @@ variables (stand-ins, from egress.lisp)."
 (defun get-pod (name)
   (kube-request "GET" (ns-path (sessions-namespace) "pods" name) :not-found nil))
 
+(defvar *queue-due* nil
+  "True when a slot may have freed (a session stopped, its Pod went) or a session
+queued, so the queue looks within a second (RUN-QUEUE).")
+
 (defun create-pod-for (claim)
   "Make the Pod of the session CLAIM records."
   (let* ((name (object-name claim))
@@ -378,6 +382,8 @@ later, or when MAX-RUNNING sessions already run. Unless START, it is made stoppe
                               :body (build-claim name spec :owner owner))))
     ;; Known at once, not when the watch catches up.
     (claim-event "ADDED" claim)
+    ;; Room may free before the next housekeeping: look again within a second.
+    (when queued (setf *queue-due* t))
     (when (and start (not queued))
       (handler-bind ((error (lambda (e)
                               (log-warn "session ~A: ~A; removing its claim" name e)

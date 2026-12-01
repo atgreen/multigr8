@@ -252,9 +252,6 @@ the history store, each as {time, kind, text}."
 (defun take-dirty-missions ()
   (bt:with-lock-held (*dirty-missions-lock*) (shiftf *dirty-missions* '())))
 
-(defvar *queue-due* nil
-  "True when a session stopped, freeing a slot the queue may fill (RUN-QUEUE).")
-
 (defun changed (record &optional previous-state)
   "Tell browsers about RECORD, and notify when it newly needs you or finished."
   (let ((json (session-json record)))
@@ -300,7 +297,8 @@ the history store, each as {time, kind, text}."
     (when name
       (updating (record name :create t)
         (if (string= type "DELETED")
-            (setf (session-pod record) nil
+            (setf *queue-due* t         ; its slot is free only now
+                  (session-pod record) nil
                   (session-hook-state record) nil
                   (session-hook-detail record) nil
                   (session-approvals record) '())

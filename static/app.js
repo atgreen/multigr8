@@ -1342,7 +1342,7 @@ function missionPlan() {
   const form = $("#mission-form");
   const strategy = form.strategy.value;
   const brief = form.brief.value.trim();
-  if (strategy === "parallel") return missionItems();
+  if (strategy === "parallel" || strategy === "backlog") return missionItems();
   if (strategy === "bestOf") {
     const n = Math.max(1, Math.min(20, Number(form.n.value) || 1));
     return Array.from({length: n}, (_, i) => `${brief || "The brief"} (take ${i + 1})`);
@@ -1353,8 +1353,9 @@ function missionPlan() {
 function updateMissionDialog() {
   const strategy = $("#mission-strategy").value;
   $("#mission-n-label").hidden = strategy !== "bestOf";
-  $("#mission-items-label").hidden = strategy !== "parallel";
-  $("#mission-github").hidden = strategy !== "parallel";
+  const listed = strategy === "parallel" || strategy === "backlog";
+  $("#mission-items-label").hidden = !listed;
+  $("#mission-github").hidden = !listed;
   const plan = missionPlan();
   const shown = plan.slice(0, 50);
   $("#mission-preview").replaceChildren(
@@ -1392,9 +1393,11 @@ async function createMission() {
     repo: form.repo.value.trim(), size: form.size.value === "standard" ? "" : form.size.value,
     hosts: form.hosts.value.split(/[\s,]+/).filter(Boolean),
   };
-  if (data.strategy === "parallel") data.items = missionItems();
+  if (data.strategy === "parallel" || data.strategy === "backlog") data.items = missionItems();
   if (data.strategy === "bestOf") data.n = Number(form.n.value);
-  if (form.maxRunning.value) data.maxRunning = Number(form.maxRunning.value);
+  // A backlog's "at most running" is how many it works on at once.
+  if (data.strategy === "backlog") data.parallel = Number(form.maxRunning.value) || 2;
+  else if (form.maxRunning.value) data.maxRunning = Number(form.maxRunning.value);
   if (Number(form.priority.value)) data.priority = Number(form.priority.value);
   $("#mission-create").disabled = true;
   try {
