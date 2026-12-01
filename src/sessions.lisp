@@ -96,8 +96,15 @@ names cpuRequest or memoryRequest."
 
 (defparameter *agents*
   (list (make-agent :name "claude" :description "Claude Code"
-                    :hosts '("api.anthropic.com" "platform.claude.com" "claude.ai"
-                             "downloads.claude.ai" "statsig.anthropic.com")
+                    ;; What Claude Code reaches (code.claude.com/docs/en/network-config):
+                    ;; the API; logging in and refreshing (claude.com redirects to
+                    ;; claude.ai, SSO); updates; release notes; claude.ai's MCP
+                    ;; connectors; its docs; Datadog, for its metrics and error reports.
+                    :hosts '("api.anthropic.com"
+                             "claude.ai" "claude.com" "platform.claude.com" "sso.claude.com"
+                             "downloads.claude.ai" "raw.githubusercontent.com"
+                             "mcp-proxy.anthropic.com" "code.claude.com"
+                             "http-intake.logs.us5.datadoghq.com" "browser-intake-us5-datadoghq.com")
                     :login "claude")
         (make-agent :name "codex" :description "OpenAI Codex CLI"
                     :hosts '("chatgpt.com" "auth.openai.com" "api.openai.com")

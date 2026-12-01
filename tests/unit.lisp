@@ -1452,3 +1452,12 @@
         (is (equal '("pypi.org") (mapcar #'car (multigr8::session-approvals record))))
         (is (string= "needs-you" (multigr8::session-state record))))
       (is (null (gethash "other" multigr8::*sessions*))))))
+
+;; Claude Code runs with what it needs, its telemetry too (operator 2026-12-01).
+(test claude-reaches-what-it-needs
+  (let ((hosts (multigr8::agent-hosts (multigr8::find-agent "claude"))))
+    (dolist (host '("api.anthropic.com" "claude.ai" "claude.com" "platform.claude.com"
+                    "downloads.claude.ai" "mcp-proxy.anthropic.com"
+                    "http-intake.logs.us5.datadoghq.com" "browser-intake-us5-datadoghq.com"))
+      (is (member host hosts :test #'string=) "claude needs ~A" host))
+    (is (every #'multigr8::valid-hostname-p hosts))))
