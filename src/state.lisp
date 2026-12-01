@@ -170,10 +170,22 @@ but allowing it still lets the agent's next try through.")
       (bt:condition-wait (subscriber-ready s) (subscriber-lock s) :timeout timeout))
     (pop (subscriber-queue s))))
 
+(defvar *dirty-missions* '())
+(defvar *dirty-missions-lock* (bt:make-lock "dirty missions"))
+
+(defun mark-mission-dirty (mission)
+  "MISSION's counts are to be written again (REPORT-DIRTY-MISSIONS)."
+  (when (and mission (plusp (length mission)))
+    (bt:with-lock-held (*dirty-missions-lock*) (pushnew mission *dirty-missions* :test #'equal))))
+
+(defun take-dirty-missions ()
+  (bt:with-lock-held (*dirty-missions-lock*) (shiftf *dirty-missions* '())))
+
 (defun changed (record &optional previous-state)
   "Tell browsers about RECORD, and notify when it newly needs you or finished."
   (let ((json (session-json record)))
     (publish "session" json)
+    (mark-mission-dirty (jget json "mission"))
     (let ((state (jget json "state")))
       (setf (session-published record) state)
       (when (and previous-state (not (equal state previous-state))
@@ -195,6 +207,7 @@ but allowing it still lets the agent's next try through.")
   (let ((name (object-name claim)))
     (if (string= type "DELETED")
         (progn (with-state (remhash name *sessions*))
+               (mark-mission-dirty (annotation claim (note "mission")))
                (publish "removed" (obj "name" name)))
         (updating (record name :create t)
           (setf (session-claim record) claim)))))
@@ -394,6 +407,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
       (spawn "watch flows" #'watch-flows))
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "watch missions" #'watch-missions)
+    (spawn "mission counts" #'report-missions-loop)
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)
