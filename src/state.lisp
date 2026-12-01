@@ -617,31 +617,51 @@ was none before, or when the agent started over and its total fell."
 (defvar *spend-ledger* (make-hash-table :test 'equal) "Day (UTC) to the dollars agents reported spending.")
 (defvar *ledger-lock* (bt:make-lock "spend ledger"))
 (defvar *ledger-saved* 0)
-(defvar *ledger-dirty* nil)
+(defvar *ledger-dirty* '() "Days whose totals changed since the ledger was last written.")
 
-(defun ledger-file ()
-  (when-let (dir (config-data-directory *config*))
-    (merge-pathnames "spend.json" (uiop:ensure-directory-pathname dir))))
+;;; The ledger lives in the cluster, as the PRD keeps durable state: the ConfigMap
+;;; multigr8-spend in the sessions' namespace, its data day to dollars.
+(defparameter +ledger-config-map+ "multigr8-spend")
 
-(defun save-ledger (&key force)
-  "Write the ledger when it changed, every 10 s at most unless FORCE."
-  (let ((file (ledger-file)))
-    (when (and file *ledger-dirty* (or force (> (- (get-universal-time) *ledger-saved*) 10)))
-      (let ((json (bt:with-lock-held (*ledger-lock*)
-                    (setf *ledger-dirty* nil *ledger-saved* (get-universal-time))
-                    (to-json *spend-ledger*))))
-        (ignore-errors
-         (ensure-directories-exist file)
-         (with-open-file (out file :direction :output :if-exists :supersede :external-format :utf-8)
-           (write-string json out)))))))
+(defun ledger-path (&optional name)
+  (ns-path (sessions-namespace) "configmaps" name))
+
+(defun save-ledger ()
+  "Write the days that changed to the ledger's ConfigMap, every 10 s at most,
+making it the first time."
+  (when (and *ledger-dirty* (> (- (get-universal-time) *ledger-saved*) 10))
+    (let ((data (bt:with-lock-held (*ledger-lock*)
+                  (let ((data (obj)))
+                    (dolist (day *ledger-dirty* data)
+                      (setf (gethash day data) (format nil "~,6F" (gethash day *spend-ledger* 0))))
+                    (setf *ledger-dirty* '() *ledger-saved* (get-universal-time))
+                    data))))
+      (handler-case
+          (handler-case (kube-merge-patch (ledger-path +ledger-config-map+) (obj "data" data))
+            (kube-error (e)
+              (if (eql 404 (kube-error-status e))
+                  (kube-request "POST" (ledger-path)
+                                :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                           "metadata" (obj "name" +ledger-config-map+
+                                                           "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                           "data" data))
+                  (error e))))
+        (error (e)
+          (log-warn "spend ledger: ~A" e)
+          ;; Try those days again next time.
+          (bt:with-lock-held (*ledger-lock*)
+            (setf *ledger-dirty* (union *ledger-dirty* (alexandria:hash-table-keys data) :test #'equal))))))))
 
 (defun load-ledger ()
-  (let ((file (ledger-file)))
-    (when (and file (probe-file file))
-      (let ((table (ignore-errors (parse-json (uiop:read-file-string file)))))
-        (when (hash-table-p table)
-          (bt:with-lock-held (*ledger-lock*)
-            (maphash (lambda (day usd) (when (realp usd) (setf (gethash day *spend-ledger*) usd))) table)))))))
+  "Read the ledger from its ConfigMap, if there is one."
+  (let ((data (handler-case (jget (kube-request "GET" (ledger-path +ledger-config-map+)) "data")
+                (error () nil))))
+    (when (hash-table-p data)
+      (bt:with-lock-held (*ledger-lock*)
+        (maphash (lambda (day usd)
+                   (let ((usd (ignore-errors (let ((*read-eval* nil) (*read-default-float-format* 'double-float)) (read-from-string usd)))))
+                     (when (realp usd) (setf (gethash day *spend-ledger*) usd))))
+                 data)))))
 
 (defun spend-days (&optional (n 30))
   (bt:with-lock-held (*ledger-lock*) (ledger-days *spend-ledger* (get-universal-time) n)))
@@ -659,7 +679,7 @@ what it spent since its last report to today's (multigr8-666.5)."
           (when (plusp delta)
             (bt:with-lock-held (*ledger-lock*)
               (ledger-add *spend-ledger* (get-universal-time) delta)
-              (setf *ledger-dirty* t))))
+              (pushnew (day-of (get-universal-time)) *ledger-dirty* :test #'equal))))
         (setf (session-spend record) spend)
         (when (> (- (get-universal-time) (session-spend-saved record)) +spend-save-seconds+)
           (setf (session-spend-saved record) (get-universal-time) save t)))

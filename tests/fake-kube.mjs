@@ -16,8 +16,8 @@ const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null} = {}) {
   let version = 1;
-  const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map()};
-  const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set()};
+  const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map()};
+  const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set()};
   const stats = {};
   const count = (kind) => { stats[kind] = (stats[kind] || 0) + 1; };
 

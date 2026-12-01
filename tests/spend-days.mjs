@@ -1,6 +1,6 @@
 // Spend per day (docs/prd.md, Phase 9): each report adds what was spent since the
-// session's last one to today's total, which is kept in the data directory and
-// shown by day.
+// session's last one to today's total, which is kept in the cluster, in the
+// ConfigMap multigr8-spend, and shown by day.
 //
 //   node tests/spend-days.mjs
 //
@@ -29,10 +29,12 @@ const day = await todays();
 check(day.day === today && Math.abs(day.usd - 0.90) < 1e-6, `today's spend is what was spent since each last report: 0.40 + 0.15 + 0.35 (${day.usd})`);
 const spend = await (await fetch(`${it.base}/api/spend`)).json();
 check(spend.days.length === 30 && spend.estimate === true, "30 days, marked as an estimate");
-check(await until(() => {
-  try { return Math.abs(JSON.parse(fs.readFileSync(path.join(it.work, "data", "spend.json"), "utf8"))[today] - 0.90) < 1e-6; }
-  catch { return false; }
-}, 15), "kept in the data directory");
+const configMap = `${it.fake.url}/api/v1/namespaces/${it.fake.namespace}/configmaps/multigr8-spend`;
+check(await until(async () => {
+  const response = await fetch(configMap);
+  return response.ok && Math.abs(Number((await response.json()).data[today]) - 0.90) < 1e-6;
+}, 15), "kept in the cluster, in the ConfigMap multigr8-spend");
+check(!fs.existsSync(path.join(it.work, "data", "spend.json")), "not in a file of the GUI's");
 
 const chrome = await openChrome(it.work);
 if (!chrome) { console.log("SKIP: no Chrome"); process.exit(0); }
