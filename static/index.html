@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161a">
+  <title>multigr8</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <button class="icon-button rail-toggle" id="rail-toggle" aria-label="Sessions" title="Sessions">☰</button>
+    <h1>multigr8</h1>
+    <div class="bar-actions">
+      <div class="layout" role="group" aria-label="Panes">
+        <button data-layout="1" aria-pressed="true" title="One pane">1</button>
+        <button data-layout="2" title="Two panes">2</button>
+        <button data-layout="4" title="Four panes">4</button>
+      </div>
+      <button id="notify-toggle" title="Browser notifications">🔔</button>
+      <button id="new-session" class="primary">New session</button>
+      <form method="post" action="/logout" class="logout"><button type="submit" title="Log out">⎋</button></form>
+    </div>
+  </header>
+
+  <main class="app">
+    <nav class="rail" id="rail" aria-label="Sessions">
+      <div class="rail-empty" id="rail-empty">No sessions yet.</div>
+      <ul id="session-list"></ul>
+      <div class="connection" id="connection">connecting…</div>
+    </nav>
+    <section class="panes" id="panes" data-layout="1"></section>
+  </main>
+
+  <template id="pane-template">
+    <article class="pane">
+      <header class="pane-head">
+        <span class="badge"></span>
+        <span class="pane-title"></span>
+        <span class="pane-meta"></span>
+        <span class="pane-actions">
+          <button data-action="review" title="Review the changes">Review</button>
+          <button data-action="network" title="Network history">Network</button>
+          <button data-action="stop" title="Stop: delete the Pod, keep the workspace">Stop</button>
+          <button data-action="start" title="Start again on the same workspace">Start</button>
+          <button data-action="delete" class="danger" title="Delete the session and its workspace">Delete</button>
+          <button data-action="close" class="icon-button" title="Close this pane">✕</button>
+        </span>
+      </header>
+      <div class="approvals"></div>
+      <div class="terminal-host"></div>
+      <div class="pane-message"></div>
+      <div class="keys" aria-label="Keys">
+        <button data-key="esc">Esc</button>
+        <button data-key="tab">Tab</button>
+        <button data-key="ctrl" class="sticky">Ctrl</button>
+        <button data-key="c-c">^C</button>
+        <button data-key="left">←</button>
+        <button data-key="up">↑</button>
+        <button data-key="down">↓</button>
+        <button data-key="right">→</button>
+        <button data-key="pipe">|</button>
+        <button data-key="tilde">~</button>
+        <button data-key="slash">/</button>
+      </div>
+    </article>
+  </template>
+
+  <dialog id="new-dialog">
+    <form id="new-form" method="dialog">
+      <h2>New session</h2>
+      <label>Agent <select name="agent" id="agent-select"></select></label>
+      <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
+      <div class="row">
+        <label>New branch <input name="branch" placeholder="multigr8/fix-flaky-test" autocomplete="off"></label>
+        <label>From <input name="base" placeholder="default branch" autocomplete="off"></label>
+      </div>
+      <label>Title <input name="title" placeholder="Fix the flaky raft test" autocomplete="off"></label>
+      <label>First prompt <textarea name="prompt" rows="5" placeholder="What should the agent do?"></textarea></label>
+      <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off">
+        <small id="hosts-help"></small></label>
+      <p class="form-error" id="new-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="create" class="primary" id="create-button">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="drawer" class="drawer">
+    <header class="drawer-head">
+      <h2 id="drawer-title"></h2>
+      <span class="drawer-actions" id="drawer-actions"></span>
+      <button class="icon-button" id="drawer-close" title="Close">✕</button>
+    </header>
+    <div class="drawer-body" id="drawer-body"></div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

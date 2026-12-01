@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run SBCL with multigr8 and its vendored dependencies on ASDF's path.
+root=$(cd "$(dirname "$0")/.." && pwd)
+export CL_SOURCE_REGISTRY="(:source-registry (:directory \"$root/\") (:tree \"$root/vendor/\") :ignore-inherited-configuration)"
+exec sbcl --dynamic-space-size 2048 --no-userinit --non-interactive "$@"

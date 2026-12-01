@@ -1,0 +1,353 @@
+;;;; The GUI's HTTP server: pages, the JSON API, events, terminals and hooks.
+
+(in-package #:multigr8)
+
+(defstruct request
+  method path query headers body stream address)
+
+(defvar *static-directory* nil "Where index.html and the other files the browser loads are.")
+(defvar *listener* nil)
+(defvar *allow-no-login* nil "Serve without a password: only for a GUI on the loopback.")
+
+(defun request-header (request name) (header name (request-headers request)))
+(defun query-param (request name) (cdr (assoc name (request-query request) :test #'string=)))
+
+(defun read-request (stream address)
+  (let ((line (read-crlf-line stream)))
+    (when (and line (plusp (length line)))
+      (let* ((parts (split-sequence:split-sequence #\Space line))
+             (target (second parts))
+             (question (position #\? target))
+             (headers (read-headers stream)))
+        (unless (and (= 3 (length parts)) (starts-with-p "HTTP/1." (third parts)))
+          (error 'http-error :message "bad request line"))
+        (make-request :method (first parts)
+                      :path (url-decode (subseq target 0 question) :plus-is-space nil)
+                      :query (and question (parse-query (subseq target (1+ question))))
+                      :headers headers
+                      :body (and (member (first parts) '("POST" "PUT" "PATCH" "DELETE") :test #'string=)
+                                 (read-body stream headers :max (* 1024 1024)))
+                      :stream stream :address address)))))
+
+;;; Responses
+
+(defparameter +security-headers+
+  '(("X-Content-Type-Options" . "nosniff")
+    ("Referrer-Policy" . "no-referrer")
+    ("X-Frame-Options" . "DENY")
+    ("Content-Security-Policy" . "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")))
+
+(defun respond (request status &key (content-type "text/plain; charset=utf-8") body headers)
+  (let ((body (and body (octets body))))
+    (write-head (request-stream request)
+                (format nil "HTTP/1.1 ~D ~A" status (status-text status))
+                (append headers
+                        `(("Content-Type" . ,content-type)
+                          ("Content-Length" . ,(length (or body #())))
+                          ("Cache-Control" . "no-store")
+                          ("Connection" . "close"))
+                        +security-headers+))
+    (when body (write-sequence body (request-stream request)))
+    (force-output (request-stream request))
+    status))
+
+(defun status-text (status)
+  (case status (200 "OK") (201 "Created") (204 "No Content") (302 "Found") (400 "Bad Request")
+    (401 "Unauthorized") (403 "Forbidden") (404 "Not Found") (405 "Method Not Allowed")
+    (409 "Conflict") (429 "Too Many Requests") (500 "Internal Server Error") (502 "Bad Gateway")
+    (t "Status")))
+
+(defun respond-json (request value &key (status 200))
+  (respond request status :content-type "application/json" :body (to-json value)))
+
+(defun respond-error (request status message)
+  (respond-json request (obj "error" message) :status status))
+
+(defun redirect (request location &key headers)
+  (respond request 302 :headers (cons (cons "Location" location) headers)))
+
+(defparameter +static-types+
+  '(("html" . "text/html; charset=utf-8") ("js" . "text/javascript; charset=utf-8")
+    ("css" . "text/css; charset=utf-8") ("svg" . "image/svg+xml") ("png" . "image/png")
+    ("webmanifest" . "application/manifest+json") ("json" . "application/json")))
+
+(defun serve-static (request name)
+  "The file NAME from the static directory: plain names only, nothing outside it."
+  (let* ((dot (position #\. name :from-end t))
+         (type (and dot (cdr (assoc (subseq name (1+ dot)) +static-types+ :test #'string=)))))
+    (if (and type (every (lambda (c) (or (alphanumericp c) (find c "-_."))) name)
+             (not (starts-with-p "." name)))
+        (let ((file (merge-pathnames name *static-directory*)))
+          (if (probe-file file)
+              (respond request 200 :content-type type :body (read-file-into-byte-vector file))
+              (respond request 404 :body "not found")))
+        (respond request 404 :body "not found"))))
+
+;;; Login and origin
+
+(defun request-secure-p (request)
+  (or (equal (request-header request "x-forwarded-proto") "https")
+      (and (config-origin *config*) (starts-with-p "https:" (config-origin *config*)))))
+
+(defun logged-in-p (request)
+  (or *allow-no-login*
+      (valid-login-cookie-p
+       (cdr (assoc +cookie+ (parse-cookies (request-header request "cookie")) :test #'string=)))))
+
+(defun same-origin-p (request)
+  "True when the request comes from the GUI's own pages: its Origin is the
+configured one, or names the host it was sent to."
+  (let ((origin (request-header request "origin")))
+    (cond ((null origin) nil)
+          ((config-origin *config*) (string= origin (config-origin *config*)))
+          (t (let ((host (request-header request "host")))
+               (and host (or (string= origin (format nil "http://~A" host))
+                             (string= origin (format nil "https://~A" host)))))))))
+
+(defun handle-login (request)
+  (let* ((form (parse-query (from-utf8 (or (request-body request) #()))))
+         (password (or (cdr (assoc "password" form :test #'string=)) ""))
+         (delay (login-delay (request-address request))))
+    (unless (same-origin-p request)
+      (return-from handle-login (respond request 403 :body "cross-origin login refused")))
+    (when (plusp delay) (sleep delay))
+    (if (check-password password (config-password-hash *config*))
+        (progn (note-login (request-address request) t)
+               (redirect request "/" :headers `(("Set-Cookie" . ,(cookie-header (make-login-cookie)
+                                                                                 :secure (request-secure-p request))))))
+        (progn (note-login (request-address request) nil)
+               (log-warn "failed login from ~A" (request-address request))
+               (redirect request "/static/login.html?failed=1")))))
+
+;;; Routing
+
+(defun path-parts (path)
+  (split-sequence:split-sequence #\/ path :remove-empty-subseqs t))
+
+(defun body-json (request)
+  (let ((parsed (ignore-errors (parse-json (or (request-body request) #())))))
+    (unless (hash-table-p parsed) (bad-request "expected a JSON object"))
+    parsed))
+
+(defun known-session (name)
+  (unless (with-state (let ((r (gethash name *sessions*))) (and r (session-claim r))))
+    (error 'not-found))
+  name)
+
+(define-condition not-found (error) ())
+
+(defun dispatch (request)
+  (let* ((method (request-method request))
+         (parts (path-parts (request-path request)))
+         (api (equal (first parts) "api")))
+    (flet ((route (m &rest pattern)
+             (and (string= method m)
+                  (= (length parts) (length pattern))
+                  (every (lambda (p x) (or (eq p '*) (string= p x))) pattern parts))))
+      (cond
+        ((route "GET" "healthz") (respond request 200 :body "ok"))
+        ((and (= 2 (length parts)) (string= (first parts) "hook") (string= method "POST"))
+         (handle-hook request (second parts)))
+        ((route "GET" "static" '*) (serve-static request (second parts)))
+        ((route "GET" "manifest.webmanifest") (serve-static request "manifest.webmanifest"))
+        ((route "POST" "login") (handle-login request))
+        ((not (logged-in-p request))
+         (if (or api (equal (first parts) "ws"))
+             (respond-error request 401 "log in first")
+             (redirect request "/static/login.html")))
+        ((and (not (string= method "GET")) (not (same-origin-p request)))
+         (respond-error request 403 "cross-origin request refused"))
+        ((route "POST" "logout")
+         (redirect request "/static/login.html"
+                   :headers `(("Set-Cookie" . ,(cookie-header "" :max-age 0)))))
+        ((or (route "GET") (route "GET" "index.html")) (serve-static request "index.html"))
+        ((route "GET" "api" "config")
+         (respond-json request
+                       (obj "agents" (coerce (loop for a in *agents*
+                                                   collect (obj "name" (agent-name a)
+                                                                "description" (agent-description a)
+                                                                "hosts" (coerce (agent-hosts a) 'vector)))
+                                             'vector)
+                            "egress" (string-downcase (config-egress *config*))
+                            "namespace" (sessions-namespace)
+                            "notify" (and (config-notify-url *config*) t))))
+        ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
+        ((route "POST" "api" "sessions")
+         (respond-json request (obj "name" (create-session (body-json request))) :status 201))
+        ((route "POST" "api" "sessions" '* "start")
+         (respond-json request (obj "name" (start-session (known-session (third parts))))))
+        ((route "POST" "api" "sessions" '* "stop")
+         (respond-json request (obj "name" (stop-session (known-session (third parts))))))
+        ((route "DELETE" "api" "sessions" '*)
+         (respond-json request (obj "name" (delete-session (known-session (third parts))))))
+        ((route "GET" "api" "sessions" '* "review")
+         (respond-json request (session-review (known-session (third parts)))))
+        ((route "POST" "api" "sessions" '* "push")
+         (respond-json request (push-branch (known-session (third parts)))))
+        ((route "GET" "api" "sessions" '* "history")
+         (respond-json request (session-history (known-session (third parts)))))
+        ((route "POST" "api" "sessions" '* "approvals")
+         (let ((body (body-json request)))
+           (respond-json request
+                         (obj "result" (answer-approval (known-session (third parts))
+                                                        (or (jget body "host") (bad-request "no host"))
+                                                        (eq (jget body "allow") t))))))
+        ((route "GET" "api" "events") (serve-events request))
+        ((route "GET" "ws" "sessions" '* "terminal")
+         (if (same-origin-p request)
+             (serve-terminal request (known-session (third parts)))
+             (respond-error request 403 "cross-origin WebSocket refused")))
+        (t (if api
+               (respond-error request 404 "not found")
+               (respond request 404 :body "not found")))))))
+
+(defun handle-request (request)
+  (handler-case (dispatch request)
+    (bad-request (e) (respond-error request 400 (bad-request-message e)))
+    (not-found () (respond-error request 404 "no such session"))
+    (kube-error (e)
+      (log-warn "~A ~A: ~A" (request-method request) (request-path request) e)
+      (respond-error request (if (member (kube-error-status e) '(409 422)) 409 502)
+                     (kube-error-message e)))))
+
+;;; Hooks
+
+(defun handle-hook (request name)
+  (let* ((authorization (or (request-header request "authorization") ""))
+         (token (and (starts-with-p "Bearer " authorization) (subseq authorization 7))))
+    (if (and token (constant-time-equal token (hook-token name))
+             (with-state (gethash name *sessions*)))
+        (let ((state (or (query-param request "state") "")))
+          (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))
+          (respond request 204))
+        (respond request 403 :body "no"))))
+
+;;; Events
+
+(defun serve-events (request)
+  (let ((stream (request-stream request))
+        (subscriber (subscribe)))
+    (unwind-protect
+         (handler-case
+             (progn
+               (write-head stream "HTTP/1.1 200 OK"
+                           (append '(("Content-Type" . "text/event-stream")
+                                     ("Cache-Control" . "no-store")
+                                     ("X-Accel-Buffering" . "no"))
+                                   +security-headers+))
+               (write-ascii (format nil "event: sessions~%data: ~A~%~%" (to-json (sessions-json))) stream)
+               (force-output stream)
+               (loop while *running*
+                     do (let ((message (next-message subscriber 25)))
+                          (write-ascii (or message (format nil ": keepalive~%~%")) stream)
+                          (force-output stream))))
+           (error () nil))
+      (unsubscribe subscriber))))
+
+;;; Terminals
+
+(defun websocket-handshake (request &optional protocol)
+  (let ((key (request-header request "sec-websocket-key")))
+    (unless (and key (string-equal (request-header request "upgrade") "websocket"))
+      (bad-request "expected a WebSocket"))
+    (write-head (request-stream request) "HTTP/1.1 101 Switching Protocols"
+                `(("Upgrade" . "websocket") ("Connection" . "Upgrade")
+                  ("Sec-WebSocket-Accept" . ,(ws-accept-key key))
+                  ("Sec-WebSocket-Protocol" . ,protocol)))
+    (force-output (request-stream request))))
+
+(defun serve-terminal (request name)
+  "Relay the browser's WebSocket to `tmux attach` in session NAME's Pod."
+  (websocket-handshake request)
+  (let* ((browser (request-stream request))
+         (lock (bt:make-lock "terminal writes"))
+         (exec nil)
+         (done nil))
+    (flet ((send (opcode data)
+             (bt:with-lock-held (lock)
+               (unless done (ws-write-frame browser opcode data))))
+           (finish ()
+             (setf done t)
+             (when exec (exec-close exec))))
+      (handler-case
+          (setf exec (open-exec (sessions-namespace) name "agent"
+                                (append (session-tmux) '("attach-session" "-t" "main"))
+                                :tty t))
+        (error (e)
+          (send +ws-text+ (to-json (obj "type" "error" "message" (princ-to-string e))))
+          (ws-close browser :code 1011)
+          (return-from serve-terminal)))
+      (log-info "terminal opened on ~A from ~A" name (request-address request))
+      (let ((pump (bt:make-thread
+                   (lambda ()
+                     (let ((last-ping (get-universal-time)))
+                       (exec-pump exec
+                                  (lambda (data) (send +ws-binary+ data))
+                                  :idle-seconds 5
+                                  :on-idle (lambda ()
+                                             (when (> (- (get-universal-time) last-ping) 25)
+                                               (setf last-ping (get-universal-time))
+                                               (ignore-errors (exec-ping exec))
+                                               (ignore-errors (send +ws-ping+ #()))))))
+                     (ignore-errors (send +ws-text+ (to-json (obj "type" "exit"))))
+                     (bt:with-lock-held (lock)
+                       (unless done (ws-close browser)))
+                     (setf done t))
+                   :name (format nil "terminal ~A" name))))
+        (unwind-protect
+             (handler-case
+                 (loop until done
+                       do (multiple-value-bind (opcode payload) (ws-read-message browser)
+                            (cond ((or (null opcode) (eq opcode :close)) (return))
+                                  ((= opcode +ws-binary+) (exec-write exec payload))
+                                  ((= opcode +ws-text+)
+                                   (let ((message (ignore-errors (parse-json payload))))
+                                     (cond ((equal (jget message "type") "resize")
+                                            (let ((cols (jget message "cols")) (rows (jget message "rows")))
+                                              (when (and (integerp cols) (integerp rows)
+                                                         (< 0 cols 1000) (< 0 rows 500))
+                                                (exec-resize exec cols rows))))
+                                           ((equal (jget message "type") "input")
+                                            (exec-write exec (or (jget message "data") "")))))))))
+               (error () nil))
+          (finish)
+          (ignore-errors (bt:join-thread pump))
+          (log-info "terminal closed on ~A" name))))))
+
+;;; The listener
+
+(defun serve-connection (socket)
+  (let* ((stream (usocket:socket-stream socket))
+         (address (ignore-errors (format nil "~{~D~^.~}" (coerce (usocket:get-peer-address socket) 'list)))))
+    (unwind-protect
+         (handler-case
+             (when-let (request (read-request stream address))
+               (handle-request request))
+           (error (e)
+             (unless (typep e '(or stream-error usocket:socket-error end-of-file))
+               (log-warn "request from ~A: ~A" address e))
+             (ignore-errors
+              (respond (make-request :stream stream) 400 :body "bad request"))))
+      (ignore-errors (force-output stream))
+      (ignore-errors (usocket:socket-close socket)))))
+
+(defun start-listener (address port)
+  (let ((listener (usocket:socket-listen address port :reuse-address t :backlog 64
+                                                      :element-type '(unsigned-byte 8))))
+    (setf *listener* listener)
+    (spawn "listener"
+           (lambda ()
+             (loop while *running*
+                   do (handler-case
+                          (let ((socket (usocket:socket-accept listener)))
+                            (bt:make-thread (lambda () (serve-connection socket))
+                                            :name "connection"))
+                        (error (e)
+                          (when *running* (log-warn "accept: ~A" e) (sleep 0.1)))))))
+    (log-info "listening on http://~A:~D" address port)
+    listener))
+
+(defun stop-listener ()
+  (when *listener*
+    (ignore-errors (usocket:socket-close *listener*))
+    (setf *listener* nil)))

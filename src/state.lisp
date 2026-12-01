@@ -1,0 +1,322 @@
+;;;; What the GUI knows about every session, kept current by watches, and handed
+;;;; to browsers as server-sent events.
+
+(in-package #:multigr8)
+
+(defstruct session
+  name claim pod
+  (hook-state nil) (hook-detail nil) (hook-time nil)
+  ;; Pending hosts: a list of (host . universal-time).
+  (approvals '())
+  ;; When tmux last saw output, for agents without hooks.
+  (activity nil))
+
+(defvar *sessions* (make-hash-table :test 'equal))
+(defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
+(defvar *running* nil)
+(defvar *threads* '())
+
+(defmacro with-state (&body body)
+  `(bt:with-recursive-lock-held (*state-lock*) ,@body))
+
+(defun session-record (name &key create)
+  (with-state
+    (or (gethash name *sessions*)
+        (and create (setf (gethash name *sessions*) (make-session :name name))))))
+
+;;; Derived state
+
+(defparameter +hook-states+ '("working" "needs-input" "finished"))
+(defparameter +silence-seconds+ 90
+  "How long an agent without hooks may be quiet before it is taken to be waiting.")
+(defparameter +approval-seconds+ 600
+  "How long an unanswered approval stays on screen; the node gave up after 60 s,
+but allowing it still lets the agent's next try through.")
+
+(defun agent-has-hooks-p (agent) (member agent '("claude" "codex") :test #'equal))
+
+(defun pod-waiting-reason (pod)
+  "Why POD has not started, in a few words, or NIL."
+  (loop for status in (append (jlist pod "status" "initContainerStatuses")
+                              (jlist pod "status" "containerStatuses"))
+        for waiting = (jget status "state" "waiting")
+        when (and waiting (not (member (jget waiting "reason") '("PodInitializing" "ContainerCreating")
+                                       :test #'equal)))
+          return (format nil "~A~@[: ~A~]" (jget waiting "reason")
+                         (and (jget waiting "message") (truncate-string (jget waiting "message") 200)))
+        finally (return (loop for condition in (jlist pod "status" "conditions")
+                              when (and (equal (jget condition "status") "False")
+                                        (jget condition "message"))
+                                return (truncate-string (jget condition "message") 200)))))
+
+(defun session-state (record)
+  "One of starting, working, needs-you, finished, stopped, failed."
+  (let* ((claim (session-claim record))
+         (pod (session-pod record))
+         (phase (and pod (jget pod "status" "phase")))
+         (agent (and claim (annotation claim (note "agent")))))
+    (cond ((null pod)
+           (if (and claim (equal (annotation claim (note "desired")) "running")) "starting" "stopped"))
+          ((jget pod "metadata" "deletionTimestamp") "stopped")
+          ((equal phase "Failed") "failed")
+          ((equal phase "Succeeded") "stopped")
+          ((not (equal phase "Running")) "starting")
+          ((session-approvals record) "needs-you")
+          ((not (agent-has-hooks-p agent))
+           (let ((activity (session-activity record)))
+             (if (and activity (> (- (get-universal-time) activity) +silence-seconds+))
+                 "needs-you"
+                 "working")))
+          ((equal (session-hook-state record) "needs-input") "needs-you")
+          ((equal (session-hook-state record) "finished") "finished")
+          (t "working"))))
+
+(defun session-json (record)
+  (let* ((claim (session-claim record))
+         (pod (session-pod record))
+         (spec (if claim (claim-spec claim) (obj))))
+    (obj "name" (session-name record)
+         "title" (jget spec "title") "repo" (jget spec "repo") "branch" (jget spec "branch")
+         "agent" (jget spec "agent") "created" (jget spec "created")
+         "hosts" (or (jget spec "hosts") #())
+         "approved" (coerce (approved-hosts claim) 'vector)
+         "state" (session-state record)
+         "detail" (or (and pod (not (equal (jget pod "status" "phase") "Running")) (pod-waiting-reason pod))
+                      (session-hook-detail record) :null)
+         "phase" (or (and pod (jget pod "status" "phase")) :null)
+         "node" (or (and pod (jget pod "spec" "nodeName")) :null)
+         "approvals" (coerce (loop for (host . time) in (session-approvals record)
+                                   collect (obj "host" host "time" (iso-time time)))
+                             'vector)
+         "tmux" (coerce (session-tmux) 'vector))))
+
+(defun sessions-json ()
+  (with-state
+    (let ((records (sort (loop for r being the hash-values of *sessions* when (session-claim r) collect r)
+                         #'string> :key (lambda (r) (or (annotation (session-claim r) (note "created")) "")))))
+      (coerce (mapcar #'session-json records) 'vector))))
+
+;;; Subscribers (server-sent events)
+
+(defstruct subscriber
+  (queue '()) (lock (bt:make-lock "subscriber")) (ready (bt:make-condition-variable)) (closed nil))
+
+(defvar *subscribers* '())
+(defvar *subscribers-lock* (bt:make-lock "subscribers"))
+
+(defun subscribe ()
+  (let ((s (make-subscriber)))
+    (bt:with-lock-held (*subscribers-lock*) (push s *subscribers*))
+    s))
+
+(defun unsubscribe (s)
+  (setf (subscriber-closed s) t)
+  (bt:with-lock-held (*subscribers-lock*) (setf *subscribers* (remove s *subscribers*))))
+
+(defun publish (event data)
+  "Send EVENT with DATA (JSON) to every browser."
+  (let ((message (format nil "event: ~A~%data: ~A~%~%" event (to-json data))))
+    (dolist (s (bt:with-lock-held (*subscribers-lock*) (copy-list *subscribers*)))
+      (bt:with-lock-held ((subscriber-lock s))
+        (when (< (length (subscriber-queue s)) 1000)
+          (setf (subscriber-queue s) (append (subscriber-queue s) (list message))))
+        (bt:condition-notify (subscriber-ready s))))))
+
+(defun next-message (s timeout)
+  "The subscriber's next message, or NIL after TIMEOUT seconds."
+  (bt:with-lock-held ((subscriber-lock s))
+    (unless (subscriber-queue s)
+      (bt:condition-wait (subscriber-ready s) (subscriber-lock s) :timeout timeout))
+    (pop (subscriber-queue s))))
+
+(defun changed (record &optional previous-state)
+  "Tell browsers about RECORD, and notify when it newly needs you or finished."
+  (let ((json (session-json record)))
+    (publish "session" json)
+    (let ((state (jget json "state")))
+      (when (and previous-state (not (equal state previous-state))
+                 (member state '("needs-you" "finished") :test #'equal))
+        (notify-session json)))))
+
+(defmacro updating ((record name &key create) &body body)
+  "Run BODY with RECORD bound to session NAME's record, then publish what changed."
+  (let ((before (gensym)))
+    `(let ((,record (session-record ,name :create ,create)))
+       (when ,record
+         (let ((,before (with-state (session-state ,record))))
+           (with-state ,@body)
+           (changed ,record ,before))))))
+
+;;; Watch handlers
+
+(defun claim-event (type claim)
+  (let ((name (object-name claim)))
+    (if (string= type "DELETED")
+        (progn (with-state (remhash name *sessions*))
+               (publish "removed" (obj "name" name)))
+        (updating (record name :create t)
+          (setf (session-claim record) claim)))))
+
+(defun pod-event (type pod)
+  (let ((name (label pod +label-session+)))
+    (when name
+      (updating (record name :create t)
+        (if (string= type "DELETED")
+            (setf (session-pod record) nil
+                  (session-hook-state record) nil
+                  (session-hook-detail record) nil
+                  (session-approvals record) '())
+            (progn
+              (setf (session-pod record) pod)
+              ;; Hook state is written back to the Pod, so a restarted GUI knows it.
+              (when-let (state (annotation pod (note "state")))
+                (unless (session-hook-state record)
+                  (setf (session-hook-state record) state
+                        (session-hook-detail record) (annotation pod (note "state-detail")))))))))))
+
+(defun reset-kind (kind items)
+  "After a relist, forget objects of KIND (:claim or :pod) that are gone."
+  (let ((names (mapcar (lambda (o) (if (eq kind :claim) (object-name o) (label o +label-session+))) items)))
+    (with-state
+      (loop for record in (alexandria:hash-table-values *sessions*)
+            unless (member (session-name record) names :test #'equal)
+              do (if (eq kind :claim)
+                     (remhash (session-name record) *sessions*)
+                     (setf (session-pod record) nil))))))
+
+;;; Hooks
+
+(defun record-hook (name state detail)
+  "Session NAME's agent reports STATE."
+  (unless (member state +hook-states+ :test #'equal)
+    (bad-request "unknown state ~S" state))
+  (updating (record name)
+    (setf (session-hook-state record) state
+          (session-hook-detail record) detail
+          (session-hook-time record) (get-universal-time)))
+  (ignore-errors
+   (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
+                     (obj "metadata" (obj "annotations" (obj (note "state") state
+                                                             (note "state-detail") (or detail :null)
+                                                             (note "state-time") (iso-time))))))
+  state)
+
+(defun hook-detail (state body)
+  "A line for the notification, from an agent hook's event JSON."
+  (let ((event (ignore-errors (parse-json body))))
+    (or (and (hash-table-p event)
+             (or (jget event "message")
+                 (jget event "last-assistant-message")
+                 (jget event "last_assistant_message")))
+        (cond ((equal state "finished") "finished its turn")
+              ((equal state "needs-input") "is waiting for you")))))
+
+;;; Flows: approvals and history
+
+(defun flow-event (flow)
+  (let* ((pod (jget flow "pod"))
+         (name (and pod (with-state (and (gethash pod *sessions*) pod)))))
+    (when name
+      (record-flow name flow)
+      (when (pending-flow-p flow)
+        (let ((host (string-downcase (flow-host flow))))
+          (updating (record name)
+            (unless (assoc host (session-approvals record) :test #'string=)
+              (setf (session-approvals record)
+                    (append (session-approvals record) (list (cons host (get-universal-time))))))))))))
+
+(defun answer-approval (name host allow)
+  (if allow (allow-host name host) (refuse-host name host))
+  (updating (record name)
+    (setf (session-approvals record)
+          (remove host (session-approvals record) :key #'car :test #'string-equal)))
+  (if allow "allowed" "refused"))
+
+(defun watch-flows ()
+  "Follow the namespace's flow events for as long as the GUI runs."
+  (loop while *running*
+        do (handler-case
+               (multiple-value-bind (stream socket)
+                   (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
+                 (unwind-protect
+                      (progn
+                        (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" (flows-path))
+                                    (append `(("Host" . ,(nth-value 1 (parse-url (kube-server *kube*))))
+                                              ("Accept" . "application/json"))
+                                            (kube-headers *kube*)))
+                        (force-output stream)
+                        (multiple-value-bind (status headers) (read-status stream)
+                          (unless (= status 200)
+                            (error 'kube-error :status status :message "flows refused"))
+                          (loop with next = (make-line-reader stream headers)
+                                for line = (funcall next)
+                                while (and line *running*)
+                                when (plusp (length line))
+                                  do (when-let (flow (ignore-errors (parse-json line)))
+                                       (flow-event flow)))))
+                   (ignore-errors (close stream))
+                   (ignore-errors (usocket:socket-close socket))))
+             (error (e)
+               (log-warn "flows: ~A" e)
+               (sleep 10)))))
+
+;;; The housekeeping loop
+
+(defun tmux-activity (name)
+  "When session NAME's tmux window last had output (universal time), or NIL."
+  (let ((out (ignore-errors
+              (exec-run (sessions-namespace) name "agent"
+                        (append (session-tmux) '("display-message" "-p" "#{window_activity}"))))))
+    (when-let (seconds (and out (parse-integer out :junk-allowed t)))
+      (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))))
+
+(defun housekeeping ()
+  (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
+    (let ((claim (session-claim record))
+          (pod (session-pod record))
+          (name (session-name record)))
+      (when claim
+        (handler-case
+            (when-let (action (reconcile-session claim pod))
+              (log-info "session ~A: pod ~(~A~)" name action))
+          (error (e) (log-warn "session ~A: ~A" name e)))
+        (when (and pod (equal (jget pod "status" "phase") "Running")
+                   (not (agent-has-hooks-p (annotation claim (note "agent")))))
+          (let ((activity (tmux-activity name)))
+            (when activity
+              (updating (r name) (setf (session-activity r) activity)))))
+        (let ((cutoff (- (get-universal-time) +approval-seconds+)))
+          (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))
+            (updating (r name)
+              (setf (session-approvals r) (remove-if (lambda (a) (< (cdr a) cutoff))
+                                                     (session-approvals r))))))))))
+
+(defun spawn (name function)
+  (push (bt:make-thread (lambda ()
+                          (handler-case (funcall function)
+                            (error (e) (log-warn "~A stopped: ~A" name e))))
+                        :name name)
+        *threads*))
+
+(defun start-watches ()
+  (setf *running* t)
+  (let ((namespace (sessions-namespace))
+        (query `(("labelSelector" . ,+selector+))))
+    (spawn "watch claims"
+           (lambda () (list-and-watch (ns-path namespace "persistentvolumeclaims") #'claim-event
+                                      :query query :running (lambda () *running*)
+                                      :on-resync (lambda (items) (reset-kind :claim items)))))
+    (spawn "watch pods"
+           (lambda () (list-and-watch (ns-path namespace "pods") #'pod-event
+                                      :query query :running (lambda () *running*)
+                                      :on-resync (lambda (items) (reset-kind :pod items)))))
+    (when (eq (config-egress *config*) :gr8s)
+      (spawn "watch flows" #'watch-flows))
+    (spawn "housekeeping"
+           (lambda () (loop while *running*
+                            do (handler-case (housekeeping)
+                                 (error (e) (log-warn "housekeeping: ~A" e)))
+                               (sleep 20))))))
+
+(defun stop-watches ()
+  (setf *running* nil))

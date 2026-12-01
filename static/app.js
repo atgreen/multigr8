@@ -1,0 +1,517 @@
+// multigr8 in the browser: the session rail, terminal panes, and the dialogs
+// for new sessions, review and network history. The page holds no state the
+// server doesn't: it follows /api/events, and a terminal is a WebSocket to
+// tmux in the session's Pod.
+"use strict";
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const stateLabels = {
+  starting: "Starting", working: "Working", "needs-you": "Needs you",
+  finished: "Finished", stopped: "Stopped", failed: "Failed",
+};
+
+const app = {
+  sessions: new Map(),   // name -> session JSON
+  panes: [],             // [{name, element, term, fit, socket, ...}] in pane order
+  focused: 0,
+  layout: 1,
+  config: null,
+  ctrl: false,
+};
+
+// ---------------------------------------------------------------- utilities
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body ? {"Content-Type": "application/json"} : {},
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
+  });
+  if (response.status === 401) { location.href = "/static/login.html"; throw new Error("log in"); }
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) throw new Error((data && data.error) || response.statusText);
+  return data;
+}
+
+function toast(message, kind = "info") {
+  const element = document.createElement("div");
+  element.className = `toast ${kind}`;
+  element.textContent = message;
+  $("#toasts").append(element);
+  setTimeout(() => element.remove(), 6000);
+}
+
+function el(tag, attributes = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key === "class") element.className = value;
+    else if (key.startsWith("on")) element.addEventListener(key.slice(2), value);
+    else element.setAttribute(key, value);
+  }
+  for (const child of children) element.append(child);
+  return element;
+}
+
+function titleOf(session) { return session.title || session.branch || session.name; }
+
+// ---------------------------------------------------------------- the rail
+
+function renderRail() {
+  const list = $("#session-list");
+  const sessions = [...app.sessions.values()].sort((a, b) => (b.created || "").localeCompare(a.created || ""));
+  $("#rail-empty").hidden = sessions.length > 0;
+  list.replaceChildren(...sessions.map((session) => {
+    const open = app.panes.some((pane) => pane.name === session.name);
+    const item = el("li", {class: `session ${open ? "open" : ""}`, tabindex: "0", "data-name": session.name},
+      el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
+      el("span", {class: "session-title"}, titleOf(session)),
+      el("span", {class: "session-meta"}, [session.agent, session.branch].filter(Boolean).join(" · ")));
+    if (session.approvals && session.approvals.length) {
+      item.append(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
+    } else if (session.detail && session.state !== "working") {
+      item.append(el("span", {class: "session-note"}, session.detail));
+    }
+    const open_ = () => { openInPane(session.name); document.body.classList.remove("rail-open"); };
+    item.addEventListener("click", open_);
+    item.addEventListener("keydown", (event) => { if (event.key === "Enter") open_(); });
+    return item;
+  }));
+  const waiting = sessions.filter((s) => s.state === "needs-you").length;
+  document.title = waiting ? `(${waiting}) multigr8` : "multigr8";
+}
+
+// ---------------------------------------------------------------- panes
+
+function setLayout(n) {
+  app.layout = n;
+  $("#panes").dataset.layout = String(n);
+  for (const button of document.querySelectorAll(".layout button")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.layout) === n));
+  }
+  while (app.panes.length > n) closePane(app.panes.length - 1);
+  app.focused = Math.min(app.focused, Math.max(0, app.panes.length - 1));
+  fitAll();
+  saveLayout();
+}
+
+function saveLayout() {
+  try {
+    localStorage.setItem("multigr8.layout", JSON.stringify({
+      layout: app.layout, panes: app.panes.map((p) => p.name),
+    }));
+  } catch (_) { /* private mode */ }
+}
+
+function openInPane(name) {
+  const existing = app.panes.findIndex((pane) => pane.name === name);
+  if (existing >= 0) { focusPane(existing); return; }
+  let index = app.panes.length < app.layout ? app.panes.length : app.focused;
+  if (index < app.panes.length) closePane(index, true);
+  const pane = makePane(name);
+  app.panes.splice(index, 0, pane);
+  $("#panes").replaceChildren(...app.panes.map((p) => p.element));
+  focusPane(index);
+  renderPane(pane);
+  renderRail();
+  saveLayout();
+  location.hash = name;
+}
+
+function focusPane(index) {
+  app.focused = index;
+  app.panes.forEach((pane, i) => pane.element.classList.toggle("focused", i === index));
+  const pane = app.panes[index];
+  if (pane && pane.term) pane.term.focus();
+}
+
+function closePane(index, keepDom = false) {
+  const pane = app.panes[index];
+  if (!pane) return;
+  disconnect(pane);
+  if (pane.term) pane.term.dispose();
+  pane.resizeObserver.disconnect();
+  app.panes.splice(index, 1);
+  if (!keepDom) {
+    pane.element.remove();
+    renderRail();
+    saveLayout();
+  }
+}
+
+function makePane(name) {
+  const element = $("#pane-template").content.firstElementChild.cloneNode(true);
+  const pane = {name, element, term: null, fit: null, socket: null, retry: 0, wanted: true};
+  element.addEventListener("pointerdown", () => focusPane(app.panes.indexOf(pane)));
+  element.querySelector(".pane-actions").addEventListener("click", (event) => {
+    const action = event.target.closest("button")?.dataset.action;
+    if (action) paneAction(pane, action);
+  });
+  element.querySelector(".keys").addEventListener("click", (event) => {
+    const key = event.target.closest("button")?.dataset.key;
+    if (key) sendKey(pane, key, event.target.closest("button"));
+  });
+  pane.resizeObserver = new ResizeObserver(() => fitPane(pane));
+  pane.resizeObserver.observe(element.querySelector(".terminal-host"));
+  return pane;
+}
+
+function renderPane(pane) {
+  const session = app.sessions.get(pane.name);
+  const element = pane.element;
+  const badge = $(".badge", element);
+  if (!session) {
+    badge.className = "badge stopped";
+    badge.textContent = "Gone";
+    $(".pane-title", element).textContent = pane.name;
+    showMessage(pane, "This session was deleted.");
+    disconnect(pane);
+    return;
+  }
+  badge.className = `badge ${session.state}`;
+  badge.textContent = stateLabels[session.state] || session.state;
+  $(".pane-title", element).textContent = titleOf(session);
+  $(".pane-meta", element).textContent = [session.agent, session.branch, session.node].filter(Boolean).join(" · ");
+  const running = session.phase === "Running";
+  $('[data-action="stop"]', element).hidden = !(running || session.state === "starting");
+  $('[data-action="start"]', element).hidden = running || session.state === "starting";
+  $('[data-action="review"]', element).disabled = !running;
+  renderApprovals(pane, session);
+  if (running) {
+    hideMessage(pane);
+    if (!pane.socket) connect(pane);
+  } else {
+    disconnect(pane);
+    const why = {
+      starting: `Starting${session.detail ? `: ${session.detail}` : "…"}`,
+      stopped: "Stopped. The workspace is kept; Start runs the agent again.",
+      failed: `The Pod failed${session.detail ? `: ${session.detail}` : "."} Start makes a new one on the same workspace.`,
+    }[session.state] || session.state;
+    showMessage(pane, why);
+  }
+}
+
+function renderApprovals(pane, session) {
+  const box = $(".approvals", pane.element);
+  box.replaceChildren(...(session.approvals || []).map((approval) => el("div", {class: "approval"},
+    el("span", {}, "Wants to reach "), el("strong", {}, approval.host),
+    el("button", {class: "primary", onclick: () => answer(session.name, approval.host, true)}, "Allow"),
+    el("button", {onclick: () => answer(session.name, approval.host, false)}, "Refuse"))));
+}
+
+async function answer(name, host, allow) {
+  try {
+    await api("POST", `/api/sessions/${encodeURIComponent(name)}/approvals`, {host, allow});
+    toast(`${host} ${allow ? "allowed" : "refused"} for ${name}`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+function showMessage(pane, text) {
+  const box = $(".pane-message", pane.element);
+  box.textContent = text;
+  box.hidden = false;
+  $(".terminal-host", pane.element).hidden = true;
+}
+
+function hideMessage(pane) {
+  $(".pane-message", pane.element).hidden = true;
+  $(".terminal-host", pane.element).hidden = false;
+}
+
+async function paneAction(pane, action) {
+  const name = pane.name;
+  const path = `/api/sessions/${encodeURIComponent(name)}`;
+  try {
+    if (action === "close") { closePane(app.panes.indexOf(pane)); return; }
+    if (action === "stop") { await api("POST", `${path}/stop`); toast(`Stopping ${name}`); }
+    if (action === "start") { await api("POST", `${path}/start`); toast(`Starting ${name}`); }
+    if (action === "delete") {
+      if (!confirm(`Delete ${name} and its workspace? Unpushed work is lost.`)) return;
+      await api("DELETE", path);
+      closePane(app.panes.indexOf(pane));
+      toast(`Deleted ${name}`);
+    }
+    if (action === "review") await showReview(name);
+    if (action === "network") await showNetwork(name);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+// ---------------------------------------------------------------- terminals
+
+const keyBytes = {
+  esc: "\x1b", tab: "\t", "c-c": "\x03", left: "\x1b[D", up: "\x1b[A", down: "\x1b[B",
+  right: "\x1b[C", pipe: "|", tilde: "~", slash: "/",
+};
+
+function sendKey(pane, key, button) {
+  if (key === "ctrl") {
+    app.ctrl = !app.ctrl;
+    for (const b of document.querySelectorAll('[data-key="ctrl"]')) b.classList.toggle("on", app.ctrl);
+    pane.term?.focus();
+    return;
+  }
+  send(pane, keyBytes[key]);
+  pane.term?.focus();
+}
+
+const encoder = new TextEncoder();
+
+function send(pane, text) {
+  if (pane.socket && pane.socket.readyState === WebSocket.OPEN) {
+    pane.socket.send(encoder.encode(text));
+  }
+}
+
+function ensureTerminal(pane) {
+  if (pane.term) return;
+  const term = new Terminal({
+    cursorBlink: true, fontSize: window.innerWidth < 700 ? 12 : 13, scrollback: 5000,
+    fontFamily: "ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace",
+    theme: {background: "#0f1115", foreground: "#e6e6e6", cursor: "#7ee0a1"},
+    allowProposedApi: false,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open($(".terminal-host", pane.element));
+  term.onData((data) => {
+    if (app.ctrl && data.length === 1) {
+      const code = data.toUpperCase().charCodeAt(0);
+      if (code >= 64 && code <= 95) data = String.fromCharCode(code - 64);
+      app.ctrl = false;
+      for (const b of document.querySelectorAll('[data-key="ctrl"]')) b.classList.remove("on");
+    }
+    send(pane, data);
+  });
+  term.onBinary((data) => {
+    if (pane.socket?.readyState === WebSocket.OPEN) {
+      pane.socket.send(Uint8Array.from(data, (c) => c.charCodeAt(0)));
+    }
+  });
+  term.onResize(({cols, rows}) => sendSize(pane, cols, rows));
+  pane.term = term;
+  pane.fit = fit;
+}
+
+function sendSize(pane, cols, rows) {
+  if (pane.socket?.readyState === WebSocket.OPEN) {
+    pane.socket.send(JSON.stringify({type: "resize", cols, rows}));
+  }
+}
+
+function fitPane(pane) {
+  if (!pane.fit || $(".terminal-host", pane.element).hidden) return;
+  try { pane.fit.fit(); } catch (_) { /* not laid out yet */ }
+}
+
+function fitAll() { requestAnimationFrame(() => app.panes.forEach(fitPane)); }
+
+function connect(pane) {
+  ensureTerminal(pane);
+  fitPane(pane);
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${location.host}/ws/sessions/${encodeURIComponent(pane.name)}/terminal`);
+  socket.binaryType = "arraybuffer";
+  pane.socket = socket;
+  socket.onopen = () => {
+    pane.retry = 0;
+    pane.term.reset();
+    sendSize(pane, pane.term.cols, pane.term.rows);
+  };
+  socket.onmessage = (event) => {
+    if (typeof event.data === "string") {
+      const message = JSON.parse(event.data);
+      if (message.type === "error") pane.term.write(`\r\n\x1b[31m${message.message}\x1b[0m\r\n`);
+      if (message.type === "exit") pane.term.write("\r\n\x1b[2m[detached]\x1b[0m\r\n");
+      return;
+    }
+    pane.term.write(new Uint8Array(event.data));
+  };
+  socket.onclose = () => {
+    if (pane.socket !== socket) return;
+    pane.socket = null;
+    // A dropped connection ends only the viewer: attach again, as tmux keeps
+    // everything, unless the session stopped meanwhile.
+    const session = app.sessions.get(pane.name);
+    if (app.panes.includes(pane) && session && session.phase === "Running") {
+      const delay = Math.min(10000, 500 * 2 ** pane.retry++);
+      setTimeout(() => { if (!pane.socket && app.panes.includes(pane)) renderPane(pane); }, delay);
+    }
+  };
+}
+
+function disconnect(pane) {
+  if (pane.socket) {
+    const socket = pane.socket;
+    pane.socket = null;
+    socket.close();
+  }
+}
+
+// ---------------------------------------------------------------- drawers
+
+function openDrawer(title, body, actions = []) {
+  $("#drawer-title").textContent = title;
+  $("#drawer-body").replaceChildren(...[body].flat());
+  $("#drawer-actions").replaceChildren(...actions);
+  if (!$("#drawer").open) $("#drawer").showModal();
+}
+
+function diffView(patch) {
+  const pre = el("pre", {class: "diff"});
+  for (const line of patch.split("\n")) {
+    let kind = "";
+    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git")) kind = "file";
+    else if (line.startsWith("@@")) kind = "hunk";
+    else if (line.startsWith("+")) kind = "add";
+    else if (line.startsWith("-")) kind = "del";
+    pre.append(el("span", {class: kind}, line + "\n"));
+  }
+  return pre;
+}
+
+async function showReview(name) {
+  openDrawer(`Review · ${name}`, el("p", {}, "Reading the workspace…"));
+  const review = await api("GET", `/api/sessions/${encodeURIComponent(name)}/review`);
+  const section = (title, text) => text && text.trim()
+    ? [el("h3", {}, title), el("pre", {class: "plain"}, text.trim())] : [];
+  const push = el("button", {class: "primary", onclick: async () => {
+    push.disabled = true;
+    try {
+      const result = await api("POST", `/api/sessions/${encodeURIComponent(name)}/push`);
+      toast(result.ok ? `Pushed ${review.branch}` : "Push failed", result.ok ? "info" : "error");
+      openDrawer(`Push · ${name}`, el("pre", {class: "plain"}, result.output || ""));
+    } catch (error) { toast(error.message, "error"); push.disabled = false; }
+  }}, `Push ${review.branch || "branch"}`);
+  const base = (review.base || "").split(" ");
+  openDrawer(`Review · ${name}`, [
+    el("p", {class: "muted"}, `Branch ${review.branch || "?"}, compared with ${base[0] || "?"} at ${(base[1] || "").slice(0, 10)}`),
+    ...section("Status", review.status),
+    ...section("Commits", review.log),
+    ...section("Untracked", review.untracked),
+    ...section("Files", review.diff),
+    el("h3", {}, "Changes"),
+    review.patch && review.patch.trim() ? diffView(review.patch) : el("p", {class: "muted"}, "No changes."),
+  ], [push]);
+}
+
+async function showNetwork(name) {
+  openDrawer(`Network · ${name}`, el("p", {}, "Loading…"));
+  const flows = await api("GET", `/api/sessions/${encodeURIComponent(name)}/history`);
+  if (!flows.length) {
+    openDrawer(`Network · ${name}`, el("p", {class: "muted"},
+      app.config?.egress === "gr8s" ? "No network activity recorded yet." :
+        "multigr8 records network history when it fences sessions with gr8s (MULTIGR8_EGRESS=gr8s)."));
+    return;
+  }
+  const rows = flows.map((f) => el("tr", {class: (f.verdict || "").toLowerCase()},
+    el("td", {}, (f.time || "").replace("T", " ").replace("Z", "")),
+    el("td", {}, f.verdict || ""),
+    el("td", {}, f.host || f.address || ""),
+    el("td", {}, [f.method, f.path, f.status].filter((x) => x !== null && x !== undefined).join(" ")),
+    el("td", {}, f.program || f.reason || "")));
+  openDrawer(`Network · ${name}`, el("table", {class: "flows"},
+    el("thead", {}, el("tr", {}, ...["Time", "Verdict", "Host", "Request", "Program / reason"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...rows)));
+}
+
+// ---------------------------------------------------------------- new session
+
+function openNewDialog() {
+  $("#new-error").textContent = "";
+  $("#new-form").reset();
+  $("#new-dialog").showModal();
+  updateHostsHelp();
+}
+
+function updateHostsHelp() {
+  const agent = app.config?.agents.find((a) => a.name === $("#agent-select").value);
+  $("#hosts-help").textContent = app.config?.egress === "gr8s"
+    ? `Already allowed: ${[...(agent?.hosts || []), "the repository's host"].join(", ")}. Add what the project's build needs.`
+    : "Hosts are enforced only when multigr8 runs with gr8s egress.";
+}
+
+async function createSession(form) {
+  const data = Object.fromEntries(new FormData(form));
+  data.hosts = (data.hosts || "").split(/[\s,]+/).filter(Boolean);
+  $("#create-button").disabled = true;
+  try {
+    const {name} = await api("POST", "/api/sessions", data);
+    $("#new-dialog").close();
+    toast(`Created ${name}`);
+    openInPane(name);
+  } catch (error) {
+    $("#new-error").textContent = error.message;
+  } finally {
+    $("#create-button").disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- events
+
+function applySession(session) {
+  app.sessions.set(session.name, session);
+  for (const pane of app.panes) if (pane.name === session.name) renderPane(pane);
+}
+
+function followEvents() {
+  const events = new EventSource("/api/events");
+  events.addEventListener("open", () => { $("#connection").textContent = "live"; $("#connection").className = "connection live"; });
+  events.addEventListener("error", () => { $("#connection").textContent = "reconnecting…"; $("#connection").className = "connection"; });
+  events.addEventListener("sessions", (event) => {
+    app.sessions.clear();
+    for (const session of JSON.parse(event.data)) app.sessions.set(session.name, session);
+    app.panes.forEach(renderPane);
+    renderRail();
+  });
+  events.addEventListener("session", (event) => { applySession(JSON.parse(event.data)); renderRail(); });
+  events.addEventListener("removed", (event) => {
+    const {name} = JSON.parse(event.data);
+    app.sessions.delete(name);
+    app.panes.filter((p) => p.name === name).forEach(renderPane);
+    renderRail();
+  });
+  events.addEventListener("notify", (event) => {
+    const note = JSON.parse(event.data);
+    toast(`${note.title}: ${note.body}`, note.state === "finished" ? "info" : "attention");
+    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+      const notification = new Notification(note.title, {body: note.body, tag: note.name, icon: "/static/icon.svg"});
+      notification.onclick = () => { window.focus(); openInPane(note.name); };
+    }
+  });
+}
+
+// ---------------------------------------------------------------- start
+
+async function main() {
+  app.config = await api("GET", "/api/config");
+  $("#agent-select").replaceChildren(...app.config.agents.map((a) =>
+    el("option", {value: a.name}, `${a.name} — ${a.description}`)));
+  $("#agent-select").addEventListener("change", updateHostsHelp);
+
+  for (const button of document.querySelectorAll(".layout button")) {
+    button.addEventListener("click", () => setLayout(Number(button.dataset.layout)));
+  }
+  $("#new-session").addEventListener("click", openNewDialog);
+  $("#new-form").addEventListener("submit", (event) => {
+    if (event.submitter?.value === "create") { event.preventDefault(); createSession(event.target); }
+  });
+  $("#drawer-close").addEventListener("click", () => $("#drawer").close());
+  $("#rail-toggle").addEventListener("click", () => document.body.classList.toggle("rail-open"));
+  $("#notify-toggle").addEventListener("click", async () => {
+    if (!("Notification" in window)) { toast("This browser has no notifications."); return; }
+    const permission = await Notification.requestPermission();
+    toast(permission === "granted" ? "Notifications on for this browser." : "Notifications are off.");
+  });
+  window.addEventListener("resize", fitAll);
+
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("multigr8.layout") || "null"); } catch (_) { /* none */ }
+  const narrow = window.matchMedia("(max-width: 700px)").matches;
+  setLayout(narrow ? 1 : saved?.layout || 1);
+  followEvents();
+  const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);
+  for (const name of initial.slice(0, app.layout)) openInPane(name);
+}
+
+window.addEventListener("load", () => main().catch((error) => toast(error.message, "error")));
