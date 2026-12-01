@@ -67,6 +67,8 @@ const gui = spawn(path.join(root, "scripts/lisp"),
   ["--eval", "(require :asdf)", "--eval", "(asdf:load-system :multigr8)", "--eval", "(multigr8:main)"],
   {env: {...process.env, KUBECONFIG: kubeconfig, MULTIGR8_NO_LOGIN: "1", MULTIGR8_ADDRESS: "127.0.0.1",
          MULTIGR8_PORT: String(port), MULTIGR8_HOOK_PORT: String(hookPort), MULTIGR8_EGRESS: "none",
+         // As an install has: sessions can reach the GUI, so it polls none of them.
+         MULTIGR8_HOOK_URL: `http://127.0.0.1:${hookPort}`,
          MULTIGR8_NAMESPACE: fake.namespace, MULTIGR8_DATA: path.join(work, "data")},
    stdio: ["ignore", "pipe", "pipe"]});
 let guiLog = "";

@@ -61,8 +61,24 @@ chmod 600 "$socket"
 
 multigr8-hook working >/dev/null 2>&1 || true
 
+# An agent without hooks has its terminal's output reported instead, at most
+# every 30 s, so the GUI can tell when it has gone quiet without polling.
+case $agent in
+  claude|codex) report_activity= ;;
+  *) report_activity=yes ;;
+esac
+seen= reported=0
+
 # The Pod lives as long as the tmux session does.
 while tmux -S "$socket" has-session -t main 2>/dev/null; do
+  if [ -n "$report_activity" ]; then
+    activity=$(tmux -S "$socket" display-message -p -t main '#{window_activity}' 2>/dev/null || true)
+    now=$(date +%s)
+    if [ -n "$activity" ] && [ "$activity" != "$seen" ] && [ $((now - reported)) -ge 30 ]; then
+      seen=$activity reported=$now
+      multigr8-hook activity </dev/null
+    fi
+  fi
   sleep 5
 done
 multigr8-hook finished >/dev/null 2>&1 || true

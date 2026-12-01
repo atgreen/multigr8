@@ -263,6 +263,24 @@
   (is (string= "working" (multigr8::session-state (record :agent "bash" :activity (get-universal-time)))))
   (is (string= "needs-you" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
 
+(test activity-reports
+  ;; A session's own report of output, for agents without hooks (multigr8-20k.3):
+  ;; the GUI keeps the time it heard it, and writes nothing to the cluster.
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+      (setf (gethash "s-x" multigr8::*sessions*)
+            (record :agent "bash" :activity (- (get-universal-time) 600)))
+      (is (string= "needs-you" (multigr8::session-state (gethash "s-x" multigr8::*sessions*))))
+      (multigr8::record-activity "s-x")
+      (let ((record (gethash "s-x" multigr8::*sessions*)))
+        (is (<= (- (get-universal-time) (multigr8::session-activity record)) 1))
+        (is (string= "working" (multigr8::session-state record))))
+      ;; Not a state: it leaves an agent's hook state alone.
+      (setf (gethash "s-y" multigr8::*sessions*) (record :hook "needs-input"))
+      (setf (multigr8::session-name (gethash "s-y" multigr8::*sessions*)) "s-y")
+      (multigr8::record-activity "s-y")
+      (is (string= "needs-you" (multigr8::session-state (gethash "s-y" multigr8::*sessions*)))))))
+
 (test notification-text
   (multiple-value-bind (title body)
       (multigr8::notification-text (multigr8::obj "name" "s-x" "title" "Fix" "state" "needs-you"

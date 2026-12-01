@@ -228,6 +228,13 @@ but allowing it still lets the agent's next try through.")
                                                              (note "state-time") (iso-time))))))
   state)
 
+(defun record-activity (name)
+  "Session NAME's terminal had output: what its own process reports for an agent
+without hooks, at most every 30 s, so the silence fallback needs no polling. The
+time is when the GUI heard it, not the Pod's clock, and nothing is written back."
+  (updating (record name)
+    (setf (session-activity record) (get-universal-time))))
+
 (defun hook-detail (state body)
   "A line for the notification, from an agent hook's event JSON."
   (let ((event (ignore-errors (parse-json body))))
@@ -312,11 +319,13 @@ but allowing it still lets the agent's next try through.")
             (when-let (action (reconcile-session claim pod))
               (log-info "session ~A: pod ~(~A~)" name action))
           (error (e) (log-warn "session ~A: ~A" name e)))
-        (when (and pod (equal (jget pod "status" "phase") "Running")
+        ;; Sessions that can reach the GUI report their own activity (RECORD-ACTIVITY).
+        ;; Ones that can't, with no hook URL (a development GUI on a laptop), are asked.
+        (when (and (null (config-hook-url *config*))
+                   pod (equal (jget pod "status" "phase") "Running")
                    (not (agent-has-hooks-p (annotation claim (note "agent")))))
-          (let ((activity (tmux-activity name)))
-            (when activity
-              (updating (r name) (setf (session-activity r) activity)))))
+          (when-let (activity (tmux-activity name))
+            (updating (r name) (setf (session-activity r) activity))))
         (let ((cutoff (- (get-universal-time) +approval-seconds+)))
           (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))
             (updating (r name)
