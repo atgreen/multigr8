@@ -3,7 +3,9 @@
 #
 # Claude Code: Stop (a turn is done), Notification (a permission prompt, or
 # waiting for input), UserPromptSubmit (working again) and PreToolUse (what it is
-# doing now, for the GUI's live line). Codex: notify, run when a turn completes.
+# doing now, for the GUI's live line), and a status line that reports what the
+# session has spent (multigr8-statusline), unless one is set. Codex: notify, run
+# when a turn completes.
 # Other agents get nothing here; the GUI falls back to watching their terminal
 # for silence. Existing settings are kept: each hook is added once, beside
 # whatever the user configured, so a session made before one existed gets it.
@@ -30,6 +32,8 @@ for event, state in (("Stop", "finished"), ("Notification", "needs-input"),
     entries = hooks.setdefault(event, [])
     if not any(h.get("command") == command for e in entries for h in e.get("hooks", [])):
         entries.append({"hooks": [{"type": "command", "command": command}]})
+if "statusLine" not in settings:
+    settings["statusLine"] = {"type": "command", "command": os.path.join(os.path.dirname(hook), "multigr8-statusline")}
 with open(path, "w") as f:
     json.dump(settings, f, indent=2)
 EOF

@@ -42,6 +42,7 @@
          "repo" (or (jget spec "repo") "")
          "project" (or (repo-project (jget spec "repo")) :null)
          "created" (or (jget object "metadata" "creationTimestamp") "")
+         "spend" (mission-spend (object-name object))
          "status" (or (jget object "status") (obj)))))
 
 (defun missions-json ()

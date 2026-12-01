@@ -709,7 +709,11 @@ function renderNavigator() {
                 el("button", {class: "nav-entry nested nav-add", "data-nav": "add-view:", "data-add-view": "1"},
                    el("span", {class: "nav-label"}, "+ Save a view…"))]),
     ...section("missions", "Missions", sum(counts.missions),
-               missions.map(([name, n]) => entry("mission", name, name, n, {title: app.missions.get(name)?.brief || ""}))),
+               missions.map(([name, n]) => {
+                 const spend = spendOf([...app.sessions.values()].filter((s) => s.mission === name));
+                 return entry("mission", name, name, n,
+                              {title: [app.missions.get(name)?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · ")});
+               })),
     ...section("projects", "Projects", sum(counts.projects),
                projects.map(([name, n]) => entry("project", name, name, n))),
     entry("pinned", "", "Pinned", counts.pinned, {top: true}));
@@ -721,7 +725,10 @@ function renderNavigator() {
     tab.setAttribute("aria-pressed", String(on));
     if (tab.dataset.quick === "inbox") tab.textContent = counts.inbox ? `Inbox · ${counts.inbox}` : "Inbox";
   }
-  $("#list-head").textContent = `${selectionLabel(app.selection)} · ${railOrder().length}`;
+  const shown = railOrder();
+  const spend = spendOf(shown.map((name) => app.sessions.get(name)));
+  $("#list-head").textContent = [selectionLabel(app.selection), shown.length, spend ? `${dollars(spend)} (estimated)` : ""]
+    .filter((part) => part !== "").join(" · ");
 }
 
 function followNavigator() {
@@ -795,11 +802,16 @@ function scheduleRail() {
   rail.frame ||= requestAnimationFrame(() => { rail.frame = 0; renderRail(); });
 }
 
+// Spend is what the agent reports, an estimate: always shown as ≈ (multigr8-666.1).
+const dollars = (usd) => `≈$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}`;
+const spendOf = (sessions) => sessions.reduce((sum, s) => sum + (s.spend?.usd || 0), 0);
+
 function railRowContent(session) {
   const children = [
     el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
     el("span", {class: "session-title"}, titleOf(session)),
     el("span", {class: "session-meta"}, [session.agent, session.mission || session.branch,
+                                         session.spend ? dollars(session.spend.usd) : null,
                                          ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · ")),
     el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),
     el("button", {class: "tag-edit", title: "Tags", "aria-label": "Tags"}, "#"),

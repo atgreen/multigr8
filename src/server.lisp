@@ -275,6 +275,7 @@ configured one, or names the host it was sent to."
           (cond ((string= state "activity") (record-activity name))
                 ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
                 ((string= state "screen") (record-screen name (from-utf8 (or (request-body request) #()))))
+                ((string= state "spend") (record-spend name (from-utf8 (or (request-body request) #()))))
                 (t
                (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
           (respond request 204))

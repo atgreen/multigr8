@@ -609,6 +609,22 @@
   (signals multigr8::bad-request
     (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "schedule" "nightly"))))
 
+(test spend
+  ;; What an agent reports it spent, and a mission's sum (multigr8-666.1).
+  (let ((spend (multigr8::parse-spend-report
+                "{\"model\":{\"display_name\":\"Opus\"},\"cost\":{\"total_cost_usd\":0.4012},\"context_window\":{\"total_input_tokens\":12000,\"total_output_tokens\":3400}}")))
+    (is (< (abs (- 0.4012d0 (multigr8::jget spend "usd"))) 1d-6))
+    (is (= 12000 (multigr8::jget spend "input")))
+    (is (= 3400 (multigr8::jget spend "output"))))
+  (is (= 1.5d0 (multigr8::jget (multigr8::parse-spend-report "{\"cost\":{\"total_cost_usd\":1.5}}") "usd")))
+  (is (null (multigr8::parse-spend-report "{\"cost\":{}}")))
+  (is (null (multigr8::parse-spend-report "not json")))
+  (is (null (multigr8::parse-spend-report "{\"cost\":{\"total_cost_usd\":-3}}")))
+  (is (< (abs (- 0.75d0 (multigr8::sum-spend (list (multigr8::obj "usd" 0.4d0 "input" 10 "output" 1)
+                                                   nil
+                                                   (multigr8::obj "usd" 0.35d0 "input" 5 "output" 2)))))
+         1d-9)))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

@@ -27,7 +27,10 @@
   ;; What it changed (SESSION-SUMMARY), and the state that was for.
   (summary-cache nil) (summary-key nil)
   ;; Its own check's last result (RUN-CHECK).
-  (check nil))
+  (check nil)
+  ;; What its agent last reported it spent (RECORD-SPEND), and when that was last
+  ;; written to its claim.
+  (spend nil) (spend-saved 0))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -163,6 +166,7 @@ when given."
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)
          "since" (if (session-since record) (iso-time (session-since record)) :null)
+         "spend" (or (session-spend-of record) :null)
          "discarded" (or (and claim (let ((at (annotation claim (note "discarded")))) (and at (plusp (length at)) at))) :null)
          "pr" (or (and claim (let ((pr (annotation claim (note "pr")))) (and pr (plusp (length pr)) pr))) :null)
          "hosts" (or (jget spec "hosts") #())
@@ -559,6 +563,53 @@ the exit status multigr8-session set. NIL for what isn't there."
             (updating (r name)
               (setf (session-approvals r) (remove-if (lambda (a) (< (cdr a) cutoff))
                                                      (session-approvals r))))))))))
+
+;;; Spend (multigr8-666.1): what the agent says it spent, an estimate.
+
+(defun parse-spend-report (text)
+  "What Claude Code's status line input TEXT says the session spent so far:
+{usd, input, output}, tokens when it gives them; NIL without a cost."
+  (let* ((report (ignore-errors (parse-json text)))
+         (usd (and (hash-table-p report) (jget report "cost" "total_cost_usd"))))
+    (when (and (realp usd) (>= usd 0))
+      (flet ((count-of (key) (let ((n (jget report "context_window" key))) (if (integerp n) n 0))))
+        (obj "usd" (coerce usd 'double-float)
+             "input" (count-of "total_input_tokens") "output" (count-of "total_output_tokens"))))))
+
+(defun sum-spend (spends)
+  "The dollars of SPENDS, skipping NILs."
+  (loop for spend in spends when spend sum (jget spend "usd")))
+
+(defun session-spend-of (record)
+  "RECORD's spend: its last report, else what its claim kept."
+  (or (session-spend record)
+      (let ((kept (and (session-claim record) (annotation (session-claim record) (note "spend")))))
+        (and kept (plusp (length kept)) (ignore-errors (parse-json kept))))))
+
+(defparameter +spend-save-seconds+ 300
+  "How often a session's spend is written to its claim, for a restarted GUI.")
+
+(defun record-spend (name text)
+  "Keep what session NAME's agent reports it spent, from its status line."
+  (let ((spend (parse-spend-report text))
+        (save nil))
+    (when spend
+      (updating (record name)
+        (setf (session-spend record) spend)
+        (when (> (- (get-universal-time) (session-spend-saved record)) +spend-save-seconds+)
+          (setf (session-spend-saved record) (get-universal-time) save t)))
+      (when save
+        (ignore-errors
+         (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                           (obj "metadata" (obj "annotations" (obj (note "spend") (to-json spend))))))))))
+
+(defun mission-spend (mission)
+  "The dollars MISSION's sessions report: the sum of theirs."
+  (sum-spend (with-state
+               (loop for record being the hash-values of *sessions*
+                     for claim = (session-claim record)
+                     when (and claim (equal mission (annotation claim (note "mission"))))
+                       collect (session-spend-of record)))))
 
 (defun publish-clock-changes ()
   "Tell browsers of states the clock changed, not an event: a session without hooks

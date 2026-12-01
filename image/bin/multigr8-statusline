@@ -1,0 +1,25 @@
+#!/bin/sh
+# multigr8-statusline: Claude Code's status line in a session.
+#
+# Claude Code pipes the session's state to its status line command as JSON, with
+# what it has spent so far (cost.total_cost_usd). This prints a short line, and at
+# most every 30 seconds sends that JSON on to the GUI (multigr8-hook spend), where
+# it is the session's spend, shown as an estimate.
+input=$(head -c 65536)
+stamp=${TMPDIR:-/tmp}/multigr8-spend-at
+now=$(date +%s)
+last=$(cat "$stamp" 2>/dev/null || echo 0)
+if [ $((now - last)) -ge 30 ]; then
+  echo "$now" > "$stamp"
+  printf '%s' "$input" | multigr8-hook spend
+fi
+printf '%s' "$input" | python3 -c '
+import json, sys
+try:
+    s = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+model = (s.get("model") or {}).get("display_name") or ""
+cost = (s.get("cost") or {}).get("total_cost_usd")
+print(" · ".join(p for p in (model, cost is not None and "≈$%.2f" % cost or "") if p))
+'
