@@ -806,3 +806,56 @@ that has been quiet too long now needs you (multigr8-20k.7)."
 
 (defun stop-watches ()
   (setf *running* nil))
+
+;;; Search everywhere (multigr8-uuz.4): what each session's title, brief, timeline,
+;;; live line, last screen, changed files and agent's last message say, searched in
+;;; memory; each is already bounded per session.
+
+(defun snippet (text at length)
+  "Up to 160 characters of TEXT around the LENGTH characters at AT, on one line."
+  (let* ((start (max 0 (- at 60)))
+         (end (min (length text) (+ at length 100))))
+    (substitute #\Space #\Newline
+                (format nil "~:[~;…~]~A~:[~;…~]" (plusp start) (subseq text start end) (< end (length text))))))
+
+(defun record-matches (record query)
+  "Where RECORD's text holds QUERY (lowercase): each {where, snippet}."
+  (let ((matches '())
+        (claim (session-claim record)))
+    (flet ((look (where text)
+             (when (and (stringp text) (plusp (length text)))
+               (let ((at (search query (string-downcase text))))
+                 (when at (push (obj "where" where "snippet" (snippet text at (length query))) matches))))))
+      (when claim
+        (look "title" (annotation claim (note "title")))
+        (look "brief" (annotation claim (note "prompt"))))
+      (look "doing" (session-doing record))
+      (look "message" (session-hook-detail record))
+      (look "screen" (session-screen record))
+      (dolist (event (session-events record))
+        (look "timeline" (third event)))
+      (let ((summary (session-summary-cache record)))
+        (when summary
+          (look "files" (format nil "~{~A~^ ~}" (map 'list (lambda (f) (jget f "path")) (jget summary "files")))))))
+    (nreverse matches)))
+
+(defun search-sessions (query &key (limit 50))
+  "Sessions whose text holds QUERY, at most LIMIT matches: {session, title, where,
+snippet}, the most recently changed sessions first."
+  (let ((query (string-downcase (string-trim " " (or query "")))))
+    (when (< (length query) 2) (bad-request "search for two letters or more"))
+    (let ((records (sort (with-state (alexandria:hash-table-values *sessions*)) #'>
+                         :key (lambda (r) (or (session-since r) 0)))))
+      (coerce (loop with found = 0
+                    for record in records
+                    for matches = (with-state (record-matches record query))
+                    nconc (loop for match in matches
+                                while (< found limit)
+                                do (incf found)
+                                collect (let ((title (and (session-claim record)
+                                                          (annotation (session-claim record) (note "title")))))
+                                          (setf (gethash "session" match) (session-name record)
+                                                (gethash "title" match) (if (plusp (length (or title ""))) title (session-name record)))
+                                          match))
+                    until (>= found limit))
+              'vector))))

@@ -178,10 +178,13 @@ function fuzzy(query, text) {
 
 function renderPalette() {
   const query = $("#palette-input").value.trim();
-  palette.shown = (query
+  const named = (query
     ? palette.items.map((item) => ({item, score: Math.max(fuzzy(query, item.label), fuzzy(query, `${item.label} ${item.detail || ""}`) - 2)}))
         .filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.item)
     : palette.items.filter((item) => item.kind !== "session")).slice(0, 30);
+  // What the sessions said and did that holds the words, after what is named so.
+  const found = palette.found?.query === query ? palette.found.items : [];
+  palette.shown = [...named, ...found.slice(0, 30)];
   palette.at = Math.min(palette.at, Math.max(0, palette.shown.length - 1));
   $("#palette-list").replaceChildren(...palette.shown.map((item, i) =>
     el("li", {class: i === palette.at ? "chosen" : "", role: "option", "data-index": String(i)},
@@ -190,7 +193,27 @@ function renderPalette() {
   $("#palette-list .chosen")?.scrollIntoView({block: "nearest"});
 }
 
+// Search everywhere (multigr8-uuz.4): three letters or more also search the
+// sessions' timelines, live lines, screens, changed files and last messages.
+let searchTimer = 0;
+function searchSoon() {
+  clearTimeout(searchTimer);
+  const query = $("#palette-input").value.trim();
+  if (query.length < 3) { palette.found = null; return; }
+  searchTimer = setTimeout(async () => {
+    let matches;
+    try { matches = await api("GET", `/api/search?q=${encodeURIComponent(query)}`); } catch (_) { return; }
+    if ($("#palette-input").value.trim() !== query) return;
+    palette.found = {query, items: matches.map((m) => ({
+      kind: "found", label: m.title, detail: `${m.where}: ${m.snippet}`, session: m.session,
+      run: () => (m.where === "timeline" ? showTimeline(m.session) : openInPane(m.session)),
+    }))};
+    renderPalette();
+  }, 150);
+}
+
 function openPalette() {
+  palette.found = null;
   palette.items = paletteItems();
   // Templates live in the cluster; the list fills in when they arrive.
   loadTemplates().then(() => {
@@ -219,7 +242,7 @@ function followPalette() {
     event.preventDefault();
     if ($("#palette").open) $("#palette").close(); else openPalette();
   });
-  $("#palette-input").addEventListener("input", () => { palette.at = 0; renderPalette(); });
+  $("#palette-input").addEventListener("input", () => { palette.at = 0; renderPalette(); searchSoon(); });
   $("#palette-input").addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown") palette.at = Math.min(palette.shown.length - 1, palette.at + 1);
     else if (event.key === "ArrowUp") palette.at = Math.max(0, palette.at - 1);

@@ -181,6 +181,8 @@ configured one, or names the host it was sent to."
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
         ((route "GET" "api" "missions") (respond-json request (missions-json)))
+        ((route "GET" "api" "search")
+         (respond-json request (search-sessions (query-param request "q"))))
         ((route "GET" "api" "lessons")
          (respond-json request (obj "project" (query-param request "project")
                                     "lessons" (or (project-lessons (query-param request "project")) ""))))

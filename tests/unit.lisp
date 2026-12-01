@@ -778,6 +778,27 @@
     (is (not (search "lesson 0 " text))))
   (signals multigr8::bad-request (multigr8::add-lesson "" "   " "d")))
 
+(test search-everywhere
+  ;; One search over what each session said and did (multigr8-uuz.4).
+  (let ((record (record :hook "finished")))
+    (setf (multigr8::session-events record) (list (list 100 "state" "working → finished")
+                                                  (list 90 "action" "operator: allowed pypi.org"))
+          (multigr8::session-doing record) "Edit src/raft/election.go"
+          (multigr8::session-screen record) (format nil "$ make test~%FAIL TestLeaderElection (3.2s)~%")
+          (multigr8::session-hook-detail record) "The flaky election test is fixed."
+          (multigr8::session-summary-cache record)
+          (multigr8::obj "files" (vector (multigr8::obj "path" "src/raft/election.go"))))
+    (flet ((where (query) (mapcar (lambda (m) (multigr8::jget m "where")) (multigr8::record-matches record (string-downcase query)))))
+      (is (member "screen" (where "TestLeaderElection") :test #'equal))
+      (is (member "timeline" (where "pypi.org") :test #'equal))
+      (is (member "doing" (where "election.go") :test #'equal))
+      (is (member "files" (where "election.go") :test #'equal))
+      (is (member "message" (where "flaky election") :test #'equal))
+      (is (null (where "kubernetes")))
+      (let ((m (first (multigr8::record-matches record "testleaderelection"))))
+        (is (search "TestLeaderElection" (multigr8::jget m "snippet")))
+        (is (< (length (multigr8::jget m "snippet")) 200))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
