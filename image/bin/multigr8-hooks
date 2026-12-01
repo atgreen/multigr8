@@ -37,6 +37,22 @@ if "statusLine" not in settings:
 with open(path, "w") as f:
     json.dump(settings, f, indent=2)
 EOF
+    # Claude Code's first run asks for a theme, shows its security notes, and asks
+    # whether to trust the work tree, whose default exits it. A session is the
+    # agent's own clone, fenced by gr8s and gr8: it starts past all three, as a
+    # login stored once lets it start past logging in (multigr8-j3n).
+    python3 - "$home/.claude.json" "${MULTIGR8_WORKDIR:-$home/work}" <<'EOF'
+import json, os, sys
+path, workdir = sys.argv[1], sys.argv[2]
+state = {}
+if os.path.exists(path):
+    with open(path) as f:
+        state = json.load(f)
+state.setdefault("hasCompletedOnboarding", True)
+state.setdefault("projects", {}).setdefault(workdir, {}).setdefault("hasTrustDialogAccepted", True)
+with open(path, "w") as f:
+    json.dump(state, f, indent=2)
+EOF
     ;;
   codex)
     mkdir -p "$home/.codex"
