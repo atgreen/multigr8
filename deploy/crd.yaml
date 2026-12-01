@@ -86,9 +86,9 @@ spec:
                 brief: {type: string, maxLength: 20000, description: "What the mission's sessions are to do"}
                 strategy:
                   type: string
-                  enum: [parallel, bestOf, solo]
+                  enum: [parallel, backlog, bestOf, pipeline, solo]
                   default: solo
-                  description: "parallel: a session per item; bestOf: n sessions on the brief; solo: one"
+                  description: "parallel: a session per item; backlog: parallel at a time through the items; bestOf: n sessions on the brief; pipeline: a plan session, then one per step; solo: one"
                 items:
                   type: array
                   items: {type: string, maxLength: 2000}
@@ -101,7 +101,11 @@ spec:
                   type: array
                   items: {type: string}
                 size: {type: string}
-                budget: {type: string, description: "Spend limit, kept for Phase 9"}
+                priority: {type: integer, minimum: -100, maximum: 100, description: "Higher starts first from the queue"}
+                maxRunning: {type: integer, minimum: 1, maximum: 200, description: "At most this many of its sessions run at once"}
+                parallel: {type: integer, minimum: 1, maximum: 50, description: "For backlog: how many work at once"}
+                schedule: {type: string, description: "Cron, five fields in UTC: run the mission again at each"}
+                budget: {type: number, description: "Dollars of reported spend at which its sessions pause"}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

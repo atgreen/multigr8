@@ -333,6 +333,26 @@
       (is (equal (multigr8::iso-time (+ epoch reset 18000))
                  (multigr8::jget (multigr8::usage-json later) "fiveHour" "resetsAt"))))))
 
+;; The Mission CRD declares every field the GUI writes (multigr8-rst): a real API
+;; server drops or refuses the rest, as the fake one doesn't.
+(defun mission-crd-text ()
+  (let ((text (alexandria:read-file-into-string (asdf:system-relative-pathname "multigr8" "deploy/crd.yaml"))))
+    (subseq text (search "kind: Mission" text))))
+
+(test mission-crd-declares-the-spec
+  (let* ((crd (mission-crd-text))
+         (spec (multigr8::jget (multigr8::mission-object
+                                "m" (multigr8::obj "brief" "b" "strategy" "backlog" "items" #("a") "n" 2
+                                                   "priority" 1 "maxRunning" 2 "usageCeiling" 50
+                                                   "schedule" "0 9 * * 1" "parallel" 2 "agent" "claude"
+                                                   "repo" "" "base" "" "hosts" #() "size" "large"))
+                               "spec")))
+    (dolist (key (alexandria:hash-table-keys spec))
+      (is (search (format nil "~%                ~A:" key) crd) "the CRD declares spec.~A" key))
+    (let ((enum (subseq crd (search "enum: [" crd) (search "]" crd :start2 (search "enum: [" crd)))))
+      (dolist (strategy multigr8::+mission-strategies+)
+        (is (search strategy enum) "the CRD allows strategy ~A" strategy)))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))
