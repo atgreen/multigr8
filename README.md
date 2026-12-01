@@ -156,6 +156,7 @@ node tests/timeline.mjs                              # what happened, in order, 
 node tests/inbox.mjs                                 # the Inbox, cleared by keyboard
 node tests/bulk.mjs                                  # bulk actions and broadcast
 node tests/palette.mjs                               # Ctrl+K
+node tests/phone.mjs                                 # the phone layout
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

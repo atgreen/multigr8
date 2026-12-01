@@ -240,6 +240,12 @@ body.login { display: grid; place-items: center; }
 .login-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
 .login-form input { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 
+.quick-tabs { display: none; gap: 0; }
+.quick-tabs button { border-radius: 0; padding: 4px 14px; }
+.quick-tabs button:first-child { border-radius: 6px 0 0 6px; }
+.quick-tabs button:last-child { border-radius: 0 6px 6px 0; }
+.quick-tabs button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+
 @media (max-width: 700px) {
   .bar { padding: 8px; gap: 8px; }
   .layout { display: none; }
@@ -252,5 +258,13 @@ body.login { display: grid; place-items: center; }
   .pane-meta { display: none; }
   .keys { display: flex; }
   .row { grid-template-columns: 1fr; }
+  /* A phone opens on the Inbox, the wall a tap away (multigr8-eco.5). */
+  #new-mission, #notify-toggle, #select-all, .logout { display: none; }
+  .bar h1 { font-size: 16px; }
+  .wall { padding: 8px; }
+  .quick-tabs { display: flex; }
+  .card { padding: 10px; }
+  .card-actions button { padding: 6px 10px; }
+  .inbox { max-width: none; }
 }
 @media (pointer: coarse) { .keys { display: flex; } }

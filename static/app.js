@@ -555,6 +555,12 @@ function renderNavigator() {
     entry("pinned", "", "Pinned", counts.pinned, {top: true}));
   if (focused) host.querySelector(`[data-nav="${CSS.escape(focused)}"]`)?.focus();
   renderBulk();
+  for (const tab of document.querySelectorAll("[data-quick]")) {
+    const on = tab.dataset.quick === "inbox" ? app.selection.kind === "inbox"
+                                             : app.selection.kind === "view" && app.selection.key === "all";
+    tab.setAttribute("aria-pressed", String(on));
+    if (tab.dataset.quick === "inbox") tab.textContent = counts.inbox ? `Inbox · ${counts.inbox}` : "Inbox";
+  }
   $("#list-head").textContent = `${selectionLabel(app.selection)} · ${railOrder().length}`;
 }
 
@@ -572,7 +578,10 @@ function followNavigator() {
     if (event.target.closest("[data-add-view]")) { addView(); return; }
     const item = event.target.closest(".nav-entry");
     if (item && event.altKey && item.dataset.kind === "saved") { removeView(item.dataset.key); return; }
-    if (item) select({kind: item.dataset.kind, key: item.dataset.key});
+    if (item) {
+      select({kind: item.dataset.kind, key: item.dataset.key});
+      document.body.classList.remove("rail-open");   // on a phone, back to what was chosen
+    }
   });
   host.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -1329,6 +1338,11 @@ async function main() {
   app.pins = new Set(recall("multigr8.pins", []));
   app.collapsed = new Set(recall("multigr8.collapsed", []));
   app.savedViews = recall("multigr8.views", []);
+  // A phone opens on what needs you, unless the link names a session.
+  if (window.matchMedia("(max-width: 700px)").matches && !location.hash.slice(1)) app.selection = {kind: "inbox"};
+  for (const tab of document.querySelectorAll("[data-quick]")) {
+    tab.addEventListener("click", () => select(tab.dataset.quick === "inbox" ? {kind: "inbox"} : {kind: "view", key: "all"}));
+  }
   followNavigator();
   followMissionDialog();
   followRail();
