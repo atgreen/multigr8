@@ -4,8 +4,9 @@
 //
 // It checks a session reaches its hosts and nothing else, that a refused host
 // becomes an approval which Allow turns into a reachable host, that git's
-// token is a stand-in, that flows are recorded, that the admission policy
-// refuses a policy the GUI should not write, and that an AgentSession runs.
+// token is a stand-in gr8s minted, that flows are recorded, that the GUI declares
+// a Gr8Run and may write no policy itself (docs/prd.md, Phase 7), and that an
+// AgentSession runs. Needs a gr8s that knows Gr8Run.
 import {execFileSync} from "node:child_process";
 
 const base = process.argv[2] || "http://127.0.0.1:8090";
@@ -18,6 +19,10 @@ const kubectl = (...args) => {
   try { return {ok: true, out: execFileSync("kubectl", args, {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]})}; }
   catch (e) { return {ok: false, out: `${e.stdout || ""}${e.stderr || ""}`}; }
 };
+function execFileSyncSafe(args, input) {
+  try { return {ok: true, out: execFileSync("kubectl", args, {input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"]})}; }
+  catch (e) { return {ok: false, out: `${e.stdout || ""}${e.stderr || ""}`}; }
+}
 const inPod = (name, script) => kubectl("-n", ns, "exec", name, "-c", "agent", "--", "sh", "-c", script);
 
 async function call(method, path, body) {
@@ -41,14 +46,16 @@ check(created.status === 201, `create a fenced session (${JSON.stringify(created
 const name = created.data.name;
 check(await until(async () => (await session(name))?.phase === "Running", 240), "it runs (the clone reached github.com)");
 
-// Its policy.
-const policy = kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", `multigr8-${name}`, "-o", "json");
-check(policy.ok, "its ClusterNetworkPolicy exists");
-if (policy.ok) {
-  const p = JSON.parse(policy.out);
-  check(p.spec.tier === "Admin" && p.spec.priority >= 20, "Admin tier, priority 20 or above");
-  check(JSON.stringify(p.spec.egress).includes("example.com"), "it accepts the session's extra host");
+// Its run, declared to gr8s, and what gr8s built from it.
+const run = kubectl("-n", ns, "get", "gr8runs.gr8.gr8s.io", name, "-o", "json");
+check(run.ok, "its Gr8Run exists");
+const gr8run = run.ok ? JSON.parse(run.out) : null;
+if (gr8run) {
+  check(gr8run.spec.policy.hosts.includes("example.com"), "it lists the session's extra host");
+  check(!(gr8run.status?.refused?.length), `gr8s refused none of it (${JSON.stringify(gr8run.status?.refused || [])})`);
 }
+const built = `gr8run.${ns}.${name}`;
+check(kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", built).ok, "gr8s built its ClusterNetworkPolicy");
 
 // Default deny.
 check(curl(name, "https://example.com/").out.endsWith("200"), "an allowed host answers");
@@ -73,39 +80,27 @@ if (await until(async () => (await session(name))?.approvals?.some((a) => a.host
   check(Object.keys(labels).some((k) => k.startsWith("gr8s.io/refuse-")), "Refuse labels the Pod");
 } else check(false, "a second approval appears");
 
-// Credentials: the Pod holds a stand-in, the Secret holds the real token.
+// Credentials: the Pod holds the stand-in gr8s minted, never the token.
 const env = inPod(name, "printf %s \"$GIT_TOKEN\"").out;
 check(/^gr8_[0-9a-f]{32}$/.test(env), `GIT_TOKEN is a stand-in (${env.slice(0, 8)}…)`);
-const secret = kubectl("-n", ns, "get", "secret", `${name}-git-github.com`, "-o", "jsonpath={.metadata.annotations.gr8s\\.io/stand-in}");
-check(secret.ok && secret.out === env, "its Secret records the same stand-in");
-check(kubectl("-n", ns, "get", "securityprofiles.agents.kruise.io", `multigr8-${name}`).ok, "its SecurityProfile exists");
+const published = JSON.parse(kubectl("-n", ns, "get", "gr8runs.gr8.gr8s.io", name, "-o", "json").out).status?.credentials || [];
+check(published.some((c) => c.env === "GIT_TOKEN" && c.standIn === env), "the one gr8s published on the Gr8Run");
+check(kubectl("-n", ns, "get", "securityprofiles.agents.kruise.io", `gr8run-${name}`).ok, "gr8s built its SecurityProfile");
 
 // Flows.
 check(await until(async () => (await call("GET", `/api/sessions/${name}/history`)).data.length > 0, 60),
       "the session's network history fills");
 
-// The admission policy holds the GUI to its own sessions' policies.
-const forged = {apiVersion: "policy.networking.k8s.io/v1alpha2", kind: "ClusterNetworkPolicy",
-  metadata: {name: "multigr8-s-forged"},
-  spec: {tier: "Admin", priority: 20,
-    subject: {pods: {namespaceSelector: {matchLabels: {"kubernetes.io/metadata.name": ns}},
-                     podSelector: {matchLabels: {"multigr8.gr8s.io/session": "s-forged"}}}},
-    egress: [{name: "all", action: "Accept", to: [{networks: ["0.0.0.0/0"]}]}]}};
-const vap = execFileSyncSafe(["create", "--as=system:serviceaccount:multigr8:multigr8", "-f", "-"], JSON.stringify(forged));
-check(!vap.ok && /hostnames/.test(vap.out), `a policy accepting addresses is refused for the GUI (${vap.out.trim().split("\n")[0]})`);
-const other = {...forged, metadata: {name: "not-multigr8"}};
-const vap2 = execFileSyncSafe(["create", "--as=system:serviceaccount:multigr8:multigr8", "-f", "-"], JSON.stringify(other));
-check(!vap2.ok, "a policy not named for a session is refused for the GUI");
-
-function execFileSyncSafe(args, input) {
-  try { return {ok: true, out: execFileSync("kubectl", args, {input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"]})}; }
-  catch (e) { return {ok: false, out: `${e.stdout || ""}${e.stderr || ""}`}; }
-}
+// One compiler: the GUI may write no policy of its own.
+const canI = kubectl("auth", "can-i", "create", "clusternetworkpolicies.policy.networking.k8s.io",
+                     "--as=system:serviceaccount:multigr8:multigr8");
+check(!canI.ok || canI.out.trim() === "no", "the GUI can't write a ClusterNetworkPolicy");
 
 // Stop removes the policy and credentials with the Pod.
 await call("POST", `/api/sessions/${name}/stop`);
-check(await until(() => !kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", `multigr8-${name}`).ok, 60),
-      "stop removes the session's policy");
+check(await until(() => !kubectl("-n", ns, "get", "gr8runs.gr8.gr8s.io", name).ok, 60), "stop removes the session's Gr8Run");
+check(await until(() => !kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", built).ok, 60),
+      "and gr8s the policy it built");
 check(!kubectl("-n", ns, "get", "secret", `${name}-git-github.com`).ok, "and its credential Secret");
 await call("DELETE", `/api/sessions/${name}`);
 

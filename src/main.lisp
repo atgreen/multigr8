@@ -42,6 +42,7 @@ since running session Pods hold tokens made from it."
            :image (env "MULTIGR8_IMAGE" (config-image (make-config)))
            :toolkit (env "MULTIGR8_TOOLKIT")
            :toolkit-image (env "MULTIGR8_TOOLKIT_IMAGE" (config-toolkit-image (make-config)))
+           :gr8-image (env "MULTIGR8_GR8_IMAGE")
            :storage (env "MULTIGR8_STORAGE" "10Gi")
            :storage-class (env "MULTIGR8_STORAGE_CLASS")
            :cpu-request (env "MULTIGR8_CPU_REQUEST" "500m")

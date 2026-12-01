@@ -15,6 +15,9 @@
   ;; for a cluster without the agent image; the session then runs on TOOLKIT-IMAGE.
   (toolkit nil)
   (toolkit-image "registry.fedoraproject.org/fedora-toolbox:44")
+  ;; The gr8 image (ideally pinned by digest): set, each session's agent runs under
+  ;; gr8 --in-pod, mounted from it as an image volume (multigr8-1uy.7).
+  (gr8-image nil)
   (storage "10Gi")
   (storage-class nil)
   (cpu-request "500m") (memory-request "1Gi")
@@ -254,6 +257,20 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
   (list (if (config-toolkit *config*) (concatenate 'string +toolkit-bin+ "tmux") "tmux")
         "-S" +tmux-socket+))
 
+(defparameter +gr8-binary+ "/opt/gr8/gr8")
+(defparameter +gr8-command-label+ "gr8s.io/gr8-command"
+  "Marks a gr8 sandbox to gr8s, naming its command, as gr8 labels the Pods it makes.")
+(defparameter +gr8-run-label+ "gr8s.io/gr8-run"
+  "A gr8 run's Pod name, which its Gr8Run's policy selects it by.")
+
+(defun label-value (string)
+  "STRING as a label value, as gr8's LabelValue makes one: other characters become
+-, at most 63, no -, _ or . at either end; unknown if nothing is left."
+  (let* ((value (map 'string (lambda (c) (if (or (and (alphanumericp c) (< (char-code c) 128)) (find c "-_.")) c #\-))
+                     string))
+         (value (string-trim "-_." (subseq value 0 (min 63 (length value))))))
+    (if (string= value "") "unknown" value)))
+
 (defun restricted-security-context ()
   (obj "allowPrivilegeEscalation" nil "capabilities" (obj "drop" (arr "ALL"))))
 
@@ -289,9 +306,18 @@ variables (stand-ins, from egress.lisp)."
          (home-mount (obj "name" "home" "mountPath" +home+))
          (trust-mount (obj "name" "egress-trust" "mountPath" "/run/multigr8/trust" "readOnly" t))
          (mounts (append (list home-mount) (and fenced (list trust-mount))))
-         (labels (session-labels name agent (jget spec "mission"))))
+         (labels (session-labels name agent (jget spec "mission")))
+         (gr8 (config-gr8-image *config*))
+         (session-command (list (if toolkit
+                                    (concatenate 'string +toolkit-bin+ "multigr8-session")
+                                    "multigr8-session")
+                                agent)))
+    ;; Fenced, the Pod is a gr8 run's to gr8s: its Gr8Run's policy selects it by
+    ;; gr8s.io/gr8-run, and the node holds its network until that policy is in force.
     (when fenced
-      (setf (gethash "gr8s.io/gr8-ask" labels) "true"))
+      (setf (gethash "gr8s.io/gr8-ask" labels) "true"
+            (gethash +gr8-command-label+ labels) (label-value agent)
+            (gethash +gr8-run-label+ labels) name))
     (obj "apiVersion" "v1" "kind" "Pod"
          "metadata" (obj "name" name "labels" labels
                          "annotations" (obj (note "title") (or (jget spec "title") "")))
@@ -301,6 +327,7 @@ variables (stand-ins, from egress.lisp)."
               "automountServiceAccountToken" nil
               "enableServiceLinks" nil
               "terminationGracePeriodSeconds" 10
+              "readinessGates" (if fenced (arr (obj "conditionType" "gr8s.io/NetworkReady")) :omit)
               "securityContext" (obj "runAsNonRoot" t "runAsUser" 1000 "runAsGroup" 1000
                                      "fsGroup" 1000
                                      "seccompProfile" (obj "type" "RuntimeDefault"))
@@ -316,10 +343,10 @@ variables (stand-ins, from egress.lisp)."
                                                'vector)))
               "containers"
               (arr (obj "name" "agent" "image" image
-                        "command" (arr (if toolkit
-                                           (concatenate 'string +toolkit-bin+ "multigr8-session")
-                                           "multigr8-session")
-                                       agent)
+                        "command" (coerce (if gr8
+                                              (list* +gr8-binary+ "--in-pod" "--cwd" +home+ "--" session-command)
+                                              session-command)
+                                          'vector)
                         "workingDir" +home+
                         "env" (coerce agent-env 'vector)
                         "stdin" t "tty" t
@@ -332,10 +359,15 @@ variables (stand-ins, from egress.lisp)."
                                                                  (config-cpu-limit *config*))
                                                        "memory" (or (and size (size-memory-limit size))
                                                                     (config-memory-limit *config*))))
-                        "volumeMounts" (coerce mounts 'vector)))
+                        "volumeMounts" (coerce (append mounts
+                                                       (and gr8 (list (obj "name" "gr8" "mountPath" "/opt/gr8"
+                                                                           "readOnly" t))))
+                                               'vector)))
               "volumes"
               (coerce (append (list (obj "name" "home" "persistentVolumeClaim" (obj "claimName" name)))
                               (and toolkit (list (obj "name" "toolkit" "configMap" (obj "name" toolkit))))
+                              (and gr8 (list (obj "name" "gr8" "image" (obj "reference" gr8
+                                                                            "pullPolicy" "IfNotPresent"))))
                               (and fenced
                                    (list (obj "name" "egress-trust"
                                               "projected" (obj "sources"

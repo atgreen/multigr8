@@ -13,7 +13,7 @@ work=$(mktemp -d)
 trap 'kill "$gui" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 scripts/fetch-deps.sh
-for f in namespaces rbac admission-policy network-policy quota crd; do
+for f in namespaces rbac network-policy quota crd; do
   kubectl apply -f "deploy/$f.yaml"
 done
 kubectl wait --for=condition=Established crd/agentsessions.multigr8.gr8s.io --timeout=60s

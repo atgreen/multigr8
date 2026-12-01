@@ -1,27 +1,23 @@
 ;;;; Fencing a session with gr8s: hostnames, credentials and approvals.
 ;;;;
-;;;; multigr8 enforces nothing itself. For each running session it writes:
-;;;;
-;;;; - a ClusterNetworkPolicy, Admin tier, accepting the session's hosts for its
-;;;;   Pod alone. Anything else stops at the namespace's own NetworkPolicy, which
-;;;;   the install makes and which isolates every session Pod's egress (a Pod
-;;;;   that is not a gr8 sandbox is otherwise allowed by default).
-;;;; - for each credential the session gets, a Secret holding the real token with
-;;;;   a fresh stand-in (gr8s.io/stand-in), and one SecurityProfile binding them
-;;;;   to the session's Pod. The Pod's environment holds only the stand-ins.
+;;;; multigr8 enforces nothing itself, and builds no policy objects either (docs/prd.md,
+;;;; Phase 7). For each running session it declares a Gr8Run, as gr8 does for a run
+;;;; on a laptop: the session's hosts, and for each credential the Secret holding its
+;;;; real token. gr8s turns that into the ClusterNetworkPolicy, SecurityProfile and
+;;;; credential Secrets for the session's Pod alone, mints each credential's stand-in
+;;;; and publishes it in the Gr8Run's status, and the Pod's environment holds only
+;;;; those. Anything else stops at the namespace's own NetworkPolicy, which the
+;;;; install makes and which isolates every session Pod's egress.
 ;;;;
 ;;;; The real tokens come from one Secret in the GUI's own namespace, which the
 ;;;; GUI may read; it can create Secrets where the agents run but never read them.
 
 (in-package #:multigr8)
 
-(defparameter +cnp-group+ "policy.networking.k8s.io")
-(defparameter +cnp-version+ "v1alpha2")
-(defparameter +security-profile-group+ "agents.kruise.io")
-(defparameter +security-profile-version+ "v1alpha1")
-(defparameter +cnp-priority+ 20
-  "Admin priority of session policies: above the 10 gr8 holds a user to, so an
-administrator's lower-numbered rules still decide first.")
+(defparameter +gr8run-group+ "gr8.gr8s.io")
+(defparameter +gr8run-version+ "v1alpha1")
+(defparameter +stand-in-seconds+ 15
+  "How long a session's start waits for gr8s to publish its stand-ins.")
 
 (defvar *credentials-source* nil
   "Where the real tokens are: (namespace . secret-name), or NIL for none.")
@@ -47,10 +43,6 @@ administrator's lower-numbered rules still decide first.")
                               :template "Bearer {{ .Token }}" :prefix "sk-"
                               :agents '("codex")))
   "Model-provider credentials. A git token is keyed git-HOST; see GIT-CREDENTIAL.")
-
-(defun new-stand-in (&optional (prefix ""))
-  "A stand-in in the shape gr8s swaps: PREFIX, gr8_, 32 hex digits."
-  (format nil "~Agr8_~A" prefix (hex (random-bytes 16))))
 
 (defun read-credentials ()
   "The credentials Secret's entries, as a hash table of key to token string."
@@ -108,8 +100,6 @@ the API; NIL elsewhere, for the whole host."
 
 ;;; Objects
 
-(defun policy-name (session) (format nil "multigr8-~A" session))
-
 (defun session-hosts (spec &optional approved)
   "Every host SPEC's session may reach."
   (let ((agent (find-agent (jget spec "agent")))
@@ -122,114 +112,113 @@ the API; NIL elsewhere, for the whole host."
              approved)
      :test #'string-equal :from-end t)))
 
-(defun session-network-policy (session hosts)
-  (obj "apiVersion" (format nil "~A/~A" +cnp-group+ +cnp-version+)
-       "kind" "ClusterNetworkPolicy"
-       "metadata" (obj "name" (policy-name session)
-                       "labels" (obj +label-managed+ "multigr8" +label-session+ session))
-       "spec" (obj "tier" "Admin" "priority" +cnp-priority+
-                   "subject" (obj "pods" (obj "namespaceSelector"
-                                              (obj "matchLabels" (obj "kubernetes.io/metadata.name"
-                                                                      (sessions-namespace)))
-                                              "podSelector"
-                                              (obj "matchLabels" (obj +label-session+ session))))
-                   "egress" (if hosts
-                                (arr (obj "name" "multigr8-allow" "action" "Accept"
-                                          "to" (arr (obj "domainNames" (coerce hosts 'vector)))))
-                                #()))))
-
 (defun credential-secret-name (session key) (format nil "~A-~A" session key))
 
 (defun owner-reference (claim)
   (obj "apiVersion" "v1" "kind" "PersistentVolumeClaim" "name" (object-name claim)
        "uid" (jget claim "metadata" "uid") "blockOwnerDeletion" nil))
 
-(defun credential-secret (session credential stand-in claim)
+(defun credential-secret (session credential claim)
+  "The Secret holding CREDENTIAL's real token, for SESSION's Gr8Run to name."
   (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
        "metadata" (obj "name" (credential-secret-name session (getf credential :key))
                        "labels" (obj +label-managed+ "multigr8" +label-session+ session)
-                       "annotations" (obj "gr8s.io/stand-in" stand-in)
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
        "stringData" (obj "token" (getf credential :token))))
 
-(defun credential-rule (session credential)
-  (let ((match (obj "domains" (coerce (getf credential :hosts) 'vector)
-                    "schemes" (arr "https"))))
-    (when-let (paths (getf credential :paths))
-      (setf (gethash "paths" match)
-            (coerce (loop for path in paths
-                          collect (if (starts-with-p "=" path)
-                                      (obj "type" "Exact" "value" (subseq path 1))
-                                      (obj "type" "Prefix" "value" path)))
-                    'vector)))
-    (obj "name" (getf credential :key)
-         "match" (arr match)
-         "actions" (obj "tokenTransformation"
-                        (obj "type" "ApiKey" "failStrategy" "Block"
-                             "credentialRef" (obj "secret" (obj "name" (credential-secret-name session (getf credential :key))
-                                                                "key" "token"))
-                             "apiKey" (obj "targetHeaders" (obj "names" (arr (getf credential :header)))
-                                           "value" (obj "template" (getf credential :template))))))))
+(defun gr8run-credential (session credential)
+  "CREDENTIAL as a Gr8Run's policy has a token: where it goes and how, and the
+Secret holding it."
+  (obj "secretRef" (obj "name" (credential-secret-name session (getf credential :key)) "key" "token")
+       "hosts" (coerce (getf credential :hosts) 'vector)
+       "env" (getf credential :env)
+       "prefix" (getf credential :prefix)
+       "header" (getf credential :header)
+       "template" (getf credential :template)
+       "paths" (if (getf credential :paths) (coerce (getf credential :paths) 'vector) :omit)))
 
-(defun session-security-profile (session credentials claim)
-  (obj "apiVersion" (format nil "~A/~A" +security-profile-group+ +security-profile-version+)
-       "kind" "SecurityProfile"
-       "metadata" (obj "name" (policy-name session)
+(defun session-gr8run (session spec hosts credentials claim)
+  "SESSION's Gr8Run: its Pod, its agent, the HOSTS it may reach and its CREDENTIALS.
+It goes with the session's CLAIM."
+  (obj "apiVersion" (format nil "~A/~A" +gr8run-group+ +gr8run-version+)
+       "kind" "Gr8Run"
+       "metadata" (obj "name" session
                        "labels" (obj +label-managed+ "multigr8" +label-session+ session)
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
-       "spec" (obj "selector" (obj "matchLabels" (obj +label-session+ session))
-                   "rules" (coerce (mapcar (lambda (c) (credential-rule session c)) credentials)
-                                   'vector))))
+       "spec" (obj "pod" session
+                   "command" (label-value (jget spec "agent"))
+                   "policy" (obj "hosts" (coerce hosts 'vector)
+                                 "credentials" (if credentials
+                                                   (coerce (mapcar (lambda (c) (gr8run-credential session c))
+                                                                   credentials)
+                                                           'vector)
+                                                   :omit)))))
+
+(defun gr8run-stand-in-env (run)
+  "The environment variables RUN's Pod gets, from the stand-ins gr8s published in its
+status, and whether they are all there (with none asked for, they are)."
+  (let* ((wanted (length (or (jget run "spec" "policy" "credentials") #())))
+         (published (coerce (or (jget run "status" "credentials") #()) 'list))
+         (env (loop for credential in (sort (copy-list published) #'< :key (lambda (c) (jget c "index")))
+                    for name = (jget credential "env")
+                    for stand-in = (jget credential "standIn")
+                    when (and name stand-in)
+                      collect (env-var name stand-in)
+                      and when (equal name "GIT_TOKEN")
+                            collect (env-var "GH_TOKEN" stand-in))))
+    (if (>= (length published) wanted)
+        (values env t)
+        (values nil nil))))
 
 (defun approved-hosts (claim)
   (and claim (coerce (or (ignore-errors (parse-json (annotation claim (note "approved")))) #()) 'list)))
 
-(defun cnp-path (&optional name)
-  (group-path +cnp-group+ +cnp-version+ nil "clusternetworkpolicies" name))
+(defun gr8run-path (&optional name)
+  (group-path +gr8run-group+ +gr8run-version+ (sessions-namespace) "gr8runs" name))
 
-(defun security-profile-path (&optional name)
-  (group-path +security-profile-group+ +security-profile-version+ (sessions-namespace)
-              "securityprofiles" name))
+(defun wait-for-stand-ins (session)
+  "The stand-in environment of SESSION's Gr8Run, once gr8s has published it."
+  (let ((deadline (+ (get-internal-real-time) (* +stand-in-seconds+ internal-time-units-per-second)))
+        (run nil))
+    (loop
+      (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
+      (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
+        (when ready (return env)))
+      (when (> (get-internal-real-time) deadline)
+        (error "gr8s published no stand-ins for ~A in ~D s~@[: ~{~A~^; ~}~]" session +stand-in-seconds+
+               (and run (coerce (or (jget run "status" "refused") #()) 'list))))
+      (sleep 0.25))))
 
 (defun prepare-egress (session spec)
-  "Write SESSION's policy and credentials before its Pod starts; the environment
-variables that carry its stand-ins (and how git finds them)."
+  "Declare SESSION's Gr8Run, with its credentials' Secrets, before its Pod starts;
+the environment variables that carry its stand-ins (and how git finds them)."
   (when (eq (config-egress *config*) :gr8s)
     (let* ((claim (get-claim session))
            (hosts (session-hosts spec (approved-hosts claim)))
            (credentials (session-credentials spec)))
-      (kube-apply (cnp-path (policy-name session)) (session-network-policy session hosts))
       (release-credentials session)
-      (let ((env '()))
-        (dolist (credential credentials)
-          (let ((stand-in (new-stand-in (getf credential :prefix))))
-            (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                          :body (credential-secret session credential stand-in claim))
-            (push (env-var (getf credential :env) stand-in) env)
-            (when (equal (getf credential :env) "GIT_TOKEN")
-              (push (env-var "GH_TOKEN" stand-in) env))))
-        (when credentials
-          (kube-apply (security-profile-path (policy-name session))
-                      (session-security-profile session credentials claim)))
-        (nreverse env)))))
+      (dolist (credential credentials)
+        (kube-request "POST" (ns-path (sessions-namespace) "secrets")
+                      :body (credential-secret session credential claim)))
+      (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
+      (wait-for-stand-ins session))))
 
 (defun release-credentials (session)
   (ignore-errors
    (kube-request "DELETE" (ns-path (sessions-namespace) "secrets")
-                 :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session)))))
-  (ignore-errors (kube-request "DELETE" (security-profile-path (policy-name session)) :not-found nil)))
+                 :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session))))))
 
 (defun release-egress (session)
-  "Remove SESSION's policy and credentials, as its Pod goes."
+  "Remove SESSION's Gr8Run, so gr8s takes what it built, and its credentials, as its Pod goes."
   (when (eq (config-egress *config*) :gr8s)
-    (ignore-errors (kube-request "DELETE" (cnp-path (policy-name session)) :not-found nil))
+    (ignore-errors (kube-request "DELETE" (gr8run-path session) :not-found nil))
     (release-credentials session)))
 
 ;;; Approvals
 ;;;
 ;;; A session Pod is labelled gr8s.io/gr8-ask, so the node holds a connection
 ;;; to a host its policy refuses for up to 60 seconds and reports a PENDING flow.
-;;; Allowing adds the host to the session's policy (and records it on the claim,
+;;; Allowing adds the host to the session's Gr8Run (and records it on the claim,
 ;;; so a later Pod gets it too); refusing labels the Pod, as gr8 does.
 
 (defun refuse-label (host)
@@ -244,8 +233,10 @@ variables that carry its stand-ins (and how git finds them)."
                       (obj "metadata" (obj "annotations" (obj (note "approved")
                                                               (to-json (coerce approved 'vector))))))
     (when (eq (config-egress *config*) :gr8s)
-      (kube-apply (cnp-path (policy-name session))
-                  (session-network-policy session (session-hosts (claim-spec claim) approved))))
+      (kube-request "PATCH" (gr8run-path session) :not-found nil
+                    :content-type "application/merge-patch+json"
+                    :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts (claim-spec claim) approved)
+                                                                         'vector))))))
     approved))
 
 (defun refuse-host (session host)

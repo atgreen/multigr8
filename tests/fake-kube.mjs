@@ -17,8 +17,10 @@ const NOTE = "multigr8.gr8s.io/";
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17} = {}) {
   let version = 1;
   const flowWatchers = new Set();
-  const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map(), events: new Map()};
-  const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set(), events: new Set()};
+  const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map(), events: new Map(),
+                 secrets: new Map(), gr8runs: new Map()};
+  const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set(), events: new Set(),
+                    secrets: new Set(), gr8runs: new Set()};
   const stats = {};
   const count = (kind) => { stats[kind] = (stats[kind] || 0) + 1; };
 
@@ -89,6 +91,25 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     if (isRunning) store.pods.set(name, pod(name));
   }
 
+  // gr8s's Gr8Run controller, as far as the GUI sees it: each credential whose
+  // Secret is there gets a stand-in, minted once, in the Gr8Run's status; one whose
+  // Secret isn't is refused.
+  function reconcileGr8Run(run) {
+    const kept = run.status?.credentials || [];
+    const credentials = [], refused = [];
+    (run.spec.policy?.credentials || []).forEach((c, i) => {
+      if (!store.secrets.has(c.secretRef?.name)) { refused.push(`credentials[${i}]: Secret ${c.secretRef?.name} is not in namespace ${namespace}`); return; }
+      const standIn = kept.find((k) => k.index === i)?.standIn || `${c.prefix || ""}gr8_${crypto.randomBytes(16).toString("hex")}`;
+      credentials.push({index: i, standIn, ...(c.env ? {env: c.env} : {})});
+    });
+    run.status = {built: [], ...(credentials.length ? {credentials} : {}), ...(refused.length ? {refused} : {})};
+  }
+
+  const labelsMatch = (object, selector) => !selector || selector.split(",").every((term) => {
+    const [key, value] = term.split("=");
+    return object.metadata.labels?.[key] === value;
+  });
+
   function merge(target, patch) {
     for (const [key, value] of Object.entries(patch)) {
       if (value === null) delete target[key];
@@ -134,7 +155,9 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     // /apis/multigr8.gr8s.io/v1alpha1/namespaces/NS/missions[/NAME[/status]]
     if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "missions") {
       parts = ["api", "v1", ...parts.slice(3)];
-    } else if (parts[5] === "missions") {
+    } else if (parts[0] === "apis" && parts[1] === "gr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "gr8runs") {
+      parts = ["api", "v1", ...parts.slice(3)];
+    } else if (parts[5] === "missions" || parts[5] === "gr8runs") {
       parts = [];
     }
     const core = parts[0] === "api" && parts[1] === "v1" && parts[2] === "namespaces" && parts[3] === namespace;
@@ -176,8 +199,17 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       }
       if (request.method === "PATCH") {
         count(`patch ${resource}`);
+        const patch = JSON.parse(body || "{}");
+        // Server-side apply makes what isn't there.
+        if (!existing && /apply-patch/.test(request.headers["content-type"] || "")) {
+          const object = {...patch, metadata: meta(name, patch.metadata)};
+          if (resource === "gr8runs") reconcileGr8Run(object);
+          put(resource, object, "ADDED");
+          return send(response, 201, object);
+        }
         if (!existing) return notFound(response);
-        merge(existing, JSON.parse(body || "{}"));
+        merge(existing, patch);
+        if (resource === "gr8runs") reconcileGr8Run(existing);
         put(resource, existing, "MODIFIED");
         return send(response, 200, existing);
       }
@@ -197,6 +229,16 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         }
         put(resource, object, "ADDED");
         return send(response, 201, object);
+      }
+      if (request.method === "DELETE" && !name) {
+        count(`deletecollection ${resource}`);
+        for (const object of [...store[resource].values()]) {
+          if (labelsMatch(object, url.searchParams.get("labelSelector"))) {
+            store[resource].delete(object.metadata.name);
+            emit(resource, "DELETED", object);
+          }
+        }
+        return send(response, 200, {kind: "Status", status: "Success"});
       }
       if (request.method === "DELETE") {
         count(`delete ${resource}`);
@@ -246,6 +288,9 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         namespace,
         stats: () => ({...stats}),
         execs: () => [...execs],
+        // A Secret in the fake namespace, its DATA as strings.
+        secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),
+          data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString("base64")]))}),
         onExec: (f) => { execOutput = f; },
         // A flow, as gr8s streams them; resolves to how many watchers got it.
         flow: (flow) => { for (const r of flowWatchers) r.write(JSON.stringify(flow) + "\n"); return flowWatchers.size; },

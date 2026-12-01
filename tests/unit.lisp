@@ -160,6 +160,38 @@
                                       "configMap" "name")))
       (is (search "toolkit.txz" (multigr8::jget pod "spec" "initContainers" 0 "command" 2))))))
 
+;; Sessions under gr8 (multigr8-1uy.7): gr8 from an image volume is the agent
+;; container's first process, and a fenced Pod carries gr8's sandbox labels.
+(test session-pod-under-gr8
+  (with-config (:image "img" :gr8-image "registry.example/gr8@sha256:abc")
+    (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude")))
+           (agent (multigr8::jget pod "spec" "containers" 0))
+           (volume (find-named "gr8" (multigr8::jget pod "spec" "volumes"))))
+      (is (equal "registry.example/gr8@sha256:abc" (multigr8::jget volume "image" "reference")))
+      (is (equal "IfNotPresent" (multigr8::jget volume "image" "pullPolicy")))
+      (let ((mount (find-named "gr8" (multigr8::jget agent "volumeMounts"))))
+        (is (equal "/opt/gr8" (multigr8::jget mount "mountPath")))
+        (is (eq t (multigr8::jget mount "readOnly"))))
+      (is (equalp #("/opt/gr8/gr8" "--in-pod" "--cwd" "/home/agent" "--" "multigr8-session" "claude")
+                  (multigr8::jget agent "command")))
+      ;; The clone isn't the agent: it runs as before.
+      (is (null (find-named "gr8" (multigr8::jget pod "spec" "initContainers" 0 "volumeMounts"))))
+      ;; Unfenced, gr8s isn't asked to treat it as a sandbox, whose egress it would deny.
+      (is (null (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-command")))))
+  (with-config (:toolkit "tk" :gr8-image "g")
+    (is (equal "/home/agent/.multigr8/toolkit/bin/multigr8-session"
+               (multigr8::jget (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash"))
+                               "spec" "containers" 0 "command" 5))))
+  (with-config ()
+    (let ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "bash"))))
+      (is (null (find-named "gr8" (multigr8::jget pod "spec" "volumes"))))
+      (is (equalp #("multigr8-session" "bash") (multigr8::jget pod "spec" "containers" 0 "command")))))
+  (with-config (:egress :gr8s)
+    (let ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))))
+      (is (equal "claude" (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-command")))
+      (is (equal "s-x" (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-run")))
+      (is (equal "gr8s.io/NetworkReady" (multigr8::jget pod "spec" "readinessGates" 0 "conditionType"))))))
+
 (test claim-round-trip
   (with-config ()
     (let* ((spec (multigr8::obj "agent" "bash" "repo" "https://github.com/a/b" "branch" "x"
@@ -184,54 +216,68 @@
 
 ;;; Egress
 
-(test network-policy
-  (with-config ()
-    (let* ((spec (multigr8::obj "agent" "claude" "repo" "https://github.com/a/b" "hosts" (vector "pypi.org")))
+;; One compiler (docs/prd.md, Phase 7): a session's fence is a Gr8Run, which gr8s
+;; turns into the policy objects; the GUI builds none itself (multigr8-1uy.7).
+(test session-gr8run
+  (with-config (:egress :gr8s)
+    (let* ((spec (multigr8::obj "agent" "claude" "repo" "https://github.com/atgreen/gr8" "hosts" (vector "pypi.org")))
            (hosts (multigr8::session-hosts spec '("example.com")))
-           (policy (multigr8::session-network-policy "s-x" hosts)))
+           (credential (list :key "git-github.com" :env "GIT_TOKEN" :token "ghp_real"
+                             :hosts '("github.com" "api.github.com") :header "authorization"
+                             :template "Bearer {{ .Token }}" :prefix ""
+                             :paths (multigr8::git-credential-rule-paths "https://github.com/atgreen/gr8.git")))
+           (claim (multigr8::obj "metadata" (multigr8::obj "name" "s-x" "uid" "u-1")))
+           (run (multigr8::session-gr8run "s-x" spec hosts (list credential) claim))
+           (policy (multigr8::jget run "spec" "policy"))
+           (wanted (multigr8::jget policy "credentials" 0)))
       (is (member "api.anthropic.com" hosts :test #'string=))
       (is (member "github.com" hosts :test #'string=))
       (is (member "pypi.org" hosts :test #'string=))
       (is (member "example.com" hosts :test #'string=))
-      (is (equal "Admin" (multigr8::jget policy "spec" "tier")))
-      (is (> (multigr8::jget policy "spec" "priority") 10))
-      (is (equal "agents" (multigr8::jget policy "spec" "subject" "pods" "namespaceSelector" "matchLabels"
-                                          "kubernetes.io/metadata.name")))
-      (is (equal "s-x" (multigr8::jget policy "spec" "subject" "pods" "podSelector" "matchLabels"
-                                       "multigr8.gr8s.io/session")))
-      (is (equal "Accept" (multigr8::jget policy "spec" "egress" 0 "action"))))))
+      (is (equal "gr8.gr8s.io/v1alpha1" (multigr8::jget run "apiVersion")))
+      (is (equal "Gr8Run" (multigr8::jget run "kind")))
+      (is (equal "s-x" (multigr8::jget run "metadata" "name")))
+      (is (equal "s-x" (multigr8::jget run "metadata" "labels" "multigr8.gr8s.io/session")))
+      ;; It goes with the session's claim.
+      (is (equal "u-1" (multigr8::jget run "metadata" "ownerReferences" 0 "uid")))
+      (is (equal "s-x" (multigr8::jget run "spec" "pod")))
+      (is (equal "claude" (multigr8::jget run "spec" "command")))
+      (is (equalp (coerce hosts 'vector) (multigr8::jget policy "hosts")))
+      ;; A credential names the Secret holding the token, never the token.
+      (is (equal "s-x-git-github.com" (multigr8::jget wanted "secretRef" "name")))
+      (is (equal "token" (multigr8::jget wanted "secretRef" "key")))
+      (is (not (search "ghp_real" (multigr8::to-json run))))
+      (is (equal "GIT_TOKEN" (multigr8::jget wanted "env")))
+      (is (equalp #("github.com" "api.github.com") (multigr8::jget wanted "hosts")))
+      (is (equal "authorization" (multigr8::jget wanted "header")))
+      (is (equal "Bearer {{ .Token }}" (multigr8::jget wanted "template")))
+      (is (equalp #("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "=/repos/atgreen/gr8")
+                  (multigr8::jget wanted "paths")))
+      (let ((secret (multigr8::credential-secret "s-x" credential claim)))
+        (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))
+        (is (equal "s-x-git-github.com" (multigr8::jget secret "metadata" "name")))
+        ;; gr8s mints the stand-in now.
+        (is (null (multigr8::jget secret "metadata" "annotations")))))
+    (is (not (fboundp 'multigr8::session-network-policy)))
+    (is (not (fboundp 'multigr8::session-security-profile)))))
 
-(test stand-ins
-  (is (cl-ppcre-free-match-p (multigr8::new-stand-in)))
-  (is (multigr8::starts-with-p "sk-ant-oat01-gr8_" (multigr8::new-stand-in "sk-ant-oat01-")))
-  (is (string/= (multigr8::new-stand-in) (multigr8::new-stand-in))))
-
-(defun cl-ppcre-free-match-p (string)
-  "STRING is gr8_ and 32 lowercase hex digits."
-  (and (= 36 (length string)) (multigr8::starts-with-p "gr8_" string)
-       (every (lambda (c) (digit-char-p c 16)) (subseq string 4))
-       (every (lambda (c) (not (upper-case-p c))) string)))
-
-(test credential-objects
-  (with-config ()
-    (let* ((credential (list :key "git-github.com" :env "GIT_TOKEN" :token "ghp_real"
-                             :hosts '("github.com" "api.github.com") :header "authorization"
-                             :template "Bearer {{ .Token }}" :prefix ""
-                             :paths (multigr8::git-credential-rule-paths "https://github.com/atgreen/gr8.git")))
-           (secret (multigr8::credential-secret "s-x" credential "gr8_abc" nil))
-           (profile (multigr8::session-security-profile "s-x" (list credential) nil))
-           (rule (multigr8::jget profile "spec" "rules" 0)))
-      (is (equal "gr8_abc" (multigr8::jget secret "metadata" "annotations" "gr8s.io/stand-in")))
-      (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))
-      (is (equal "s-x" (multigr8::jget profile "spec" "selector" "matchLabels" "multigr8.gr8s.io/session")))
-      (is (equal "ApiKey" (multigr8::jget rule "actions" "tokenTransformation" "type")))
-      (is (equal "Block" (multigr8::jget rule "actions" "tokenTransformation" "failStrategy")))
-      (is (equal "s-x-git-github.com" (multigr8::jget rule "actions" "tokenTransformation"
-                                                      "credentialRef" "secret" "name")))
-      (is (equalp '("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "/repos/atgreen/gr8")
-                  (mapcar (lambda (p) (multigr8::jget p "value"))
-                          (coerce (multigr8::jget rule "match" 0 "paths") 'list))))
-      (is (equal "Exact" (multigr8::jget rule "match" 0 "paths" 3 "type"))))))
+(test gr8run-stand-ins
+  ;; The environment a session's Pod gets, from what gr8s published on its Gr8Run.
+  (let* ((run (multigr8::obj "spec" (multigr8::obj "policy" (multigr8::obj "credentials" (vector (multigr8::obj) (multigr8::obj))))
+                             "status" (multigr8::obj "credentials"
+                                                     (vector (multigr8::obj "index" 0 "standIn" "sk-ant-oat01-gr8_a"
+                                                                            "env" "CLAUDE_CODE_OAUTH_TOKEN")
+                                                             (multigr8::obj "index" 1 "standIn" "gr8_b" "env" "GIT_TOKEN")))))
+         (env (multigr8::gr8run-stand-in-env run)))
+    (is (equal '("CLAUDE_CODE_OAUTH_TOKEN" "GIT_TOKEN" "GH_TOKEN")
+               (mapcar (lambda (e) (multigr8::jget e "name")) env)))
+    (is (equal "gr8_b" (multigr8::jget (third env) "value"))))
+  ;; Not yet: a credential without its stand-in.
+  (is (null (multigr8::gr8run-stand-in-env
+             (multigr8::obj "spec" (multigr8::obj "policy" (multigr8::obj "credentials" (vector (multigr8::obj))))
+                            "status" (multigr8::obj)))))
+  ;; None asked for: ready at once, with nothing to add.
+  (is (eq t (nth-value 1 (multigr8::gr8run-stand-in-env (multigr8::obj "spec" (multigr8::obj)))))))
 
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.

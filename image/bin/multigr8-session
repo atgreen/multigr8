@@ -30,19 +30,36 @@ fi
 
 multigr8-hooks "$agent" || echo "multigr8-session: could not configure $agent's hooks" >&2
 
+# Under gr8 --in-pod (multigr8-1uy.7), gr8 says what its sandbox allows in
+# GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself.
+flags=
+if [ -n "${GR8_AGENT_CONTEXT:-}" ]; then
+  case $agent in
+    claude)
+      printf '%s' "$GR8_AGENT_CONTEXT" > "$state/gr8-context"
+      flags=" --append-system-prompt \"\$(cat '$state/gr8-context')\"" ;;
+    codex)
+      # A TOML basic string: \ and " escaped, lines joined by \n.
+      printf '%s' "$GR8_AGENT_CONTEXT" | sed 's/\\/\\\\/g; s/"/\\"/g' |
+        awk 'BEGIN { printf "developer_instructions=\"" } NR > 1 { printf "\\n" } { printf "%s", $0 } END { printf "\"" }' \
+        > "$state/gr8-context.toml"
+      flags=" -c \"\$(cat '$state/gr8-context.toml')\"" ;;
+  esac
+fi
+
 # The first start gets the prompt; every later start (a new Pod on the same
 # volume, after a stop or a node reboot) resumes the last conversation.
 if [ -e "$state/started" ]; then
   case $agent in
-    claude) command="claude --continue" ;;
-    codex)  command="codex resume --last" ;;
+    claude) command="claude$flags --continue" ;;
+    codex)  command="codex$flags resume --last" ;;
     *)      command=$agent ;;
   esac
 else
-  command=$agent
+  command=$agent$flags
   if [ -n "${MULTIGR8_PROMPT:-}" ]; then
     printf '%s' "$MULTIGR8_PROMPT" > "$state/prompt"
-    command="$agent \"\$(cat '$state/prompt')\""
+    command="$agent$flags \"\$(cat '$state/prompt')\""
   fi
   date -u +%Y-%m-%dT%H:%M:%SZ > "$state/started"
 fi

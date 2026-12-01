@@ -74,8 +74,7 @@ share: a refresh in one place retires the other's refresh token.
 | Object | Why |
 |---|---|
 | Namespaces `multigr8`, `multigr8-agents`, Pod Security `restricted` | The right to create Pods is not the right to own the node |
-| Role in `multigr8-agents` | Pods, exec, claims, events; Secrets write-only; SecurityProfiles; flows |
-| ClusterRole for ClusterNetworkPolicies, with a ValidatingAdmissionPolicy | gr8s scopes only gr8 users' policies; this holds the GUI to Admin-tier, hostname-only policies for its own sessions |
+| Role in `multigr8-agents` | Pods, exec, claims, events; Secrets write-only; Gr8Runs; flows |
 | NetworkPolicy `sessions-default-deny` | A Pod that is not a gr8 sandbox is otherwise allowed everywhere; sessions reach DNS and the GUI's hook port, and their own policy's hosts |
 | Service `multigr8-hooks` (port 8081) | The one thing of the GUI a session can reach |
 | CRD `AgentSession` | Sessions as objects |
@@ -88,7 +87,8 @@ The GUI reads its environment.
 |---|---|---|
 | `MULTIGR8_NAMESPACE` | `multigr8-agents` in a cluster | Where sessions run |
 | `MULTIGR8_IMAGE` | `ghcr.io/atgreen/multigr8-agent:latest` | The session image |
-| `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions; `none` leaves them to the namespace |
+| `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions, declaring each one's run as a Gr8Run that gr8s builds the policy from (a gr8s that knows Gr8Run); `none` leaves them to the namespace |
+| `MULTIGR8_GR8_IMAGE` | | The gr8 image, pinned by digest: each session's agent runs under `gr8 --in-pod`, mounted from it as an image volume (Landlock, PID 1, gr8's sandbox context) |
 | `MULTIGR8_CREDENTIALS` | | `NAMESPACE/SECRET` holding the real tokens |
 | `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
 | `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
@@ -184,6 +184,7 @@ node tests/rewind.mjs                                # snapshots at each finishe
 node tests/login.mjs                                 # password login in a real browser
 node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
+node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 from an image volume
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
