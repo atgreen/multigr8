@@ -149,10 +149,16 @@ for (let i = 0; i < total; i++) {
   if (due > Date.now()) await sleep(due - Date.now());
 }
 await until(() => pending.size === 0, 10);
-// Long enough for two housekeeping passes (every 20 s), where polling would show.
-await sleep(Math.max(0, t0 + 45000 - Date.now()));
+// Then a quiet spell: no changes for 40 s, longer than any read timeout a watch
+// should have, and long enough for two housekeeping passes (every 20 s).
+const quietFrom = warnings.length;
+await sleep(40000);
 const after = fake.stats();
 const window = (Date.now() - t0) / 1000;
+
+const dropped = warnings.slice(quietFrom).filter((w) => w.includes(" watch "));
+report("Watches through 40 s of quiet", "stay open, no relist", dropped.length ? `${dropped.length} dropped` : "stayed open",
+       dropped.length === 0 && ["pods", "persistentvolumeclaims"].every((r) => after[`list ${r}`] === before[`list ${r}`]));
 
 lags.sort((a, b) => a - b);
 const missed = pending.size;

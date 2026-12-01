@@ -105,8 +105,11 @@ NIL, and any other failure signals a KUBE-ERROR."
 (defun kube-watch (path handler &key query resource-version (kube *kube*) (timeout-seconds 300))
   "Watch the collection at PATH, calling HANDLER with each event's type and object,
 until the server ends the watch. Returns the last resourceVersion seen."
+  ;; A quiet collection sends nothing for as long as the server keeps the watch
+  ;; open, so the socket may wait out timeoutSeconds, plus time for the server's
+  ;; closing chunk (multigr8-20k.6).
   (multiple-value-bind (stream socket)
-      (open-connection (api-url kube path) :tls (kube-tls kube) :timeout 30)
+      (open-connection (api-url kube path) :tls (kube-tls kube) :timeout (+ timeout-seconds 30))
     (unwind-protect
          (let ((last resource-version))
            (write-head stream
