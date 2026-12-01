@@ -69,11 +69,15 @@ since running session Pods hold tokens made from it."
            :max-running (let ((n (env "MULTIGR8_MAX_RUNNING"))) (and n (parse-integer n)))
            :sizes (let ((sizes (env "MULTIGR8_SIZES"))) (and sizes (parse-sizes sizes)))))
     (setf *credentials-source*
-          (when-let (source (env "MULTIGR8_CREDENTIALS"))
-            (let ((slash (position #\/ source)))
-              (if slash
-                  (cons (subseq source 0 slash) (subseq source (1+ slash)))
-                  (cons (kube-namespace *kube*) source)))))
+          (let ((source (env "MULTIGR8_CREDENTIALS")))
+            (if source
+                (let ((slash (position #\/ source)))
+                  (if slash
+                      (cons (subseq source 0 slash) (subseq source (1+ slash)))
+                      (cons (kube-namespace *kube*) source)))
+                ;; Unset (a development GUI): beside the sessions, so the Credentials
+                ;; page works with nothing to set up (multigr8-k2a).
+                (cons (config-namespace *config*) "multigr8-credentials"))))
     (setf *allow-no-login* (and (env "MULTIGR8_NO_LOGIN") t))
     (setf *push-insecure* (and (env "MULTIGR8_PUSH_INSECURE") t))
     (setf *alert-hook-refusals* (parse-integer (env "MULTIGR8_ALERT_HOOK_REFUSALS" "30")))

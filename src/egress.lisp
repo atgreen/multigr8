@@ -65,6 +65,80 @@ A git token is keyed git-HOST; see GIT-CREDENTIAL.")
                    data))))
     table))
 
+;;; Setting credentials (multigr8-k2a): the operator writes a token once, from the
+;;; browser; it goes into the credentials Secret and never comes back out. Sessions get
+;;; stand-ins for it as for any credential there.
+
+(defun credential-kind (key)
+  "What credential KEY of the credentials Secret is, (:label :hosts), or NIL for a key
+the GUI doesn't set."
+  (cond ((equal key "claude-oauth-token")
+         (list :label "Claude subscription token (claude setup-token)" :hosts '("api.anthropic.com")))
+        ((and (starts-with-p "git-" key) (valid-hostname-p (subseq key 4)))
+         (let ((host (subseq key 4)))
+           (list :label (if (equal host "github.com") "GitHub" (format nil "git on ~A" host))
+                 :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host)))))))
+
+(defun credential-patch (key token now)
+  "The merge patch setting credential KEY to TOKEN in the credentials Secret, noting NOW."
+  (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
+  (unless (and (stringp token) (< 0 (length token) 8192)
+               (every (lambda (c) (and (graphic-char-p c) (char/= c #\Space))) token))
+    (bad-request "a token is one word of printable characters"))
+  (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) now))
+       "data" (obj key (base64-encode (utf8 token)))))
+
+(defun credentials-from-secret (secret)
+  "What the credentials SECRET holds, for the browser: each key, what it is, when it was
+set, and whether sessions ignore it; never a value."
+  (let ((data (or (jget secret "data") (obj)))
+        (annotations (or (jget secret "metadata" "annotations") (obj))))
+    (coerce (sort (loop for key being the hash-keys of data
+                        for kind = (credential-kind key)
+                        collect (obj "key" key
+                                     "label" (if kind (getf kind :label) key)
+                                     "hosts" (coerce (getf kind :hosts) 'vector)
+                                     "setAt" (or (gethash (note (format nil "set-~A" key)) annotations) :null)
+                                     "ignored" (and (member key +refused-credential-keys+ :test #'string=) t)))
+                  #'string< :key (lambda (c) (jget c "key")))
+            'vector)))
+
+(defun credentials-path ()
+  (and *credentials-source* (ns-path (car *credentials-source*) "secrets" (cdr *credentials-source*))))
+
+(defun credentials-json ()
+  (let ((secret (and (credentials-path) (kube-request "GET" (credentials-path) :not-found nil))))
+    (obj "secret" (if *credentials-source*
+                      (format nil "~A/~A" (car *credentials-source*) (cdr *credentials-source*))
+                      :null)
+         "brokered" (eq (config-egress *config*) :gr8s)
+         "credentials" (if secret (credentials-from-secret secret) #()))))
+
+(defun set-credential (key token)
+  "Write TOKEN as credential KEY, making the credentials Secret if it isn't there."
+  (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
+  (let ((patch (credential-patch key token (iso-time))))
+    (handler-case (kube-merge-patch (credentials-path) patch)
+      (kube-error (e)
+        (unless (eql 404 (kube-error-status e)) (error e))
+        (kube-request "POST" (ns-path (car *credentials-source*) "secrets")
+                      :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
+                                 "metadata" (obj "name" (cdr *credentials-source*)
+                                                 "labels" (obj +label-managed+ "multigr8")
+                                                 "annotations" (jget patch "metadata" "annotations"))
+                                 "data" (jget patch "data")))))
+    (log-info "credential ~A set from the browser" key)
+    (obj "key" key "set" t)))
+
+(defun remove-credential (key)
+  (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
+  (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
+  (kube-merge-patch (credentials-path)
+                    (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) :null))
+                         "data" (obj key :null)))
+  (log-info "credential ~A removed from the browser" key)
+  (obj "key" key "set" nil))
+
 (defun github-repo-path (repo)
   "OWNER/REPO of a github.com URL, or NIL."
   (when (equal (repo-host repo) "github.com")

@@ -100,7 +100,7 @@ The GUI reads its environment.
 | `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions, declaring each one's run as a Gr8Run that gr8s builds the policy from (a gr8s that knows Gr8Run); `none` leaves them to the namespace |
 | `MULTIGR8_GR8_IMAGE` | | The gr8 image, pinned by digest: each session's agent runs under `gr8 --in-pod` (Landlock, PID 1, gr8's sandbox context) |
 | `MULTIGR8_GR8_MOUNT` | `copy` | `copy`: an init container copies gr8 into an emptyDir (Pod Security `restricted` allows no image volume); `image`: mount the image as a volume |
-| `MULTIGR8_CREDENTIALS` | | `NAMESPACE/SECRET` holding the real tokens |
+| `MULTIGR8_CREDENTIALS` | `multigr8-credentials` beside the sessions | `NAMESPACE/SECRET` holding the real tokens; set them from the palette's *Credentials…*, which writes them in and never shows them again |
 | `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
 | `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
 | `MULTIGR8_ORIGIN` | the request's Host | The GUI's own origin, for the cross-origin checks |
@@ -199,6 +199,7 @@ node tests/webpush.mjs                               # Web Push: VAPID-signed, R
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 copied in by an init container
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
+node tests/credentials.mjs                           # set a GitHub token in the browser once; it never comes back; sessions get a stand-in
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```
 

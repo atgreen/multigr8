@@ -294,3 +294,6 @@ body.login { display: grid; place-items: center; }
 .toast button { margin-left: 8px; font-size: 12px; padding: 1px 8px; }
 
 .timeline button.rewind { font-size: 11px; padding: 0 8px; margin-left: 6px; }
+
+.credential-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.credential-form input, .credential-form select { flex: 1 1 180px; min-width: 0; }

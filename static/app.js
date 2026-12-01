@@ -232,6 +232,46 @@ async function showPasskeys() {
     [el("button", {class: "primary", onclick: addPasskey}, "Add a passkey")]);
 }
 
+// Credentials (multigr8-k2a): set a token once; it goes into the credentials Secret
+// and never comes back to the browser. Sessions get stand-ins for it.
+async function showCredentials() {
+  let state;
+  try { state = await api("GET", "/api/credentials"); } catch (error) { toast(error.message, "error"); return; }
+  const kind = el("select", {name: "kind"},
+    el("option", {value: "git-github.com"}, "GitHub token (GH_TOKEN)"),
+    el("option", {value: "git-"}, "Token for another git host"),
+    el("option", {value: "claude-oauth-token"}, "Claude subscription token (claude setup-token)"));
+  const host = el("input", {name: "host", placeholder: "git.example.com", hidden: true, autocomplete: "off"});
+  const token = el("input", {name: "token", type: "password", placeholder: "paste the token", autocomplete: "off"});
+  kind.addEventListener("change", () => { host.hidden = kind.value !== "git-"; });
+  const save = async (event) => {
+    event.preventDefault();
+    const key = kind.value === "git-" ? `git-${host.value.trim().toLowerCase()}` : kind.value;
+    try {
+      await api("PUT", `/api/credentials/${encodeURIComponent(key)}`, {token: token.value.trim()});
+      token.value = "";
+      toast(`Set ${key}: new sessions get a stand-in for it`);
+      showCredentials();
+    } catch (error) { toast(error.message, "error"); }
+  };
+  const rows = state.credentials.map((c) => el("tr", {"data-credential": c.key},
+    el("td", {}, c.label), el("td", {class: "muted"}, (c.hosts || []).join(", ") || c.key),
+    el("td", {class: "muted"}, c.ignored ? "ignored: subscriptions only" : (c.setAt || "").slice(0, 10)),
+    el("td", {}, c.ignored ? "" : el("button", {class: "danger", onclick: async () => {
+      if (!confirm(`Remove ${c.label}? New sessions won't get it.`)) return;
+      try { await api("DELETE", `/api/credentials/${encodeURIComponent(c.key)}`); showCredentials(); }
+      catch (error) { toast(error.message, "error"); }
+    }}, "Remove"))));
+  openDrawer("Credentials", [
+    el("p", {class: "muted"}, state.brokered
+      ? "Sessions never hold these: each gets a stand-in, which gr8s swaps for the real token on the right hosts. A GitHub token reaches only the session's own repository."
+      : "Sessions get these only with gr8s egress (MULTIGR8_EGRESS=gr8s), as stand-ins; this GUI runs without it."),
+    rows.length ? el("table", {class: "flows"}, el("tbody", {}, ...rows)) : el("p", {class: "muted"}, "None set yet."),
+    el("form", {class: "credential-form", onsubmit: save}, kind, host, token, el("button", {class: "primary"}, "Save")),
+    el("p", {class: "muted"}, `Kept in the Secret ${state.secret}.`),
+  ]);
+}
+
 async function useTemplate(t) {
   try {
     const made = await api("POST", `/api/templates/${encodeURIComponent(t.key)}/use`);
@@ -272,6 +312,7 @@ function paletteItems() {
     {kind: "do", label: "Spend by day", run: showSpend},
     {kind: "do", label: "Add a passkey", run: addPasskey},
     {kind: "do", label: "Passkeys…", run: showPasskeys},
+    {kind: "do", label: "Credentials…", detail: "GitHub and other tokens, brokered to sessions", run: showCredentials},
     {kind: "do", label: "Capacity", run: showCapacity},
     {kind: "do", label: "Health", run: showHealth},
   ];

@@ -454,6 +454,34 @@
       (is (equal "{\"claudeAiOauth\":{}}" (multigr8::jget (find-named "MULTIGR8_LOGIN_FILE" env) "value")))))
   (is (equal "multigr8-login-codex" (multigr8::login-secret-name "codex"))))
 
+;; Setting credentials (multigr8-k2a): the operator writes a token once; the GUI
+;; reports which are set, never their values.
+(test credentials-are-set-and-listed-never-shown
+  (is (equal "GitHub" (getf (multigr8::credential-kind "git-github.com") :label)))
+  (is (equal "git on gitlab.example.com" (getf (multigr8::credential-kind "git-gitlab.example.com") :label)))
+  (is (getf (multigr8::credential-kind "claude-oauth-token") :label))
+  (is (null (multigr8::credential-kind "git-not a host")))
+  (is (null (multigr8::credential-kind "whatever")))
+  (signals multigr8::bad-request (multigr8::credential-patch "whatever" "x" "t"))
+  (signals multigr8::bad-request (multigr8::credential-patch "git-github.com" "" "t"))
+  (signals multigr8::bad-request (multigr8::credential-patch "git-github.com" "has space" "t"))
+  (let ((patch (multigr8::credential-patch "git-github.com" "ghp_SECRET" "2026-12-01T00:00:00Z")))
+    (is (equal (multigr8::base64-encode (multigr8::utf8 "ghp_SECRET")) (multigr8::jget patch "data" "git-github.com")))
+    (is (equal "2026-12-01T00:00:00Z"
+               (multigr8::jget patch "metadata" "annotations" "multigr8.gr8s.io/set-git-github.com"))))
+  (let* ((secret (multigr8::obj "metadata" (multigr8::obj "annotations" (multigr8::obj "multigr8.gr8s.io/set-git-github.com" "2026-12-01T00:00:00Z"))
+                                "data" (multigr8::obj "git-github.com" (multigr8::base64-encode (multigr8::utf8 "ghp_SECRET"))
+                                                      "anthropic-api-key" (multigr8::base64-encode (multigr8::utf8 "sk-x")))))
+         (listed (multigr8::credentials-from-secret secret)))
+    (is (not (search "SECRET" (multigr8::to-json listed))))
+    (is (not (search (multigr8::base64-encode (multigr8::utf8 "ghp_SECRET")) (multigr8::to-json listed))))
+    (let ((github (find "git-github.com" (coerce listed 'list) :key (lambda (c) (multigr8::jget c "key")) :test #'equal)))
+      (is (equal "GitHub" (multigr8::jget github "label")))
+      (is (equal "2026-12-01T00:00:00Z" (multigr8::jget github "setAt"))))
+    ;; An API key is listed as unused: subscriptions only (multigr8-qkz).
+    (is (multigr8::jget (find "anthropic-api-key" (coerce listed 'list) :key (lambda (c) (multigr8::jget c "key")) :test #'equal)
+                        "ignored"))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))
