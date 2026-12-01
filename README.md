@@ -182,6 +182,7 @@ node tests/search.mjs                                # search everywhere, among 
 node tests/fork.mjs                                  # fork a session onto a copy of its claim
 node tests/rewind.mjs                                # snapshots at each finished turn, and rewinding to one
 node tests/login.mjs                                 # password login in a real browser
+node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

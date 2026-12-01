@@ -146,6 +146,44 @@ async function rewindSession(name, snapshot) {
   } catch (error) { toast(error.message, "error"); }
 }
 
+// Passkeys (multigr8-uss): added here, while logged in; used on the login page.
+const b64 = {
+  decode: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
+  encode: (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+};
+
+async function addPasskey() {
+  if (!window.PublicKeyCredential) { toast("This browser has no passkeys", "error"); return; }
+  const name = prompt("A name for this passkey (the device it's on):", navigator.platform || "passkey");
+  if (name === null) return;
+  try {
+    const options = await api("POST", "/api/passkeys/options");
+    const credential = await navigator.credentials.create({publicKey: {
+      ...options, challenge: b64.decode(options.challenge),
+      user: {...options.user, id: b64.decode(options.user.id)},
+      excludeCredentials: options.excludeCredentials.map((c) => ({...c, id: b64.decode(c.id)})),
+    }});
+    await api("POST", "/api/passkeys", {name, clientDataJSON: b64.encode(credential.response.clientDataJSON),
+                                         attestationObject: b64.encode(credential.response.attestationObject)});
+    toast(`Added the passkey ${name}`);
+  } catch (error) { toast(`No passkey added: ${error.message}`, "error"); }
+}
+
+async function showPasskeys() {
+  let passkeys;
+  try { passkeys = await api("GET", "/api/passkeys"); } catch (error) { toast(error.message, "error"); return; }
+  openDrawer("Passkeys", passkeys.length
+    ? el("table", {class: "flows"}, el("tbody", {}, ...passkeys.map((p) => el("tr", {"data-passkey": p.id},
+        el("td", {}, p.name), el("td", {}, (p.created || "").slice(0, 10)),
+        el("td", {}, el("button", {class: "danger", onclick: async () => {
+          if (!confirm(`Remove the passkey ${p.name}?`)) return;
+          await api("DELETE", `/api/passkeys/${encodeURIComponent(p.id)}`);
+          showPasskeys();
+        }}, "Remove"))))))
+    : el("p", {class: "muted"}, "No passkeys yet. Add one from the palette: Add a passkey."),
+    [el("button", {class: "primary", onclick: addPasskey}, "Add a passkey")]);
+}
+
 async function useTemplate(t) {
   try {
     const made = await api("POST", `/api/templates/${encodeURIComponent(t.key)}/use`);
@@ -173,6 +211,8 @@ function paletteItems() {
     {kind: "do", label: "Select all shown", run: () => { showView("wall"); for (const n of railOrder()) app.marked.add(n); scheduleRail(); }},
     {kind: "do", label: "Save a view…", run: addView},
     {kind: "do", label: "Spend by day", run: showSpend},
+    {kind: "do", label: "Add a passkey", run: addPasskey},
+    {kind: "do", label: "Passkeys…", run: showPasskeys},
     {kind: "do", label: "Capacity", run: showCapacity},
     {kind: "do", label: "Health", run: showHealth},
   ];

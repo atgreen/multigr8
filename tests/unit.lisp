@@ -846,6 +846,48 @@
       (is (member "20261201-100000" command :test #'equal))
       (is (some (lambda (arg) (search "refs/multigr8/snapshots" arg)) command)))))
 
+(test passkey-primitives
+  ;; What a passkey login checks (multigr8-uss): ES256 over libcrypto, CBOR, the
+  ;; authenticator's data, and the browser's client data.
+  (flet ((hex (s) (multigr8::unhex s)))
+    (let ((x (hex "12b0a8b8055e6db18f6c32f34c927086f55f662f7f358064c6b8cecae1279593")) (y (hex "5b9f18b1028ce281906ee96eebb24d699fd164de34320c67faa82251bec5531b"))
+          (message (multigr8::octets "multigr8 passkey test message"))
+          (sig (hex "30460221009c3ec1017a3626ad45cf0a5eee306af681541d067c0431151d077334b9717cd3022100fecf1ff98da6b9973a3195334f3c5b9a92f1b2ff221c05b5cd235e015fed23c6")))
+      (is (multigr8::es256-verify x y message sig))
+      (is (not (multigr8::es256-verify x y (multigr8::octets "another message") sig)))
+      (is (not (multigr8::es256-verify x y message (hex "3006020101020101"))))
+      (is (not (multigr8::es256-verify y x message sig))))
+    (let ((map (multigr8::cbor-decode (hex "a201020326"))))
+      (is (= 2 (gethash 1 map)))
+      (is (= -7 (gethash 3 map))))
+    (is (equal "fmt" (first (multigr8::cbor-decode (hex "8263666d74f5")))))
+    ;; authenticator data: rpIdHash, flags (UP UV AT), counter 1, an attested credential.
+    (let* ((rp (multigr8::sha256 "localhost"))
+           (data (concatenate '(vector (unsigned-byte 8)) rp (hex "4500000001") (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)
+                              (hex "0004deadbeef") (hex "a501020326200121582012b0a8b8055e6db18f6c32f34c927086f55f662f7f358064c6b8cecae12795932258205b9f18b1028ce281906ee96eebb24d699fd164de34320c67faa82251bec5531b")))
+           (parsed (multigr8::parse-auth-data data)))
+      (is (equalp rp (multigr8::jget parsed "rpIdHash")))
+      (is (multigr8::jget parsed "userPresent"))
+      (is (= 1 (multigr8::jget parsed "signCount")))
+      (is (equalp (hex "deadbeef") (multigr8::jget parsed "credentialId")))
+      (is (equalp (hex "12b0a8b8055e6db18f6c32f34c927086f55f662f7f358064c6b8cecae1279593") (multigr8::jget parsed "x")))
+      (is (equalp (hex "5b9f18b1028ce281906ee96eebb24d699fd164de34320c67faa82251bec5531b") (multigr8::jget parsed "y"))))
+    (let ((client (multigr8::octets "{\"type\":\"webauthn.get\",\"challenge\":\"q83v\",\"origin\":\"http://localhost:8090\"}")))
+      (is (multigr8::client-data-ok-p client "webauthn.get" (hex "abcdef") "http://localhost:8090"))
+      (is (not (multigr8::client-data-ok-p client "webauthn.create" (hex "abcdef") "http://localhost:8090")))
+      (is (not (multigr8::client-data-ok-p client "webauthn.get" (hex "abcdee") "http://localhost:8090")))
+      (is (not (multigr8::client-data-ok-p client "webauthn.get" (hex "abcdef") "http://evil.example"))))))
+
+(test passkey-challenges-work-once
+  ;; A challenge is ours, and good once: a replayed answer finds it gone (multigr8-uss).
+  (let* ((challenge (multigr8::issue-challenge))
+         (client (multigr8::octets (format nil "{\"type\":\"webauthn.get\",\"challenge\":\"~A\"}"
+                                           (multigr8::base64-encode challenge :url t)))))
+    (is (equalp challenge (multigr8::take-challenge client)))
+    (is (null (multigr8::take-challenge client))))
+  (is (null (multigr8::take-challenge (multigr8::octets "{\"challenge\":\"AAAA\"}"))))
+  (is (null (multigr8::take-challenge (multigr8::octets "not json")))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

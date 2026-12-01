@@ -28,6 +28,7 @@
                (:file "notify")
                (:file "review")
                (:file "auth")
+               (:file "passkeys")
                (:file "health")
                (:file "server")
                (:file "main"))
