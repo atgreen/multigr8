@@ -113,8 +113,7 @@ async function startLogin(agent) {
   } catch (error) { toast(error.message, "error"); }
 }
 
-async function saveLogin(session) {
-  const agent = app.sessions.get(session)?.login;
+async function saveLogin(session, agent = app.sessions.get(session)?.login) {
   try {
     await api("POST", `/api/logins/${encodeURIComponent(agent)}/save`, {session});
     toast(`Saved ${agent}'s login: new sessions use it, and gr8s refreshes it for all of them`, "info",
@@ -250,9 +249,13 @@ function paletteItems() {
                                                  run: () => rewindSession(templateSource().from)}] : []),
     ...templates.map((t) => ({kind: "template", label: `New from template: ${t.name}`, detail: t.kind,
                               run: () => useTemplate(t)})),
-    ...(templateSource()?.kind === "session" && app.sessions.get(templateSource().from)?.login
-        ? [{kind: "do", label: "Save this session's login", detail: `for every ${app.sessions.get(templateSource().from).login} session`,
-            run: () => saveLogin(templateSource().from)}] : []),
+    // From a session started to log in, or any claude or codex session already logged in.
+    ...((() => {
+      const s = templateSource()?.kind === "session" && app.sessions.get(templateSource().from);
+      const agent = s && (s.login || (logins.some((l) => l.available && l.agent === s.agent) ? s.agent : null));
+      return agent ? [{kind: "do", label: "Save this session's login", detail: `for every ${agent} session`,
+                       run: () => saveLogin(s.name, agent)}] : [];
+    })()),
     ...logins.filter((l) => l.available).map((l) => ({kind: "do", label: `Log in to ${l.agent} once`,
                                                       detail: l.stored ? "replace the stored login" : "every session shares it",
                                                       run: () => startLogin(l.agent)})),
