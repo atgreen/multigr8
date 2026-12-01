@@ -1,6 +1,7 @@
 // What the tests that run without a cluster share: a GUI from source against
 // tests/fake-kube.mjs, and headless Chrome driven over the DevTools protocol.
 import {spawn} from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -30,7 +31,7 @@ export async function until(test, seconds, every = 250) {
 /** A fake API holding SESSIONS sessions (RUNNING of them running) and a GUI on it,
     with its hook port given to sessions as an install does. Resolves once the GUI
     lists every session. stop() ends both and removes their files. */
-export async function startGuiOnFake({sessions, running = sessions, missions = 0, nodes = null, repos = 17, env = {}}) {
+export async function startGuiOnFake({sessions, running = sessions, missions = 0, nodes = null, repos = 17, password = null, env = {}}) {
   const fake = await startFakeKube({sessions, running, missions, nodes, repos});
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "multigr8-test-"));
   const kubeconfig = path.join(work, "kubeconfig");
@@ -44,7 +45,9 @@ export async function startGuiOnFake({sessions, running = sessions, missions = 0
   const hookPort = await freePort();
   const gui = spawn(path.join(root, "scripts/lisp"),
     ["--eval", "(require :asdf)", "--eval", "(asdf:load-system :multigr8)", "--eval", "(multigr8:main)"],
-    {env: {...process.env, KUBECONFIG: kubeconfig, MULTIGR8_NO_LOGIN: "1", MULTIGR8_ADDRESS: "127.0.0.1",
+    {env: {...process.env, KUBECONFIG: kubeconfig, MULTIGR8_ADDRESS: "127.0.0.1",
+           // With a password, the GUI asks for it, as an install does.
+           ...(password ? {MULTIGR8_PASSWORD_HASH: passwordHash(password)} : {MULTIGR8_NO_LOGIN: "1"}),
            MULTIGR8_PORT: String(port), MULTIGR8_HOOK_PORT: String(hookPort), MULTIGR8_EGRESS: "none",
            // As an install has: sessions can reach the GUI, so it polls none of them.
            MULTIGR8_HOOK_URL: `http://127.0.0.1:${hookPort}`,
@@ -70,6 +73,7 @@ export async function startGuiOnFake({sessions, running = sessions, missions = 0
   }
   process.on("exit", () => it.stop());
   const loaded = await until(async () => {
+    if (password) return (await fetch(`${it.base}/healthz`)).ok;
     const response = await fetch(`${it.base}/api/sessions`);
     return response.ok && (await response.json()).length === sessions;
   }, 600);
@@ -113,4 +117,11 @@ export async function openChrome(work) {
     },
     close() { ws.close(); chrome.kill(); },
   };
+}
+
+/** PASSWORD as MULTIGR8_PASSWORD_HASH holds it (auth.lisp hash-password), cheaply. */
+export function passwordHash(password, iterations = 1000) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.pbkdf2Sync(password, salt, iterations, 32, "sha256");
+  return `pbkdf2-sha256$${iterations}$${salt.toString("base64url")}$${hash.toString("base64url")}`;
 }

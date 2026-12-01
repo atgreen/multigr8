@@ -33,7 +33,10 @@
 
 (defparameter +security-headers+
   '(("X-Content-Type-Options" . "nosniff")
-    ("Referrer-Policy" . "no-referrer")
+    ;; same-origin, not no-referrer: with no-referrer Chrome sends the login form's
+    ;; POST with Origin: null, which the origin check must refuse. Other sites still
+    ;; get no referrer.
+    ("Referrer-Policy" . "same-origin")
     ("X-Frame-Options" . "DENY")
     ;; Inline styles, not scripts: xterm's renderer writes its colours into a <style>
     ;; element, and without them the terminal's text takes the page's.
@@ -111,6 +114,8 @@ configured one, or names the host it was sent to."
          (password (or (cdr (assoc "password" form :test #'string=)) ""))
          (delay (login-delay (request-address request))))
     (unless (same-origin-p request)
+      (log-warn "login refused: Origin ~S isn't this GUI's (Host ~S)"
+                (request-header request "origin") (request-header request "host"))
       (return-from handle-login (respond request 403 :body "cross-origin login refused")))
     (when (plusp delay) (sleep delay))
     (if (check-password password (config-password-hash *config*))

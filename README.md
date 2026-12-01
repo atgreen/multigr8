@@ -181,6 +181,7 @@ node tests/lessons.mjs                               # a lesson kept from Send b
 node tests/search.mjs                                # search everywhere, among 100 sessions, from the palette
 node tests/fork.mjs                                  # fork a session onto a copy of its claim
 node tests/rewind.mjs                                # snapshots at each finished turn, and rewinding to one
+node tests/login.mjs                                 # password login in a real browser
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
