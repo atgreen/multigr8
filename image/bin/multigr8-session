@@ -47,10 +47,18 @@ else
   date -u +%Y-%m-%dT%H:%M:%SZ > "$state/started"
 fi
 
-# A development cluster's stock image has no agent: install Claude Code onto the
-# volume, in the agent's window so its progress shows.
-if [ -d "$state/toolkit" ] && [ "$agent" = claude ] && ! command -v claude >/dev/null 2>&1; then
-  command="curl -fsSL https://claude.ai/install.sh | bash && $command"
+# A development cluster's stock image has no agent: install it onto the volume,
+# in the agent's window so its progress shows. Codex comes from its GitHub
+# releases, a static binary for this machine (multigr8-r7z); a session fenced by
+# gr8s asks for those hosts like any other.
+if [ -d "$state/toolkit" ] && ! command -v "$agent" >/dev/null 2>&1; then
+  case $agent in
+    claude) command="curl -fsSL https://claude.ai/install.sh | bash && $command" ;;
+    codex)
+      codex_release="https://github.com/openai/codex/releases/latest/download/codex-$(uname -m)-unknown-linux-musl.tar.gz"
+      command="mkdir -p '$home/.local/bin' && curl -fsSL '$codex_release' | tar -xzf - -C '$home/.local/bin' \
+&& mv '$home/.local/bin/codex-$(uname -m)-unknown-linux-musl' '$home/.local/bin/codex' && $command" ;;
+  esac
 fi
 
 cd "$workdir"
