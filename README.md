@@ -63,6 +63,14 @@ Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
 address you will open, and expose the GUI on a private network only; see
 `deploy/gateway.yaml.example`. It hands out terminals.
 
+**Projects.** The first session on a repository makes its project (*New project…*
+in the palette makes one without). Each project owns a namespace, `mg8-NAME`, with
+Pod Security `restricted`, a quota and a NetworkPolicy keeping it to itself and the
+sessions, and a ServiceAccount, `agent`, bound to the ClusterRole
+`multigr8-project-agent`: workloads, no RBAC, no reading Secrets. Sessions stay in
+the sessions' namespace. *Archive* stops a project's sessions and scales its
+workloads to zero; *Delete* lists what is in the namespace, then removes it.
+
 **Log in once.** With gr8s egress, choose *Log in to claude once* (or codex) in the
 palette: a session starts in which you log the agent in as usual, then *Save this
 session's login*. The tokens go to the Secret `multigr8-login-AGENT`, which gr8s
@@ -199,6 +207,7 @@ node tests/webpush.mjs                               # Web Push: VAPID-signed, R
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 copied in by an init container
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
+node tests/projects.mjs                              # the first session on a repo makes its project and namespace; archive, delete; 100 sessions, 17 projects
 node tests/credentials.mjs                           # set a GitHub token in the browser once; it never comes back; sessions get a stand-in
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```

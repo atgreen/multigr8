@@ -232,6 +232,36 @@ async function showPasskeys() {
     [el("button", {class: "primary", onclick: addPasskey}, "Add a passkey")]);
 }
 
+// Projects (multigr8-kdw.1): each owns a namespace its sessions' agents act in.
+let projectList = [];
+const loadProjects = () => api("GET", "/api/projects").then((list) => { projectList = list; }).catch(() => {});
+
+async function newProject() {
+  const name = prompt("New project: a name of lowercase letters, digits and dashes");
+  if (!name) return;
+  try {
+    await api("POST", "/api/projects", {name: name.trim(), title: name.trim()});
+    toast(`Made project ${name}: its namespace is mg8-${name}`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function archiveProject(p, archived) {
+  try {
+    await api("POST", `/api/projects/${encodeURIComponent(p.name)}/archive`, {archived});
+    toast(archived ? `Archived ${p.name}: its sessions stop and its workloads scale to zero` : `${p.name} is active again`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function deleteProject(p) {
+  let contents;
+  try { contents = await api("GET", `/api/projects/${encodeURIComponent(p.name)}/contents`); } catch (error) { toast(error.message, "error"); return; }
+  const lines = contents.objects.map((o) => `${o.kind}: ${o.names.join(", ")}`);
+  if (contents.sessions.length) lines.push(`Sessions (kept, but without the namespace): ${contents.sessions.join(", ")}`);
+  if (!confirm(`Delete project ${p.name} and its namespace ${contents.namespace}?\n\n${lines.join("\n") || "It holds nothing."}`)) return;
+  try { await api("DELETE", `/api/projects/${encodeURIComponent(p.name)}`); toast(`Deleting ${p.name} and ${contents.namespace}`); }
+  catch (error) { toast(error.message, "error"); }
+}
+
 // Credentials (multigr8-k2a): set a token once; it goes into the credentials Secret
 // and never comes back to the browser. Sessions get stand-ins for it.
 async function showCredentials() {
@@ -300,6 +330,11 @@ function paletteItems() {
                                                       detail: l.stored ? "replace the stored login" : "every session shares it",
                                                       run: () => startLogin(l.agent)})),
     ...logins.filter((l) => l.stored).map((l) => ({kind: "do", label: `Forget ${l.agent}'s stored login`, run: () => forgetLogin(l.agent)})),
+    {kind: "do", label: "New project…", detail: "a namespace of its own for its sessions' agents", run: newProject},
+    ...projectList.filter((p) => !p.deleting).flatMap((p) => [
+      {kind: "do", label: `${p.archived ? "Unarchive" : "Archive"} project ${p.name}`, detail: p.namespace,
+       run: () => archiveProject(p, !p.archived)},
+      {kind: "do", label: `Delete project ${p.name}…`, detail: `and its namespace ${p.namespace}`, run: () => deleteProject(p)}]),
     {kind: "do", label: "New session", run: openNewDialog},
     {kind: "do", label: "New mission", run: openMissionDialog},
     {kind: "go", label: "Inbox", run: () => select({kind: "inbox"})},
@@ -384,7 +419,7 @@ function openPalette() {
   palette.found = null;
   palette.items = paletteItems();
   // Templates live in the cluster; the list fills in when they arrive.
-  Promise.all([loadTemplates(), loadLogins()]).then(() => {
+  Promise.all([loadTemplates(), loadLogins(), loadProjects()]).then(() => {
     if (!$("#palette").open) return;
     palette.items = paletteItems();
     renderPalette();

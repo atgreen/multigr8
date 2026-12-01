@@ -34,9 +34,12 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   let missionsRoute = missionsInstalled;
   const flowWatchers = new Set();
   const store = {pods: new Map(), persistentvolumeclaims: new Map(), missions: new Map(), configmaps: new Map(), events: new Map(),
-                 secrets: new Map(), gr8runs: new Map()};
+                 secrets: new Map(), gr8runs: new Map(), projects: new Map()};
   const watchers = {pods: new Set(), persistentvolumeclaims: new Set(), missions: new Set(), configmaps: new Set(), events: new Set(),
-                    secrets: new Set(), gr8runs: new Set()};
+                    secrets: new Set(), gr8runs: new Set(), projects: new Set()};
+  // Everything else a test's GUI writes (a project's namespace and what it holds), by
+  // path: enough to read back what was made.
+  const other = new Map();
   const stats = {};
   const count = (kind) => { stats[kind] = (stats[kind] || 0) + 1; };
 
@@ -123,6 +126,54 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     run.status = {built: [], ...(credentials.length ? {credentials} : {}), ...(refused.length ? {refused} : {})};
   }
 
+  function serveOther(request, response, url) {
+    const path = url.pathname.replace(/\/$/, "");
+    // Only what a project makes, outside the fake's own namespace, and never a watch:
+    // a resource the fake doesn't serve there (AgentSessions) must stay not found.
+    if (url.searchParams.get("watch") === "true" || path.includes(`/namespaces/${namespace}/`) ||
+        !/\/namespaces\//.test(path)) {
+      count(`other ${request.method}`);
+      return notFound(response);
+    }
+    const collection = path.replace(/\/[^/]+$/, "");
+    count(`${request.method} ${/\/namespaces\/[^/]+$/.test(path) ? "/api/v1/namespaces" : path.replace(/\/namespaces\/[^/]+\//, "/namespaces/NS/").replace(/\/[^/]+$/, "")}`);
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const children = (prefix) => [...other.entries()].filter(([key]) => key.startsWith(prefix + "/") && !key.slice(prefix.length + 1).includes("/"));
+      if (request.method === "GET") {
+        if (other.has(path)) return send(response, 200, other.get(path));
+        const items = children(path);
+        return items.length || /s$/.test(path) ? send(response, 200, {kind: "List", items: items.map(([, v]) => v)}) : notFound(response);
+      }
+      if (request.method === "POST") {
+        const object = JSON.parse(body || "{}");
+        const key = `${path}/${object.metadata?.name}`;
+        if (other.has(key)) return send(response, 409, {kind: "Status", reason: "AlreadyExists", code: 409});
+        other.set(key, object);
+        return send(response, 201, object);
+      }
+      if (request.method === "PATCH") {
+        const patch = JSON.parse(body || "{}");
+        if (!other.has(path)) {
+          if (!/apply-patch/.test(request.headers["content-type"] || "")) return notFound(response);
+          other.set(path, patch);
+        } else merge(other.get(path), patch);
+        return send(response, 200, other.get(path));
+      }
+      if (request.method === "DELETE") {
+        if (!other.has(path)) return notFound(response);
+        const gone = other.get(path);
+        other.delete(path);
+        // A namespace takes what is in it.
+        const namespace = /^\/api\/v1\/namespaces\/([^/]+)$/.exec(path)?.[1];
+        if (namespace) for (const key of [...other.keys()]) if (key.includes(`/namespaces/${namespace}/`)) other.delete(key);
+        return send(response, 200, gone);
+      }
+      notFound(response);
+    });
+  }
+
   const labelsMatch = (object, selector) => !selector || selector.split(",").every((term) => {
     const [key, value] = term.split("=");
     return object.metadata.labels?.[key] === value;
@@ -177,17 +228,19 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     }
     if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "missions") {
       parts = ["api", "v1", ...parts.slice(3)];
+    } else if (parts[0] === "apis" && parts[1] === "multigr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "projects") {
+      parts = ["api", "v1", ...parts.slice(3)];
     } else if (parts[0] === "apis" && parts[1] === "gr8.gr8s.io" && parts[2] === "v1alpha1" && parts[5] === "gr8runs") {
       parts = ["api", "v1", ...parts.slice(3)];
-    } else if (parts[5] === "missions" || parts[5] === "gr8runs") {
+    } else if (parts[5] === "missions" || parts[5] === "gr8runs" || parts[5] === "projects") {
       parts = [];
     }
     const core = parts[0] === "api" && parts[1] === "v1" && parts[2] === "namespaces" && parts[3] === namespace;
     const resource = core && parts[4];
-    if (!store[resource]) { count(`other ${request.method}`); return notFound(response); }
+    if (!store[resource]) return serveOther(request, response, url);
     const name = parts[5];
     // A Mission's status is patched like the Mission itself.
-    if (parts[6] && !(resource === "missions" && parts[6] === "status")) {
+    if (parts[6] && !((resource === "missions" || resource === "projects") && parts[6] === "status")) {
       count(`${resource}/${parts[6]}`);
       return notFound(response);
     }
@@ -241,7 +294,15 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         }
         if (!existing) return notFound(response);
         merge(existing, patch);
+        // As a real API server counts them: a change to spec, not to status or metadata.
+        if (patch.spec && parts[6] !== "status") existing.metadata.generation = (existing.metadata.generation || 1) + 1;
         if (resource === "gr8runs") reconcileGr8Run(existing);
+        // A finalized object being deleted goes once its last finalizer does.
+        if (existing.metadata.deletionTimestamp && !(existing.metadata.finalizers || []).length) {
+          store[resource].delete(name);
+          emit(resource, "DELETED", existing);
+          return send(response, 200, existing);
+        }
         put(resource, existing, "MODIFIED");
         return send(response, 200, existing);
       }
@@ -253,6 +314,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         if (store[resource].has(objectName)) return send(response, 409, {kind: "Status", reason: "AlreadyExists", code: 409});
         object.metadata = meta(objectName, object.metadata);
         object.metadata.name = objectName;
+        object.metadata.generation = 1;
         if (resource === "pods") {
           object.status = pod(objectName).status;
           // A fork's copier finishes at once.
@@ -275,6 +337,11 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       if (request.method === "DELETE") {
         count(`delete ${resource}`);
         if (!existing) return notFound(response);
+        if ((existing.metadata.finalizers || []).length) {
+          existing.metadata.deletionTimestamp = new Date().toISOString();
+          put(resource, existing, "MODIFIED");
+          return send(response, 200, existing);
+        }
         store[resource].delete(name);
         emit(resource, "DELETED", existing);
         return send(response, 200, existing);
@@ -321,6 +388,9 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         stats: () => ({...stats}),
         execs: () => [...execs],
         installMissions: () => { missionsRoute = true; },
+        // What the GUI made outside the stores, by path (a project's namespace and its objects).
+        other: (path) => other.get(path),
+        otherPaths: () => [...other.keys()],
         // A Secret in the fake namespace, its DATA as strings.
         secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),
           data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString("base64")]))}),

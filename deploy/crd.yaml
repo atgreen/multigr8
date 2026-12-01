@@ -116,3 +116,52 @@ spec:
                   description: Sessions by state
                 sessions: {type: integer}
                 observedGeneration: {type: integer}
+---
+# A project (docs/prd.md, Phase 11): a repository, or work without one, owning a
+# namespace (mg8-NAME) its sessions' agents act in as its ServiceAccount. The GUI
+# makes one with the first session on a repository, reconciles its namespace, and
+# takes the namespace when it goes.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: projects.multigr8.gr8s.io
+spec:
+  group: multigr8.gr8s.io
+  scope: Namespaced
+  names:
+    kind: Project
+    listKind: ProjectList
+    plural: projects
+    singular: project
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Repo, type: string, jsonPath: .spec.repo}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                title: {type: string, maxLength: 200}
+                repo: {type: string, pattern: "^(https://.*)?$"}
+                agent: {type: string, description: "The default agent of its sessions"}
+                size: {type: string, description: "The default size of its sessions"}
+                image: {type: string, description: "The default image of its sessions"}
+                hosts:
+                  type: array
+                  items: {type: string}
+                archived: {type: boolean, description: "Its sessions stopped and its namespace's workloads scaled to zero"}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                phase: {type: string}
+                namespace: {type: string}

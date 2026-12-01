@@ -24,6 +24,7 @@
                (:file "capacity")
                (:file "agentsessions")
                (:file "missions")
+               (:file "projects")
                (:file "templates")
                (:file "logins")
                (:file "lessons")

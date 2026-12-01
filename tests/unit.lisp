@@ -482,6 +482,56 @@
     (is (multigr8::jget (find "anthropic-api-key" (coerce listed 'list) :key (lambda (c) (multigr8::jget c "key")) :test #'equal)
                         "ignored"))))
 
+;;; Projects (multigr8-kdw.1): each owns a namespace its sessions' agents act in.
+
+(test project-names
+  (is (equal "atgreen-cl-tuition" (multigr8::project-name-for-repo "https://github.com/atgreen/cl-tuition")))
+  (is (equal "atgreen-cl-tuition" (multigr8::project-name-for-repo "https://github.com/atgreen/cl-tuition.git")))
+  (is (null (multigr8::project-name-for-repo "")))
+  (is (equal "mg8-atgreen-cl-tuition" (multigr8::project-namespace "atgreen-cl-tuition")))
+  ;; A namespace name is at most 63 characters: a long project keeps a unique one.
+  (let* ((long (make-string 70 :initial-element #\a))
+         (namespace (multigr8::project-namespace long)))
+    (is (<= (length namespace) 63))
+    (is (string/= namespace (multigr8::project-namespace (concatenate 'string long "b")))))
+  (signals multigr8::bad-request (multigr8::validate-project-name "Not Valid"))
+  (is (multigr8::validate-project-name "notes")))
+
+(test project-objects
+  (with-config ()
+    (let* ((objects (multigr8::project-objects
+                     (multigr8::obj "metadata" (multigr8::obj "name" "notes" "uid" "u-9")
+                                    "spec" (multigr8::obj "repo" ""))))
+           (kinds (mapcar (lambda (o) (multigr8::jget (second o) "kind")) objects)))
+      (is (equal '("Namespace" "ServiceAccount" "RoleBinding" "ResourceQuota" "NetworkPolicy") kinds))
+      (destructuring-bind ((ns-path namespace) (sa-path sa) (rb-path binding) (q-path quota) (np-path policy)) objects
+        (declare (ignore sa-path q-path np-path))
+        (is (equal "/api/v1/namespaces/mg8-notes" ns-path))
+        (is (equal "restricted" (multigr8::jget namespace "metadata" "labels" "pod-security.kubernetes.io/enforce")))
+        (is (equal "notes" (multigr8::jget namespace "metadata" "labels" "multigr8.gr8s.io/project")))
+        (is (equal "agent" (multigr8::jget sa "metadata" "name")))
+        (is (equal "mg8-notes" (multigr8::jget sa "metadata" "namespace")))
+        ;; The ServiceAccount's token is never mounted anywhere by default.
+        (is (eq nil (multigr8::jget sa "automountServiceAccountToken")))
+        (is (search "/namespaces/mg8-notes/rolebindings/agent" rb-path))
+        (is (equal "ClusterRole" (multigr8::jget binding "roleRef" "kind")))
+        (is (equal "multigr8-project-agent" (multigr8::jget binding "roleRef" "name")))
+        (is (equal "agent" (multigr8::jget binding "subjects" 0 "name")))
+        (is (multigr8::jget quota "spec" "hard" "pods"))
+        ;; Only its own namespace and the sessions' reach its workloads; they reach
+        ;; each other and DNS.
+        (is (equal '("Ingress" "Egress") (coerce (multigr8::jget policy "spec" "policyTypes") 'list)))))))
+
+(test project-crd-declares-the-spec
+  (let* ((text (alexandria:read-file-into-string (asdf:system-relative-pathname "multigr8" "deploy/crd.yaml")))
+         (crd (subseq text (search "kind: Project" text)))
+         (spec (multigr8::jget (multigr8::project-object "notes" (multigr8::obj "title" "Notes" "repo" "https://github.com/a/b"
+                                                                                 "agent" "claude" "size" "large" "image" "img"
+                                                                                 "hosts" #("x.example") "archived" t))
+                               "spec")))
+    (dolist (key (alexandria:hash-table-keys spec))
+      (is (search (format nil "~%                ~A:" key) crd) "the CRD declares spec.~A" key))))
+
 (test refuse-label
   ;; As gr8 makes it: the first 16 hex digits of the lowercased host's SHA-256.
   (is (string= "gr8s.io/refuse-a4aa2ac280bb8d1a" (multigr8::refuse-label "PyPI.org"))))

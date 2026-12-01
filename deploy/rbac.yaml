@@ -60,6 +60,13 @@ rules:
   - apiGroups: ["multigr8.gr8s.io"]
     resources: ["missions/status"]
     verbs: ["get", "patch", "update"]
+  # Projects (multigr8-kdw.1), each owning a namespace.
+  - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["projects"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["multigr8.gr8s.io"]
+    resources: ["projects/status"]
+    verbs: ["get", "patch"]
   - apiGroups: ["multigr8.gr8s.io"]
     resources: ["agentsessions/status"]
     verbs: ["get", "patch", "update"]
@@ -129,3 +136,77 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: multigr8-capacity
+---
+# What a project's agents may do in its namespace, mg8-NAME (multigr8-kdw.1): its
+# ServiceAccount, agent, is bound to this there. Namespace-admin for workloads, less
+# RBAC (no granting itself more) and less reading Secrets (it may make and remove
+# them, so a workload can use one, but not read the ones it didn't make). No
+# NetworkPolicies: the GUI's keeps the namespace to itself and the sessions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multigr8-project-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "pods/exec", "pods/portforward", "services", "endpoints",
+                "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+---
+# The GUI makes each project's namespace and what it holds of the GUI's: the
+# namespace, the ServiceAccount, a RoleBinding to multigr8-project-agent (bind, so
+# it needn't hold those rights itself), a quota and a NetworkPolicy; it scales the
+# namespace's workloads to archive it, lists what it holds before deleting it, and
+# deletes it. These are cluster-wide grants: an admission policy holding them to
+# namespaces labelled multigr8.gr8s.io/project is multigr8-kdw.11.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multigr8-projects
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts", "resourcequotas"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["multigr8-project-agent"]
+    verbs: ["bind"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["list", "patch"]
+  - apiGroups: ["", "batch"]
+    resources: ["pods", "services", "persistentvolumeclaims", "jobs"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: multigr8-projects
+subjects:
+  - kind: ServiceAccount
+    name: multigr8
+    namespace: multigr8
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: multigr8-projects

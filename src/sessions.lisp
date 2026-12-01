@@ -213,6 +213,7 @@ storage, and different for every session."
        (note "mission") (or (jget spec "mission") "")
        (note "tags") (to-json (coerce (jlist spec "tags") 'vector))
        (note "login") (or (jget spec "login") "")
+       (note "project") (or (jget spec "project") "")
        (note "created") (iso-time)
        (note "desired") (or (jget spec "desired") "running")))
 
@@ -236,6 +237,7 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
          "size" (a "size") "startAt" (a "start-at") "agentSession" (a "agent-session")
          "mission" (a "mission") "tags" (or (ignore-errors (parse-json (a "tags"))) #())
          "login" (a "login")
+         "project" (a "project")
          "created" (a "created") "desired" (a "desired"))))
 
 (defun build-claim (name spec &key owner)
@@ -435,6 +437,11 @@ queued, so the queue looks within a second (RUN-QUEUE).")
   "Make a session from SPEC; its name. It waits in the queue when it should start
 later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped."
   (validate-spec spec)
+  ;; Its repository's project, made with its first session (multigr8-kdw.1).
+  (let ((project (ensure-project-for-repo (jget spec "repo"))))
+    (when (and project (zerop (length (or (jget spec "project") ""))))
+      (setf spec (alexandria:copy-hash-table spec)
+            (gethash "project" spec) project)))
   (let* ((name (or name (session-name-for spec)))
          (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p (jget spec "mission")))
                                 (not (take-room spec)))))

@@ -602,6 +602,7 @@ the exit status multigr8-session set. NIL for what isn't there."
 
 (defun housekeeping ()
   (run-queue)
+  (ignore-errors (adopt-sessions-into-projects))
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
@@ -795,6 +796,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
       (spawn "watch flows" #'watch-flows))
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "watch missions" #'watch-missions)
+    (spawn "watch projects" #'watch-projects)
     (spawn "mission counts" #'report-missions-loop)
     ;; Each second: live lines held back, and states the clock changes (silence,
     ;; stuck) as soon as they do.

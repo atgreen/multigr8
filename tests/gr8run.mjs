@@ -44,7 +44,7 @@ check(JSON.stringify(refs) === JSON.stringify([`${name}-claude-oauth-token`, `${
 check(!JSON.stringify(run).includes("REAL"), "the Gr8Run holds no token");
 check(it.warnings.some((w) => w.includes("anthropic-api-key") && w.includes("subscriptions only")),
       "an API key gets no stand-in, and the log says why");
-check(it.fake.stats()["other PATCH"] === undefined && it.fake.stats()["other POST"] === undefined,
+check(!Object.keys(it.fake.stats()).some((k) => /clusternetworkpolicies|securityprofiles/.test(k)),
       "the GUI writes no ClusterNetworkPolicy or SecurityProfile");
 
 const pod = await get(api(`pods/${name}`));
