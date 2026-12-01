@@ -1,0 +1,185 @@
+// A fake Kubernetes API for load tests: the calls the GUI makes, served from
+// memory, for many sessions at once. No cluster, no Pods.
+//
+//   node tests/fake-kube.mjs [--sessions N] [--running R] [--port P]
+//
+// It holds N session claims, R of them running with a Running Pod, and serves
+// list and watch for Pods and claims, GET, POST, PATCH and DELETE of each, and
+// 404 for anything else (so the AgentSession controller turns itself off, and
+// exec fails as it would on a lost Pod). GET /fake/stats counts requests by
+// kind, so a test can check what the GUI asks for at steady state.
+import http from "node:http";
+
+export const SELECTOR_LABEL = "app.kubernetes.io/managed-by";
+const NOTE = "multigr8.gr8s.io/";
+
+export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake"} = {}) {
+  let version = 1;
+  const store = {pods: new Map(), persistentvolumeclaims: new Map()};
+  const watchers = {pods: new Set(), persistentvolumeclaims: new Set()};
+  const stats = {};
+  const count = (kind) => { stats[kind] = (stats[kind] || 0) + 1; };
+
+  const meta = (name, extra = {}) => ({
+    name, namespace, uid: `uid-${name}`, resourceVersion: String(version++),
+    creationTimestamp: new Date().toISOString(), ...extra,
+  });
+
+  // Every tenth session runs bash, an agent without hooks, as the GUI's
+  // silence fallback is for.
+  const agentOf = (i) => (i % 10 === 9 ? "bash" : "claude");
+
+  function claim(name, i, desired) {
+    const agent = agentOf(i);
+    return {
+      apiVersion: "v1", kind: "PersistentVolumeClaim",
+      metadata: meta(name, {
+        labels: {[SELECTOR_LABEL]: "multigr8", [NOTE + "session"]: name, [NOTE + "agent"]: agent},
+        annotations: {
+          [NOTE + "agent"]: agent, [NOTE + "title"]: `Load ${i}`,
+          [NOTE + "repo"]: `https://github.com/example/repo-${i % 17}`,
+          [NOTE + "branch"]: `multigr8/load-${i}`, [NOTE + "desired"]: desired,
+          [NOTE + "created"]: new Date(Date.now() - i * 1000).toISOString(),
+        },
+      }),
+      spec: {accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}},
+      status: {phase: "Bound"},
+    };
+  }
+
+  function pod(name) {
+    return {
+      apiVersion: "v1", kind: "Pod",
+      metadata: meta(name, {labels: {[SELECTOR_LABEL]: "multigr8", [NOTE + "session"]: name}, annotations: {}}),
+      spec: {nodeName: "fake-node", containers: [{name: "agent", image: "fake"}]},
+      status: {phase: "Running", containerStatuses: [{name: "agent", ready: true, state: {running: {}}}]},
+    };
+  }
+
+  function emit(resource, type, object) {
+    const line = JSON.stringify({type, object}) + "\n";
+    for (const response of watchers[resource]) response.write(line);
+  }
+
+  function put(resource, object, type) {
+    object.metadata.resourceVersion = String(version++);
+    store[resource].set(object.metadata.name, object);
+    emit(resource, type, object);
+  }
+
+  for (let i = 0; i < sessions; i++) {
+    const name = `s-load-${String(i).padStart(4, "0")}`;
+    const isRunning = i < running;
+    store.persistentvolumeclaims.set(name, claim(name, i, isRunning ? "running" : "stopped"));
+    if (isRunning) store.pods.set(name, pod(name));
+  }
+
+  function merge(target, patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete target[key];
+      else if (typeof value === "object" && !Array.isArray(value) && typeof target[key] === "object" && target[key])
+        merge(target[key], value);
+      else target[key] = value;
+    }
+  }
+
+  function send(response, status, body) {
+    response.writeHead(status, {"Content-Type": "application/json"});
+    response.end(JSON.stringify(body));
+  }
+
+  const notFound = (response) => send(response, 404, {kind: "Status", reason: "NotFound", code: 404, message: "not found"});
+
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url, "http://fake");
+    if (url.pathname === "/fake/stats") return send(response, 200, {...stats});
+    const parts = url.pathname.split("/").filter(Boolean);
+    // /api/v1/namespaces/NS/RESOURCE[/NAME[/SUBRESOURCE]]
+    const core = parts[0] === "api" && parts[1] === "v1" && parts[2] === "namespaces" && parts[3] === namespace;
+    const resource = core && parts[4];
+    if (!store[resource]) { count(`other ${request.method}`); return notFound(response); }
+    const name = parts[5];
+    if (parts[6]) { count(`${resource}/${parts[6]}`); return notFound(response); }
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      if (request.method === "GET" && !name && url.searchParams.get("watch") === "true") {
+        count(`watch ${resource}`);
+        response.writeHead(200, {"Content-Type": "application/json"});
+        response.flushHeaders();
+        watchers[resource].add(response);
+        const timeout = Number(url.searchParams.get("timeoutSeconds") || 300);
+        const timer = setTimeout(() => response.end(), timeout * 1000);
+        request.on("close", () => { clearTimeout(timer); watchers[resource].delete(response); });
+        return;
+      }
+      if (request.method === "GET" && !name) {
+        count(`list ${resource}`);
+        return send(response, 200, {kind: "List", apiVersion: "v1", metadata: {resourceVersion: String(version)},
+                                    items: [...store[resource].values()]});
+      }
+      const existing = name && store[resource].get(name);
+      if (request.method === "GET") {
+        count(`get ${resource}`);
+        return existing ? send(response, 200, existing) : notFound(response);
+      }
+      if (request.method === "PATCH") {
+        count(`patch ${resource}`);
+        if (!existing) return notFound(response);
+        merge(existing, JSON.parse(body || "{}"));
+        put(resource, existing, "MODIFIED");
+        return send(response, 200, existing);
+      }
+      if (request.method === "POST") {
+        count(`create ${resource}`);
+        const object = JSON.parse(body);
+        const objectName = object.metadata.name ||
+          (object.metadata.generateName || "x-") + Math.random().toString(36).slice(2, 7);
+        if (store[resource].has(objectName)) return send(response, 409, {kind: "Status", reason: "AlreadyExists", code: 409});
+        object.metadata = meta(objectName, object.metadata);
+        object.metadata.name = objectName;
+        if (resource === "pods") object.status = pod(objectName).status;
+        put(resource, object, "ADDED");
+        return send(response, 201, object);
+      }
+      if (request.method === "DELETE") {
+        count(`delete ${resource}`);
+        if (!existing) return notFound(response);
+        store[resource].delete(name);
+        emit(resource, "DELETED", existing);
+        return send(response, 200, existing);
+      }
+      count(`other ${request.method}`);
+      notFound(response);
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(port, "127.0.0.1", () => {
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}`,
+        namespace,
+        stats: () => ({...stats}),
+        // The running sessions, with their agents.
+        running: () => [...store.pods.keys()].map((name) => ({
+          name, agent: store.persistentvolumeclaims.get(name)?.metadata.annotations[NOTE + "agent"],
+        })),
+        close: () => {
+          for (const set of Object.values(watchers)) for (const r of set) r.end();
+          server.closeAllConnections?.();
+          server.close();
+        },
+      });
+    });
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const arg = (flag, fallback) => {
+    const i = process.argv.indexOf(flag);
+    return i > 0 ? Number(process.argv[i + 1]) : fallback;
+  };
+  const fake = await startFakeKube({sessions: arg("--sessions", 100), running: arg("--running", undefined),
+                                    port: arg("--port", 0)});
+  console.log(`fake Kubernetes API on ${fake.url}, namespace ${fake.namespace}`);
+}

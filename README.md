@@ -137,6 +137,13 @@ node tests/e2e-notify.mjs      # with MULTIGR8_NOTIFY_URL=http://127.0.0.1:9999/
 node tests/e2e-queue.mjs       # with MULTIGR8_MAX_RUNNING=2 and a "pinned" size
 ```
 
+With no cluster at all, a load test checks the PRD's scale targets against a
+fake API (`docs/prd.md`):
+
+```sh
+node tests/scale.mjs --sessions 1000 --running 100   # PASS or FAIL per target
+```
+
 The development toolkit runs this machine's tmux through the image's loader,
 so the session image (fedora-toolbox) must have a glibc at least as new.
 
