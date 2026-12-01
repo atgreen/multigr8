@@ -482,11 +482,10 @@ queued, so the queue looks within a second (RUN-QUEUE).")
   "Make a session from SPEC; its name. It waits in the queue when it should start
 later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped."
   (validate-spec spec)
-  ;; Its repository's project, made with its first session (multigr8-kdw.1).
-  (let ((project (ensure-project-for-repo (jget spec "repo"))))
-    (when (and project (zerop (length (or (jget spec "project") ""))))
+  (let ((project (spec-project spec)))
+    (unless (equal project (or (jget spec "project") ""))
       (setf spec (alexandria:copy-hash-table spec)
-            (gethash "project" spec) project)))
+            (gethash "project" spec) (or project ""))))
   (let* ((name (or name (session-name-for spec)))
          (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p (jget spec "mission")))
                                 (not (take-room spec)))))

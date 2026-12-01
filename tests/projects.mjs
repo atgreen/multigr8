@@ -79,6 +79,22 @@ check((await evaluate(`[...document.querySelectorAll('[data-kind="project"]')].s
       "and counts a project's sessions");
 check(labels.includes("Archive project atgreen-cl-tuition"), "and Archive for each project");
 
+// New session: a session works in the project chosen, with no repository too.
+await evaluate(`select({kind: "project", key: "empty-one"}); true`);
+await evaluate(`openNewDialog(); true`);
+check(await evaluate(`$("#project-select").value`) === "empty-one", "New session preselects the project in view");
+check(await evaluate(`[...$("#project-select").options].some((o) => o.textContent === "Empty one (empty-one)")`),
+      "and lists projects by title");
+await evaluate(`$("#agent-select").value = "bash"; $("#new-form").requestSubmit($("#create-button")); true`);
+check(await until(async () => [...(await (await fetch(`${it.base}/api/sessions`)).json())]
+                    .some((s) => s.projectName === "empty-one"), 15),
+      "the session made is in that project");
+check(await until(async () => (await evaluate(`[...document.querySelectorAll('[data-kind="project"]')].map((e) => e.textContent).join("|")`)).includes("Empty one1"), 10),
+      "and counted there");
+const refused = await fetch(`${it.base}/api/sessions`, {method: "POST", headers: {Origin: it.base, "Content-Type": "application/json"},
+  body: JSON.stringify({agent: "bash", repo: "", title: "x", project: "no-such"})});
+check(refused.status === 400, `a project that isn't there is refused (${refused.status})`);
+
 it.stop();
 
 // At scale: a hundred sessions over 17 repositories make 17 projects, once, and the GUI

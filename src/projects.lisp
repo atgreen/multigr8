@@ -273,6 +273,22 @@ change of the GUI's own (its finalizer, its status) isn't one to act on again."
         (error (e) (log-warn "project ~A: ~A" name e))))
     name))
 
+(defun spec-project (spec)
+  "The project a new session from SPEC goes in: the one it names, which must be there
+and open, else its repository's, made with its first session (multigr8-kdw.1); NIL
+for none."
+  (let ((named (or (jget spec "project") "")))
+    (cond ((plusp (length named))
+           (unless *projects-off*
+             (let ((object (with-state (gethash named *projects*))))
+               (cond ((null object) (bad-request "no project ~A" named))
+                     ((jget object "metadata" "deletionTimestamp")
+                      (bad-request "project ~A is being deleted" named))
+                     ((jget object "spec" "archived")
+                      (bad-request "project ~A is archived: unarchive it to start sessions in it" named)))))
+           named)
+          (t (ensure-project-for-repo (jget spec "repo"))))))
+
 (defun set-project-archived (name archived)
   (unless (with-state (gethash name *projects*)) (bad-request "no project ~A" name))
   (kube-merge-patch (projects-path name) (obj "spec" (obj "archived" (if archived t :null))))

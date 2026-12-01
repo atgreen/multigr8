@@ -1712,8 +1712,27 @@ async function showNetwork(name) {
 function openNewDialog() {
   $("#new-error").textContent = "";
   $("#new-form").reset();
+  fillProjectSelect();
   $("#new-dialog").showModal();
   updateHostsHelp();
+}
+
+// Projects (multigr8-kdw.1): a session works in the one chosen, else its repository's.
+function fillProjectSelect() {
+  const open = [...app.projects.values()].filter((p) => !p.archived && !p.deleting)
+    .sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
+  $("#project-select").replaceChildren(
+    el("option", {value: ""}, "The repository's, if any"),
+    ...open.map((p) => el("option", {value: p.name}, p.title && p.title !== p.name ? `${p.title} (${p.name})` : p.name)));
+  const viewing = app.selection.kind === "project" ? app.selection.key : "";
+  $("#project-select").value = open.some((p) => p.name === viewing) ? viewing : "";
+  fillRepoFromProject();
+}
+
+function fillRepoFromProject() {
+  const project = app.projects.get($("#project-select").value);
+  const repo = $("#new-form").elements.repo;
+  if (project?.repo && !repo.value) repo.value = project.repo;
 }
 
 function updateHostsHelp() {
@@ -1933,6 +1952,7 @@ async function main() {
     button.addEventListener("click", () => setLayout(Number(button.dataset.layout)));
   }
   $("#new-session").addEventListener("click", openNewDialog);
+  $("#project-select").addEventListener("change", fillRepoFromProject);
   $("#new-form").addEventListener("submit", (event) => {
     if (event.submitter?.value === "create") { event.preventDefault(); createSession(event.target); }
   });

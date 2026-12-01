@@ -1485,3 +1485,19 @@
     (dotimes (i 10) (multigr8::new-flow-line-p (format nil "line ~D" i)))
     (is (<= (hash-table-count multigr8::*seen-flows*) 6) "remembers a bounded number")
     (is (not (multigr8::new-flow-line-p "line 9")) "the newest are remembered")))
+
+;; A session goes in the project it names, which must be there and open, else its
+;; repository's (multigr8-kdw.1).
+(test sessions-go-in-the-project-they-name
+  (let ((multigr8::*projects* (make-hash-table :test 'equal))
+        (multigr8::*projects-off* nil))
+    (setf (gethash "libffi" multigr8::*projects*) (multigr8::parse-json "{\"metadata\": {\"name\": \"libffi\"}, \"spec\": {}}")
+          (gethash "old" multigr8::*projects*) (multigr8::parse-json "{\"metadata\": {\"name\": \"old\"}, \"spec\": {\"archived\": true}}")
+          (gethash "going" multigr8::*projects*) (multigr8::parse-json "{\"metadata\": {\"name\": \"going\", \"deletionTimestamp\": \"2026-12-01T00:00:00Z\"}, \"spec\": {}}"))
+    (flet ((project (json) (multigr8::spec-project (multigr8::parse-json json))))
+      (is (equal "libffi" (project "{\"project\": \"libffi\", \"repo\": \"https://github.com/libffi/libffi\"}"))
+          "the named project wins over the repository's")
+      (signals multigr8::bad-request (project "{\"project\": \"nope\"}"))
+      (signals multigr8::bad-request (project "{\"project\": \"old\"}"))
+      (signals multigr8::bad-request (project "{\"project\": \"going\"}"))
+      (is (null (project "{\"project\": \"\", \"repo\": \"\"}")) "no project, no repository: none"))))

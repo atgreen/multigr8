@@ -143,7 +143,11 @@
     <form id="new-form" method="dialog">
       <h2>New session</h2>
       <label>Agent <select name="agent" id="agent-select"></select></label>
-      <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
+      <div class="row">
+        <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
+        <label title="The project the session works in: its namespace, its default image, and kubectl there">Project
+          <select name="project" id="project-select"></select></label>
+      </div>
       <div class="row">
         <label>New branch <input name="branch" placeholder="multigr8/fix-flaky-test" autocomplete="off"></label>
         <label>From <input name="base" placeholder="default branch" autocomplete="off"></label>
