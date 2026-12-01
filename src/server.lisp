@@ -35,7 +35,9 @@
   '(("X-Content-Type-Options" . "nosniff")
     ("Referrer-Policy" . "no-referrer")
     ("X-Frame-Options" . "DENY")
-    ("Content-Security-Policy" . "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")))
+    ;; Inline styles, not scripts: xterm's renderer writes its colours into a <style>
+    ;; element, and without them the terminal's text takes the page's.
+    ("Content-Security-Policy" . "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")))
 
 (defun respond (request status &key (content-type "text/plain; charset=utf-8") body headers)
   (let ((body (and body (octets body))))
