@@ -278,7 +278,10 @@ variables (stand-ins, from egress.lisp)."
                             (list (env-var "TERM" "xterm-256color")
                                   (env-var "COLORTERM" "truecolor")
                                   (env-var "LANG" "C.UTF-8")
-                                  (env-var "MULTIGR8_PROMPT" (jget spec "prompt"))
+                                  ;; With the project's lessons as of this start (multigr8-uuz.3).
+                                  (env-var "MULTIGR8_PROMPT"
+                                           (prompt-with-lessons (jget spec "prompt") (jget spec "repo")
+                                                                (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
                             credentials))

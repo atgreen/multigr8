@@ -177,6 +177,7 @@ node tests/scale-review.mjs                          # Review with 30 finished o
 node tests/refusals.mjs                              # held or refused hosts explained on the session's tmux status line
 node tests/templates.mjs                             # save a mission or session as a template, make it again in one step
 node tests/audit.mjs                                 # every action on a session as an Event, in its timeline and history
+node tests/lessons.mjs                               # a lesson kept from Send back reaches the next session in the project
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

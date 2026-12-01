@@ -30,11 +30,11 @@ rules:
     resources: ["events"]
     # create: the audit log, an Event on a session's claim per action (multigr8-uuz.2)
     verbs: ["get", "list", "watch", "create"]
-  # The daily spend ledger, multigr8-spend (multigr8-666.5), and the templates,
-  # multigr8-templates (multigr8-uuz.1).
+  # The daily spend ledger, multigr8-spend (multigr8-666.5), the templates,
+  # multigr8-templates (multigr8-uuz.1), and the lessons, multigr8-lessons (multigr8-uuz.3).
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["multigr8-spend", "multigr8-templates"]
+    resourceNames: ["multigr8-spend", "multigr8-templates", "multigr8-lessons"]
     verbs: ["get", "patch"]
   - apiGroups: [""]
     resources: ["configmaps"]

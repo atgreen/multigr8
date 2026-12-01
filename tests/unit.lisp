@@ -141,7 +141,10 @@
       (is (equal "img" (multigr8::jget agent "image")))
       (is (equalp #("multigr8-session" "claude") (multigr8::jget agent "command")))
       (is (eq nil (multigr8::jget agent "securityContext" "allowPrivilegeEscalation")))
-      (is (equal "do it" (multigr8::jget (find-named "MULTIGR8_PROMPT" (multigr8::jget agent "env")) "value")))
+      ;; The prompt, then (with a repository) a word about its lessons (multigr8-uuz.3).
+      (let ((prompt (multigr8::jget (find-named "MULTIGR8_PROMPT" (multigr8::jget agent "env")) "value")))
+        (is (eql 0 (search "do it" prompt)))
+        (is (search ".multigr8/lessons.md" prompt)))
       (is (equal (multigr8::hook-token "s-x")
                  (multigr8::jget (find-named "MULTIGR8_HOOK_TOKEN" (multigr8::jget agent "env")) "value")))
       (is (find-named "GIT_TOKEN" (multigr8::jget clone "env")))
@@ -751,6 +754,29 @@
     (is (equal "2026-12-01T10:00:00Z" (multigr8::jget event "firstTimestamp")))
     (is (equal "s-x." (multigr8::jget event "metadata" "generateName"))))
   (is (equal "ApproveHost" (multigr8::jget (multigr8::audit-event "s-x" "a" "approve-host" "" "u" 0) "reason"))))
+
+(test lessons
+  ;; A project's lessons, told to every new session in it (multigr8-uuz.3).
+  (let ((prompt (multigr8::prompt-with-lessons "Fix the flake." "https://github.com/o/r"
+                                               (format nil "- Run make test-fast, not make test.~%"))))
+    (is (search "Fix the flake." prompt))
+    (is (search "Run make test-fast" prompt))
+    (is (search ".multigr8/lessons.md" prompt)))
+  (is (equal "" (multigr8::prompt-with-lessons "" "https://github.com/o/r" "- a lesson")))
+  (is (equal "Just do it." (multigr8::prompt-with-lessons "Just do it." "" nil)))
+  (is (search ".multigr8/lessons.md" (multigr8::prompt-with-lessons "Do it." "https://github.com/o/r" nil)))
+  (is (equal "github-com-o-r" (multigr8::lessons-key "github.com/o/r")))
+  (let ((text (multigr8::add-lesson "" "Use the staging DB" "2026-12-01")))
+    (is (equal (format nil "- Use the staging DB (2026-12-01)~%") text))
+    (is (search "Second" (multigr8::add-lesson text "Second" "2026-12-02"))))
+  ;; Old lessons go first when there are too many.
+  (let ((text (loop with text = "" for i below 500
+                    do (setf text (multigr8::add-lesson text (format nil "lesson ~D ~A" i (make-string 40 :initial-element #\x)) "d"))
+                    finally (return text))))
+    (is (<= (length text) multigr8::+lessons-max+))
+    (is (search "lesson 499" text))
+    (is (not (search "lesson 0 " text))))
+  (signals multigr8::bad-request (multigr8::add-lesson "" "   " "d")))
 
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))

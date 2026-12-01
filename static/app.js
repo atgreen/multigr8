@@ -42,12 +42,20 @@ async function api(method, path, body) {
   return data;
 }
 
-function toast(message, kind = "info") {
+// A toast may offer one action, a button, and stays a little longer for it.
+function toast(message, kind = "info", action = null) {
   const element = document.createElement("div");
   element.className = `toast ${kind}`;
   element.textContent = message;
+  if (action) {
+    const button = document.createElement("button");
+    button.textContent = action.label;
+    button.dataset.toastAction = action.label;
+    button.addEventListener("click", () => { element.remove(); action.run(); });
+    element.append(" ", button);
+  }
   $("#toasts").append(element);
-  setTimeout(() => element.remove(), 6000);
+  setTimeout(() => element.remove(), action ? 15000 : 6000);
 }
 
 function el(tag, attributes = {}, ...children) {
@@ -386,7 +394,15 @@ function reviewCard(s) {
     }),
     button("Send back", () => {
       const notes = prompt(`Notes for ${titleOf(s)}; it goes back to work on them:`);
-      if (notes && notes.trim()) run("POST", "/input", {text: notes.trim(), enter: true}, `Sent ${titleOf(s)} back`);
+      if (!notes || !notes.trim()) return;
+      run("POST", "/input", {text: notes.trim(), enter: true}, `Sent ${titleOf(s)} back`);
+      // What one session had to be told, the next in its project may be told first
+      // (multigr8-uuz.3): offered, not asked, so Send back stays one step.
+      if (s.project) {
+        toast(`Every new session in ${s.project} could be told this too.`, "info", {label: "Keep as lesson", run: () =>
+          api("POST", "/api/lessons", {project: s.project, lesson: notes.trim()})
+            .then(() => toast(`Kept a lesson for ${s.project}`)).catch((error) => toast(error.message, "error"))});
+      }
     }),
     button("Discard", () => {
       if (confirm(`Discard ${titleOf(s)} and its workspace? Unpushed work is lost.`)) run("DELETE", "", null, `Discarded ${titleOf(s)}`);
