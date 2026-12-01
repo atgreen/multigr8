@@ -30,7 +30,7 @@ export async function until(test, seconds, every = 250) {
 /** A fake API holding SESSIONS sessions (RUNNING of them running) and a GUI on it,
     with its hook port given to sessions as an install does. Resolves once the GUI
     lists every session. stop() ends both and removes their files. */
-export async function startGuiOnFake({sessions, running = sessions, missions = 0}) {
+export async function startGuiOnFake({sessions, running = sessions, missions = 0, env = {}}) {
   const fake = await startFakeKube({sessions, running, missions});
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "multigr8-test-"));
   const kubeconfig = path.join(work, "kubeconfig");
@@ -48,7 +48,7 @@ export async function startGuiOnFake({sessions, running = sessions, missions = 0
            MULTIGR8_PORT: String(port), MULTIGR8_HOOK_PORT: String(hookPort), MULTIGR8_EGRESS: "none",
            // As an install has: sessions can reach the GUI, so it polls none of them.
            MULTIGR8_HOOK_URL: `http://127.0.0.1:${hookPort}`,
-           MULTIGR8_NAMESPACE: fake.namespace, MULTIGR8_DATA: path.join(work, "data")},
+           MULTIGR8_NAMESPACE: fake.namespace, MULTIGR8_DATA: path.join(work, "data"), ...env},
      stdio: ["ignore", "pipe", "pipe"]});
   const it = {
     fake, gui, work,

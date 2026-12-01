@@ -14,10 +14,12 @@
   (published nil)
   ;; What the agent is doing, from its last tool call, and when browsers were last
   ;; told of it (multigr8-3wz.1).
-  (doing nil) (doing-published 0)
+  (doing nil) (doing-published 0) (doing-time nil)
   ;; The screen its own process last pushed, when, and its last line: the live line
   ;; of an agent without tool hooks (multigr8-3wz.2).
-  (screen nil) (screen-time nil) (last-line nil))
+  (screen nil) (screen-time nil) (last-line nil)
+  ;; Its recent screens, as (hash . time), newest first: a loop shows as the same few.
+  (screen-history '()))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -42,6 +44,28 @@ finished or failed when the agent exits, by its exit status.")
 (defparameter +approval-seconds+ 600
   "How long an unanswered approval stays on screen; the node gave up after 60 s,
 but allowing it still lets the agent's next try through.")
+
+(defparameter *stuck-seconds* 600
+  "How long a working session may go without its screen changing or a tool call before
+it is stuck (MULTIGR8_STUCK_MINUTES).")
+
+(defparameter +loop-window+ 300 "How far back a loop is looked for, in seconds.")
+
+(defun session-looping-p (record)
+  "True when RECORD's screen keeps coming back to the same one or two: six or more
+changes in the last +LOOP-WINDOW+ seconds among at most two screens."
+  (let* ((since (- (get-universal-time) +loop-window+))
+         (recent (remove-if (lambda (entry) (< (cdr entry) since)) (session-screen-history record))))
+    (and (>= (length recent) 6)
+         (<= (length (remove-duplicates (mapcar #'car recent))) 2))))
+
+(defun session-stuck-p (record)
+  "True when working RECORD hasn't moved for *STUCK-SECONDS*: no screen change, tool
+call or state report. A session nothing was heard from isn't judged."
+  (let ((last (reduce #'max (remove nil (list (session-screen-time record) (session-doing-time record)
+                                               (session-hook-time record) (session-activity record)))
+                      :initial-value 0)))
+    (and (plusp last) (> (- (get-universal-time) last) *stuck-seconds*))))
 
 (defun agent-has-hooks-p (agent) (member agent '("claude" "codex") :test #'equal))
 
@@ -80,6 +104,7 @@ but allowing it still lets the agent's next try through.")
           ((equal (session-hook-state record) "failed") "failed")
           ((and (not (agent-has-hooks-p agent)) (equal (session-hook-state record) "finished"))
            "finished")
+          ((session-looping-p record) "stuck")
           ((not (agent-has-hooks-p agent))
            (let ((activity (session-activity record)))
              (if (and activity (> (- (get-universal-time) activity) +silence-seconds+))
@@ -87,6 +112,7 @@ but allowing it still lets the agent's next try through.")
                  "working")))
           ((equal (session-hook-state record) "needs-input") "needs-you")
           ((equal (session-hook-state record) "finished") "finished")
+          ((session-stuck-p record) "stuck")
           (t "working"))))
 
 (defun running-count ()
@@ -315,7 +341,8 @@ written to the cluster."
   (let ((line (doing-line (ignore-errors (parse-json body))))
         (record (session-record name)))
     (when (and line record)
-      (with-state (setf (session-doing record) line))
+      (with-state (setf (session-doing record) line
+                        (session-doing-time record) (get-universal-time)))
       (publish-soon record))))
 
 (defparameter +screen-lines+ 60 "How many of a screen's last lines the GUI keeps.")
@@ -340,8 +367,14 @@ non-empty line, telling browsers when that line changed, at most once a second."
       (let* ((screen (cap-screen (or text "")))
              (line (find-if (lambda (l) (plusp (length (string-trim " " l)))) (reverse (split-lines screen)))))
         (let ((changed-line (with-state
-                              (setf (session-screen record) screen
-                                    (session-screen-time record) (get-universal-time))
+                              ;; Only a change is progress, and goes in the history.
+                              (unless (equal screen (session-screen record))
+                                (let ((now (get-universal-time)))
+                                  (setf (session-screen record) screen
+                                        (session-screen-time record) now
+                                        (session-screen-history record)
+                                        (subseq (cons (cons (sxhash screen) now) (session-screen-history record))
+                                                0 (min 8 (1+ (length (session-screen-history record))))))))
                               (unless (equal line (session-last-line record))
                                 (setf (session-last-line record) (and line (truncate-string (string-trim " " line) 80)))
                                 t))))
@@ -505,7 +538,9 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "watch missions" #'watch-missions)
     (spawn "mission counts" #'report-missions-loop)
-    (spawn "live lines" (lambda () (loop while *running* do (flush-live-lines) (sleep 1))))
+    ;; Each second: live lines held back, and states the clock changes (silence,
+    ;; stuck) as soon as they do.
+    (spawn "live lines" (lambda () (loop while *running* do (flush-live-lines) (publish-clock-changes) (sleep 1))))
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)

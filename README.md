@@ -96,6 +96,7 @@ The GUI reads its environment.
 | `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state |
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
+| `MULTIGR8_STUCK_MINUTES` | `10` | A working session whose screen doesn't change, and that makes no tool call, for this long is stuck |
 | `MULTIGR8_SIZES` | | `{"large": {"cpu": "8", "memory": "16Gi", "nodeSelector": {...}}}` |
 | `MULTIGR8_STORAGE`, `MULTIGR8_STORAGE_CLASS` | `10Gi` | Each session's volume |
 | `MULTIGR8_CPU_REQUEST` … `MULTIGR8_MEMORY_LIMIT` | `500m`, `1Gi`, `2`, `4Gi` | The standard size |
@@ -150,6 +151,7 @@ node tests/new-mission.mjs                           # the New mission dialog
 node tests/views.mjs                                 # tags and saved views
 node tests/live-lines.mjs                            # what each agent is doing, on its tile
 node tests/screens.mjs                               # screens pushed from the Pod, on hover
+node tests/stuck.mjs                                 # a session that stops moving shows as stuck
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

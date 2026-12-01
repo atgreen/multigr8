@@ -376,6 +376,36 @@
           (is (every (lambda (line) (<= (length line) multigr8::+screen-columns+)) lines))
           (is (search "line 499" (car (last lines)))))))))
 
+(test stuck-sessions
+  ;; A working session that hasn't moved in a while, or loops (multigr8-3wz.4).
+  (let ((multigr8::*stuck-seconds* 600))
+    (let ((now (get-universal-time)))
+      (flet ((with-times (record &key screen doing hook)
+               (setf (multigr8::session-screen-time record) (and screen (- now screen))
+                     (multigr8::session-doing-time record) (and doing (- now doing))
+                     (multigr8::session-hook-time record) (and hook (- now hook)))
+               record))
+        (is (string= "stuck" (multigr8::session-state (with-times (record :hook "working") :screen 700 :hook 900))))
+        (is (string= "working" (multigr8::session-state (with-times (record :hook "working") :screen 30 :hook 900))))
+        (is (string= "working" (multigr8::session-state (with-times (record :hook "working") :screen 700 :doing 20))))
+        ;; Waiting for the user is needing them, not being stuck.
+        (is (string= "needs-you" (multigr8::session-state (with-times (record :hook "needs-input") :screen 900 :hook 900))))
+        ;; Nothing heard at all: not judged.
+        (is (string= "working" (multigr8::session-state (record :hook "working"))))))
+    ;; The same two screens over and over: a loop, however recent.
+    (with-config ()
+      (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+            (record (record :hook "working")))
+        (setf (gethash "s-x" multigr8::*sessions*) record)
+        (loop repeat 4 do (multigr8::record-screen "s-x" "retrying...") (multigr8::record-screen "s-x" "error: timeout"))
+        (is (string= "stuck" (multigr8::session-state record)))
+        (multigr8::record-screen "s-x" "tests passed")
+        (is (string= "working" (multigr8::session-state record)))
+        ;; A screen pushed again unchanged is no progress.
+        (setf (multigr8::session-screen-time record) (- (get-universal-time) 900))
+        (multigr8::record-screen "s-x" "tests passed")
+        (is (< (multigr8::session-screen-time record) (- (get-universal-time) 800)))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

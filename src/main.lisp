@@ -70,6 +70,10 @@ since running session Pods hold tokens made from it."
                   (cons (subseq source 0 slash) (subseq source (1+ slash)))
                   (cons (kube-namespace *kube*) source)))))
     (setf *allow-no-login* (and (env "MULTIGR8_NO_LOGIN") t))
+    ;; MULTIGR8_STUCK_SECONDS is for tests; people set minutes.
+    (setf *stuck-seconds* (cond ((env "MULTIGR8_STUCK_SECONDS") (parse-integer (env "MULTIGR8_STUCK_SECONDS")))
+                                ((env "MULTIGR8_STUCK_MINUTES") (* 60 (parse-integer (env "MULTIGR8_STUCK_MINUTES"))))
+                                (t 600)))
     (when (and *allow-no-login* (not (loopback-p address)))
       (error "MULTIGR8_NO_LOGIN serves terminals to anyone who connects: only with MULTIGR8_ADDRESS=127.0.0.1"))
     (unless (or *allow-no-login* (config-password-hash *config*))

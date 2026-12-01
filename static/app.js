@@ -7,7 +7,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const stateLabels = {
   queued: "Queued", starting: "Starting", working: "Working", "needs-you": "Needs you",
-  finished: "Finished", stopped: "Stopped", failed: "Failed",
+  finished: "Finished", stopped: "Stopped", failed: "Failed", stuck: "Stuck",
 };
 
 const app = {
@@ -87,7 +87,8 @@ function railOrder() {
 // list below shows. Counts are taken in one pass over the sessions, once a frame.
 const VIEWS = [
   {key: "all", label: "All", test: () => true},
-  {key: "running", label: "Running", test: (s) => ["starting", "working", "needs-you"].includes(s.state)},
+  {key: "running", label: "Running", test: (s) => ["starting", "working", "needs-you", "stuck"].includes(s.state)},
+  {key: "stuck", label: "Stuck", test: (s) => s.state === "stuck"},
   {key: "queued", label: "Queued", test: (s) => s.state === "queued"},
   {key: "finished", label: "Finished", test: (s) => s.state === "finished"},
   {key: "failed", label: "Failed", test: (s) => s.state === "failed"},
@@ -126,7 +127,8 @@ function savedView(name) { return app.savedViews.find((v) => v.name === name); }
 function selectionTest(selection) {
   switch (selection.kind) {
     case "saved": return viewTest(savedView(selection.key)?.query || "");
-    case "inbox": return (s) => s.state === "needs-you";
+    // The Inbox is what needs you: asked for you, or stuck.
+    case "inbox": return (s) => s.state === "needs-you" || s.state === "stuck";
     case "review": return (s) => s.state === "finished";
     case "mission": return (s) => s.mission === selection.key;
     case "project": return (s) => s.project === selection.key;
@@ -185,7 +187,7 @@ function navigatorCounts() {
   const saved = app.savedViews.map((v) => [v.name, viewTest(v.query)]);
   for (const name of app.missions.keys()) counts.missions.set(name, 0);
   for (const s of app.sessions.values()) {
-    if (s.state === "needs-you") counts.inbox++;
+    if (s.state === "needs-you" || s.state === "stuck") counts.inbox++;
     if (s.state === "finished") counts.review++;
     if (app.pins.has(s.name)) counts.pinned++;
     for (const view of VIEWS) if (view.test(s)) counts.views.set(view.key, counts.views.get(view.key) + 1);
