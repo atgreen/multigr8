@@ -252,6 +252,77 @@ function renderBulk() {
       el("button", {class: label === "Delete" ? "danger" : "", "data-bulk": label, onclick: run}, label)));
 }
 
+// ---------------------------------------------------------------- review
+
+// Review (multigr8-5co.1): a card for each finished session, saying what it changed,
+// with its diff, Push, Send back (notes for the agent, which then works again),
+// Discard and Open.
+const review = {cards: new Map()};
+
+function summaryLine(summary) {
+  if (!summary) return "Reading what it changed…";
+  const files = summary.files.length;
+  return [`${files} file${files === 1 ? "" : "s"}`, `+${summary.insertions} −${summary.deletions}`,
+          `${summary.commits} commit${summary.commits === 1 ? "" : "s"}`,
+          summary.pushed ? (summary.unpushed ? `${summary.unpushed} not pushed` : "pushed") : "not pushed"].join(" · ");
+}
+
+function reviewCard(s) {
+  const element = el("article", {class: "card review-card", tabindex: "0", "data-name": s.name},
+    el("header", {class: "card-head"}), el("p", {class: "card-why summary"}), el("ul", {class: "card-files"}),
+    el("div", {class: "card-actions"}));
+  const run = async (method, path, body, done, after) => {
+    try {
+      const result = await api(method, `/api/sessions/${encodeURIComponent(s.name)}${path}`, body);
+      if (done) toast(typeof done === "function" ? done(result) : done);
+      after?.();
+    } catch (error) { toast(error.message, "error"); }
+  };
+  const button = (label, onclick, cls = "") => el("button", {class: cls, "data-act": label.toLowerCase(), onclick}, label);
+  element.querySelector(".card-actions").append(
+    button("Diff", () => showReview(s.name)),
+    button("Push", () => run("POST", "/push", null, (r) => r.ok ? `Pushed ${titleOf(s)}` : `Push failed: ${r.output}`), "primary"),
+    button("Send back", () => {
+      const notes = prompt(`Notes for ${titleOf(s)}; it goes back to work on them:`);
+      if (notes && notes.trim()) run("POST", "/input", {text: notes.trim(), enter: true}, `Sent ${titleOf(s)} back`);
+    }),
+    button("Discard", () => {
+      if (confirm(`Discard ${titleOf(s)} and its workspace? Unpushed work is lost.`)) run("DELETE", "", null, `Discarded ${titleOf(s)}`);
+    }, "danger"),
+    button("Open", () => openInPane(s.name)));
+  return {element, key: null};
+}
+
+function renderReview() {
+  const host = $("#review");
+  const sessions = [...app.sessions.values()].filter((s) => s.state === "finished")
+    .sort((a, b) => (a.since || "").localeCompare(b.since || ""));
+  const wanted = new Set(sessions.map((s) => s.name));
+  for (const [name, card] of review.cards) if (!wanted.has(name)) { card.element.remove(); review.cards.delete(name); }
+  if (!sessions.length) { host.replaceChildren(el("p", {class: "inbox-zero"}, "Nothing finished to review.")); review.cards.clear(); return; }
+  host.querySelector(".inbox-zero")?.remove();
+  sessions.forEach((s, i) => {
+    let card = review.cards.get(s.name);
+    if (!card) { card = reviewCard(s); review.cards.set(s.name, card); }
+    $(".card-head", card.element).replaceChildren(
+      el("span", {class: `badge ${s.state}`}, stateLabels[s.state]),
+      el("span", {class: "card-title"}, titleOf(s)),
+      el("span", {class: "card-meta"}, [s.mission, s.project, `finished ${waited(s)} ago`].filter(Boolean).join(" · ")));
+    const key = `${s.state}|${s.since}`;
+    if (card.key !== key) {
+      card.key = key;
+      $(".summary", card.element).textContent = summaryLine(null);
+      api("GET", `/api/sessions/${encodeURIComponent(s.name)}/summary`).then((summary) => {
+        $(".summary", card.element).textContent = summaryLine(summary);
+        $(".card-files", card.element).replaceChildren(...summary.files.slice(0, 8).map((f) =>
+          el("li", {}, el("code", {}, f.path), f.new ? " new" : ` +${f.added ?? "?"} −${f.removed ?? "?"}`)),
+          ...(summary.files.length > 8 ? [el("li", {class: "muted"}, `…and ${summary.files.length - 8} more`)] : []));
+      }).catch((error) => { $(".summary", card.element).textContent = error.message; });
+    }
+    if (host.children[i] !== card.element) host.insertBefore(card.element, host.children[i] || null);
+  });
+}
+
 // ---------------------------------------------------------------- the inbox
 
 // The Inbox (multigr8-eco.2): a card for each session that needs you, oldest wait
@@ -658,11 +729,14 @@ function renderRail() {
   const list = $("#session-list");
   const scroller = list.parentElement;
   const inbox = app.selection.kind === "inbox";
+  const review = app.selection.kind === "review";
   $("#inbox").hidden = !inbox;
-  list.hidden = inbox;
+  $("#review").hidden = !review;
+  list.hidden = inbox || review;
   if (inbox) renderInbox();
-  const order = inbox ? [] : railOrder();
-  $("#rail-empty").hidden = inbox || order.length > 0;
+  if (review) renderReview();
+  const order = inbox || review ? [] : railOrder();
+  $("#rail-empty").hidden = inbox || review || order.length > 0;
   const width = list.clientWidth;
   const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
   const tileWidth = Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);

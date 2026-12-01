@@ -23,7 +23,9 @@
   ;; What happened, as (time kind text), newest first (multigr8-3wz.3).
   (events '())
   ;; When its state last changed, as browsers saw it: the inbox's order.
-  (since nil))
+  (since nil)
+  ;; What it changed (SESSION-SUMMARY), and the state that was for.
+  (summary-cache nil) (summary-key nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))

@@ -157,6 +157,7 @@ node tests/inbox.mjs                                 # the Inbox, cleared by key
 node tests/bulk.mjs                                  # bulk actions and broadcast
 node tests/palette.mjs                               # Ctrl+K
 node tests/phone.mjs                                 # the phone layout
+node tests/review.mjs                                # the review queue
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

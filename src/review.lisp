@@ -47,6 +47,60 @@ branch, committed or not, in sections the GUI splits on.")
     (when failure (bad-request "git: ~A" (truncate-string (concatenate 'string out failure) 500)))
     (split-sections out)))
 
+(defparameter +summary-script+
+  "cd ~/work 2>/dev/null || exit 0
+base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)
+if [ -n \"$base\" ]; then from=$(git merge-base \"$base\" HEAD); else from=$(git rev-list --max-parents=0 HEAD | tail -1); fi
+echo \"branch $(git branch --show-current)\"
+echo \"commits $(git rev-list --count \"$from..HEAD\")\"
+echo \"upstream $(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo none)\"
+git -c core.quotepath=off diff --numstat \"$from\" | sed 's/^/file /'
+git ls-files --others --exclude-standard | head -200 | sed 's/^/new /'
+"
+  "What a session changed, in lines PARSE-SUMMARY reads: its branch, commits since the
+default branch, how many of them aren't pushed, and each file with lines added and
+removed, untracked ones too.")
+
+(defun parse-summary (text)
+  "A summary object from +SUMMARY-SCRIPT+'s TEXT."
+  (let ((branch "") (commits 0) (unpushed nil) (files '()) (insertions 0) (deletions 0))
+    (dolist (line (split-sequence:split-sequence #\Newline text))
+      ;; file ADDED<tab>REMOVED<tab>PATH, as git diff --numstat prints it after the prefix.
+      (let ((fields (and (starts-with-p "file " line) (split-sequence:split-sequence #\Tab (subseq line 5)))))
+        (cond ((starts-with-p "branch " line) (setf branch (subseq line 7)))
+              ((starts-with-p "commits " line) (setf commits (or (parse-integer line :start 8 :junk-allowed t) 0)))
+              ((starts-with-p "upstream " line) (setf unpushed (parse-integer line :start 9 :junk-allowed t)))
+              ((= 3 (length fields))
+               (let ((added (parse-integer (first fields) :junk-allowed t))
+                     (removed (parse-integer (second fields) :junk-allowed t)))
+                 (incf insertions (or added 0))
+                 (incf deletions (or removed 0))
+                 (push (obj "path" (third fields) "added" (or added :null) "removed" (or removed :null)) files)))
+              ((and (starts-with-p "new " line) (> (length line) 4))
+               (push (obj "path" (subseq line 4) "added" :null "removed" :null "new" t) files)))))
+    (obj "branch" branch "commits" commits
+         "pushed" (and unpushed t) "unpushed" (or unpushed :null)
+         "insertions" insertions "deletions" deletions
+         "files" (coerce (nreverse files) 'vector))))
+
+(defun session-summary (name)
+  "What session NAME changed (PARSE-SUMMARY), kept until its state changes; asked of
+its Pod only when it runs."
+  (let* ((record (or (session-record name) (bad-request "no session ~A" name)))
+         (key (format nil "~A|~A" (session-state record) (session-since record))))
+    (or (and (equal key (session-summary-key record)) (session-summary-cache record))
+        (progn
+          (unless (equal "Running" (jget (session-pod record) "status" "phase"))
+            (return-from session-summary (or (session-summary-cache record)
+                                             (bad-request "start the session to see what it changed"))))
+          (multiple-value-bind (out failure)
+              (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +summary-script+))
+            (when failure (bad-request "git: ~A" (truncate-string (format nil "~A ~A" out failure) 300)))
+            (let ((summary (parse-summary out)))
+              (with-state (setf (session-summary-cache record) summary
+                                (session-summary-key record) key))
+              summary))))))
+
 (defun push-branch (name)
   "Push the session's branch to its remote; git's output."
   (multiple-value-bind (out failure)

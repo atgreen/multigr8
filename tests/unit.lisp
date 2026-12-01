@@ -447,6 +447,22 @@
   (dolist (bad (list "Flaky Tests" "-x" (make-string 64 :initial-element #\a) 7))
     (signals multigr8::bad-request (multigr8::validate-mission-name bad))))
 
+(test review-summaries
+  ;; What a finished session changed, from the summary script (multigr8-5co.1).
+  (let ((summary (multigr8::parse-summary (format nil "branch multigr8/fix-raft~%commits 2~%upstream 1~%file 10	2	src/raft.lisp~%file -	-	assets/logo.png~%file 3	0	tests/raft-test.lisp~%new NOTES.md~%"))))
+    (is (string= "multigr8/fix-raft" (multigr8::jget summary "branch")))
+    (is (= 2 (multigr8::jget summary "commits")))
+    (is (= 1 (multigr8::jget summary "unpushed")))
+    (is (eq t (multigr8::jget summary "pushed")))
+    (is (= 13 (multigr8::jget summary "insertions")))
+    (is (= 2 (multigr8::jget summary "deletions")))
+    (is (equal '("src/raft.lisp" "assets/logo.png" "tests/raft-test.lisp" "NOTES.md")
+               (map 'list (lambda (f) (multigr8::jget f "path")) (multigr8::jget summary "files")))))
+  ;; Never pushed: no upstream.
+  (let ((summary (multigr8::parse-summary (format nil "branch b~%commits 0~%upstream none~%"))))
+    (is (eq nil (multigr8::jget summary "pushed")))
+    (is (= 0 (length (multigr8::jget summary "files"))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

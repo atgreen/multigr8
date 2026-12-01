@@ -123,6 +123,8 @@ button.danger { color: var(--danger); }
 .card-reply input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--text); }
 .card-reply[hidden] { display: none; }
 .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.card-files { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.card-files code { color: var(--text); }
 .card-actions button { font-size: 12px; padding: 3px 10px; }
 .palette { width: min(640px, 94vw); padding: 0; margin-top: 12vh; }
 .palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 14px; font-size: 15px;

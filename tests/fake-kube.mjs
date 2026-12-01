@@ -186,18 +186,29 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   // Exec, as far as the GUI's client needs it: the WebSocket upgrade, a Success on
   // the status channel, and a close. Each command is kept for tests to look at.
   const execs = [];
+  let execOutput = () => "";   // what an exec prints, for tests that stand in for a command
+  const frame = (payload) => {
+    const length = payload.length;
+    const head = length < 126 ? Buffer.from([0x82, length])
+      : length < 65536 ? Buffer.from([0x82, 126, length >> 8, length & 255])
+      : Buffer.concat([Buffer.from([0x82, 127, 0, 0, 0, 0]), Buffer.from([(length >>> 24) & 255, (length >>> 16) & 255, (length >>> 8) & 255, length & 255])]);
+    return Buffer.concat([head, payload]);
+  };
   server.on("upgrade", (request, socket) => {
     const url = new URL(request.url, "http://fake");
     const match = /^\/api\/v1\/namespaces\/[^/]+\/pods\/([^/]+)\/exec$/.exec(url.pathname);
     if (!match || !store.pods.has(match[1])) { socket.end("HTTP/1.1 404 Not Found\r\n\r\n"); return; }
     count("exec");
-    execs.push({pod: match[1], command: url.searchParams.getAll("command")});
+    const entry = {pod: match[1], command: url.searchParams.getAll("command")};
+    execs.push(entry);
+    const out = execOutput(entry) || "";
     const accept = crypto.createHash("sha1")
       .update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                  `Sec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n`);
     const status = Buffer.concat([Buffer.from([3]), Buffer.from(JSON.stringify({metadata: {}, status: "Success"}))]);
-    socket.write(Buffer.concat([Buffer.from([0x82, status.length]), status, Buffer.from([0x88, 0x00])]));
+    const stdout = out ? frame(Buffer.concat([Buffer.from([1]), Buffer.from(out)])) : Buffer.alloc(0);
+    socket.write(Buffer.concat([stdout, frame(status), Buffer.from([0x88, 0x00])]));
     socket.end();
   });
 
@@ -208,6 +219,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         namespace,
         stats: () => ({...stats}),
         execs: () => [...execs],
+        onExec: (f) => { execOutput = f; },
         // The running sessions, with their agents.
         running: () => [...store.pods.keys()].map((name) => ({
           name, agent: store.persistentvolumeclaims.get(name)?.metadata.annotations[NOTE + "agent"],
