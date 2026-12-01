@@ -177,6 +177,8 @@ configured one, or names the host it was sent to."
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
         ((route "GET" "api" "missions") (respond-json request (missions-json)))
+        ((route "POST" "api" "missions" '* "keep")
+         (respond-json request (keep-mission-session (third parts) (jget (body-json request) "session"))))
         ((route "POST" "api" "missions")
          (respond-json request (obj "name" (create-mission (body-json request))) :status 201))
         ((route "GET" "api" "github-issues")

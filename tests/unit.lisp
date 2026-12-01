@@ -501,6 +501,19 @@
   (is (not (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "passed") "github" (multigr8::obj "status" "pending")))))
   (is (not (multigr8::checks-allow-merge-p (multigr8::obj "local" (multigr8::obj "status" "none") "github" (multigr8::obj "status" "none"))))))
 
+(test discarded-sessions-go-after-a-grace-period
+  ;; Best of N: the ones not kept are stopped, and deleted a while later (multigr8-5co.4).
+  (let ((now (get-universal-time))
+        (multigr8::*discard-seconds* 3600))
+    (flet ((claim (discarded)
+             (multigr8::obj "metadata" (multigr8::obj "name" "s-x" "annotations"
+                                                      (if discarded
+                                                          (multigr8::obj "multigr8.gr8s.io/discarded" (multigr8::iso-time discarded))
+                                                          (multigr8::obj))))))
+      (is (multigr8::discard-due-p (claim (- now 7200)) now))
+      (is (not (multigr8::discard-due-p (claim (- now 60)) now)))
+      (is (not (multigr8::discard-due-p (claim nil) now))))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

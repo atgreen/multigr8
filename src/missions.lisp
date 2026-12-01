@@ -156,6 +156,39 @@
                           (return))
                    (progn (log-warn "Missions: ~A" e) (sleep 10)))))))
 
+;;; Best of N: keeping one (multigr8-5co.4)
+
+(defparameter *discard-seconds* (* 24 3600)
+  "How long a discarded session's workspace is kept before it is deleted
+(MULTIGR8_DISCARD_HOURS).")
+
+(defun discard-due-p (claim now)
+  "True when CLAIM's session was discarded more than *DISCARD-SECONDS* before NOW."
+  (let ((at (annotation claim (note "discarded"))))
+    (and at (plusp (length at))
+         (let ((time (parse-iso-time at))) (and time (> (- now time) *discard-seconds*))))))
+
+(defun keep-mission-session (mission keep)
+  "Of best-of-N MISSION's sessions, keep KEEP: stop the others now and mark them
+discarded; housekeeping deletes them after *DISCARD-SECONDS*."
+  (let ((names (mission-session-names mission)))
+    (unless (member keep names :test #'equal) (bad-request "~A isn't one of ~A's sessions" keep mission))
+    (dolist (name (remove keep names :test #'equal))
+      (ignore-errors (stop-session name))
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                        (obj "metadata" (obj "annotations" (obj (note "discarded") (iso-time))))))
+    (ignore-errors (kube-merge-patch (missions-path mission "status") (obj "status" (obj "kept" keep))))
+    (obj "kept" keep "discarded" (coerce (remove keep names :test #'equal) 'vector))))
+
+(defun delete-discarded-sessions ()
+  "Delete sessions discarded more than *DISCARD-SECONDS* ago (from housekeeping)."
+  (let ((now (get-universal-time)))
+    (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
+      (let ((claim (session-claim record)))
+        (when (and claim (discard-due-p claim now))
+          (log-info "session ~A: discarded a while ago; deleting it" (session-name record))
+          (ignore-errors (delete-session (session-name record))))))))
+
 ;;; Making one (the New mission dialog, multigr8-bl1.6)
 
 (defparameter +mission-strategies+ '("parallel" "bestOf" "solo"))

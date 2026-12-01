@@ -240,12 +240,47 @@ function bulkActions() {
   ];
 }
 
+// Best of N (multigr8-5co.4): its sessions side by side, and one kept.
+async function showCompare(mission) {
+  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
+  const title = `Compare · ${mission}`;
+  openDrawer(title, el("p", {}, "Reading what each changed…"));
+  const rows = await Promise.all(sessions.map(async (s) => {
+    const [summary, checks] = await Promise.all([
+      api("GET", `/api/sessions/${encodeURIComponent(s.name)}/summary`).catch(() => null),
+      api("GET", `/api/sessions/${encodeURIComponent(s.name)}/checks`).catch(() => null)]);
+    return {s, summary, checks};
+  }));
+  const keep = async (name) => {
+    if (!confirm(`Keep ${titleOf(app.sessions.get(name))} and stop the other ${sessions.length - 1}? They are deleted later.`)) return;
+    try {
+      await api("POST", `/api/missions/${encodeURIComponent(mission)}/keep`, {session: name});
+      toast(`Kept ${titleOf(app.sessions.get(name))}`);
+      $("#drawer").close();
+    } catch (error) { toast(error.message, "error"); }
+  };
+  openDrawer(title, el("table", {class: "flows compare"},
+    el("thead", {}, el("tr", {}, ...["Take", "State", "Files", "Lines", "Checks", "Age", ""].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...rows.map(({s, summary, checks}) => el("tr", {"data-name": s.name},
+      el("td", {}, titleOf(s)),
+      el("td", {}, el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state)),
+      el("td", {}, summary ? String(summary.files.length) : "?"),
+      el("td", {}, summary ? `+${summary.insertions} −${summary.deletions}` : "?"),
+      el("td", {}, checks ? `own ${checks.local.status} · GitHub ${checks.github.status}` : "?"),
+      el("td", {}, waited({since: s.created})),
+      el("td", {}, el("button", {onclick: () => showReview(s.name)}, "Diff"), " ",
+                   s.discarded ? el("span", {class: "muted"}, "discarded")
+                               : el("button", {class: "primary", "data-keep": s.name, onclick: () => keep(s.name)}, "Keep")))))));
+}
+
 function renderBulk() {
   const bar = $("#bulk");
   // Marks on sessions since gone don't count.
   for (const name of app.marked) if (!app.sessions.has(name)) app.marked.delete(name);
   bar.hidden = app.marked.size === 0;
   $("#select-all").hidden = app.selection.kind === "inbox" || app.marked.size > 0;
+  $("#compare").hidden = !(app.selection.kind === "mission" && app.missions.get(app.selection.key)?.strategy === "bestOf");
   if (bar.hidden) return;
   bar.replaceChildren(el("span", {class: "bulk-count"}, `${app.marked.size} marked`),
     ...bulkActions().map(([label, run]) =>
@@ -1451,6 +1486,7 @@ async function main() {
   followPeek();
   followPalette();
   document.addEventListener("keydown", inboxKeys);
+  $("#compare").addEventListener("click", () => showCompare(app.selection.key));
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && app.marked.size && !event.target.closest("input, textarea, .xterm, dialog")) {

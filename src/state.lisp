@@ -160,6 +160,7 @@ call or state report. A session nothing was heard from isn't judged."
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)
          "since" (if (session-since record) (iso-time (session-since record)) :null)
+         "discarded" (or (and claim (let ((at (annotation claim (note "discarded")))) (and at (plusp (length at)) at))) :null)
          "pr" (or (and claim (let ((pr (annotation claim (note "pr")))) (and pr (plusp (length pr)) pr))) :null)
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
@@ -588,7 +589,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)
-                                                    (report-agent-sessions))
+                                                    (report-agent-sessions) (delete-discarded-sessions))
                                  (error (e) (log-warn "housekeeping: ~A" e)))
                                (sleep 20))))))
 

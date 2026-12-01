@@ -97,6 +97,7 @@ The GUI reads its environment.
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
 | `MULTIGR8_GITHUB_TOKEN` | | The operator's GitHub token for checks, pull requests and merges, if not git-github.com in the credentials Secret; sessions never hold it |
+| `MULTIGR8_DISCARD_HOURS` | `24` | How long the takes of a best-of-N mission not kept stay before they are deleted |
 | `MULTIGR8_STUCK_MINUTES` | `10` | A working session whose screen doesn't change, and that makes no tool call, for this long is stuck |
 | `MULTIGR8_SIZES` | | `{"large": {"cpu": "8", "memory": "16Gi", "nodeSelector": {...}}}` |
 | `MULTIGR8_STORAGE`, `MULTIGR8_STORAGE_CLASS` | `10Gi` | Each session's volume |
@@ -160,6 +161,7 @@ node tests/palette.mjs                               # Ctrl+K
 node tests/phone.mjs                                 # the phone layout
 node tests/review.mjs                                # the review queue
 node tests/pull-requests.mjs                         # Open PR and Merge, against a GitHub stand-in
+node tests/compare.mjs                               # best of N: compare and keep one
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,
