@@ -13,7 +13,7 @@ This document says what multigr8 becomes next, in an order a build loop can foll
 - Scale targets
 - The model: projects, missions, sessions
 - The screen
-- Phases 1 to 10
+- Phases 1 to 11
 - Non-goals
 - Open questions
 
@@ -91,7 +91,7 @@ These are acceptance criteria for every phase.
 
 Three nouns. The model must stay this small.
 
-- **Project.** A repository. Derived from a session's repo URL; there is nothing to create. It carries defaults: agent, size, hosts, setup script, a template for branch names.
+- **Project.** A repository, or a named piece of work without one. The first session on a repository creates its project; "New project" makes one without. It carries defaults: agent, size, hosts, image, setup script, a template for branch names. Since Phase 11 a project owns a gr8s namespace of its own, a ServiceAccount every session of the project acts as there, and an image catalog; its sessions still run in the GUI's sessions namespace, never in the project's.
 - **Mission.** A goal with agents working on it: "Upgrade every service to Go 1.27", "Fix the flaky tests", "Three takes on the new onboarding". A mission has a brief, a project or several, a budget, and a strategy:
   - *Parallel:* one session per item (issues, files, services).
   - *Best-of-N:* the same brief to N sessions, then compare.
@@ -295,6 +295,29 @@ Acceptance:
 
 Acceptance:
 - **Fork:** a forked session starts on a copy of the parent's working tree and conversation, and the parent is unchanged.
+
+### Phase 11. Projects own a namespace and images
+
+Agents need somewhere to run what they build against (a database, a service, a container they only have as an image) and a way to keep an environment they set up. Each project gets a gr8s namespace of its own and a catalog of images, and every session starts from an image.
+
+Decided (2026-12-01):
+- **Sessions stay** in the GUI's sessions namespace. The project namespace is the agents' to use; a session there could exec into its siblings, delete them, or read the stored logins.
+- **One ServiceAccount per project**, which every session of the project acts as in its namespace.
+- **Builds by a multigr8 controller**, in the GUI.
+- **The registry is zot** (the lab's, `registry.lab.labdroid.net:30500`), for now.
+
+- **Projects become real:** the first session on a repository creates its project; "New project" makes one without a repository. Each project has a namespace (`mg8-PROJECT`) with Pod Security `restricted`, a quota, default-deny networking, and a ServiceAccount with namespace-admin rights less RBAC and less reading Secrets it didn't make. Archive scales the namespace's workloads to zero and stops the project's sessions; Delete removes the namespace after listing what goes.
+- **Agents are told:** the agent's context names its namespace, says `kubectl` works there without `-n`, and says how to build an image. The session reaches the API server as a gr8 run does (`kubernetes.gr8s.internal`), the project's token injected by the egress proxy: the Pod holds no ServiceAccount token.
+- **Leftovers:** what an agent creates in the namespace is labelled with its session (an admission rule), so the project page lists workloads whose session has ended, to clean up in one step.
+- **Image catalog:** each image has a name, tag and digest; its provenance (the session, Containerfile and commit that built it, its base); an SBOM made at build time and stored beside it in the registry as an OCI referrer; the sessions that run it; and whether it can host a session (a smoke test after each build: it starts, tmux and the agent run). Sessions record the digest they ran.
+- **Every session starts from an image:** the New session and New mission dialogs pick one, the project's default first, then the global default (`fedora-toolbox` with the toolkit until an agent image is published). The picker shows a line from each image's SBOM, not just a tag.
+- **Agents build images:** `multigr8-image build NAME` in a session (or an `ImageBuild` object the agent creates in its namespace) asks the GUI's controller to build the Containerfile in a disposable builder Pod in the project namespace (rootless, the only place user namespaces are used), make its SBOM, and push both to the project's path in zot with a stand-in credential. New images are drafts; the operator promotes one to the project's default, or to shared.
+- **Later in the phase:** "Bake this into an image" from a session (a Containerfile from what its agent installed); suggestions from what sessions keep installing; an SBOM diff between two images, shown when the default changes; rebuild when a base moves.
+
+Acceptance:
+- **Namespace:** a new project's sessions can `kubectl run` a database in the project namespace and reach it as `NAME.mg8-PROJECT.svc.cluster.local`, and cannot read the stored logins or touch another project's namespace.
+- **Images:** an agent's `multigr8-image build` produces a draft image with an SBOM in zot; once promoted, a new session starts from it and records its digest.
+- **No new privileges in sessions:** session Pods stay restricted, non-root, with no ServiceAccount token.
 
 ## Also in scope
 
