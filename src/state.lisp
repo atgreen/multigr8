@@ -601,23 +601,15 @@ recognized whole.")
 
 (defun watch-flows ()
   "Follow the namespace's flow events for as long as the GUI runs, reopening the
-watch when it ends, fails or goes quiet."
+watch when it ends, fails or goes quiet. Quiet is a deadline on each read, in this
+thread: closing the socket from another left the read waiting, and once the
+descriptor was reused, reading another connection's bytes."
   (loop while *running*
         do (handler-case
                (multiple-value-bind (stream socket)
                    (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
-                 (let ((path (flows-path)) (open t))
+                 (let ((path (flows-path)))
                    (setf (gethash path *watch-seen*) (get-universal-time))
-                   ;; Closing the socket ends a read that would wait forever.
-                   (spawn "flows watchdog"
-                          (lambda ()
-                            (loop while (and open *running*)
-                                  do (sleep 5)
-                                     (when (and open (> (- (get-universal-time) (gethash path *watch-seen* 0))
-                                                        *flows-quiet-seconds*))
-                                       (log-warn "flows: nothing for ~Ds; reopening" *flows-quiet-seconds*)
-                                       (ignore-errors (usocket:socket-close socket))
-                                       (return)))))
                    (unwind-protect
                         (progn
                           (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" path)
@@ -629,16 +621,18 @@ watch when it ends, fails or goes quiet."
                             (unless (= status 200)
                               (error 'kube-error :status status :message "flows refused"))
                             (loop with next = (make-line-reader stream headers)
-                                  for line = (funcall next)
+                                  for line = (sb-sys:with-deadline (:seconds *flows-quiet-seconds*)
+                                               (funcall next))
                                   while (and line *running*)
                                   when (plusp (length line))
                                     do (setf (gethash path *watch-seen*) (get-universal-time))
                                        (when-let (flow (and (new-flow-line-p line)
                                                             (ignore-errors (parse-json line))))
                                          (flow-event flow)))))
-                     (setf open nil)
                      (ignore-errors (close stream))
                      (ignore-errors (usocket:socket-close socket)))))
+             (sb-sys:deadline-timeout ()
+               (log-warn "flows: nothing for ~Ds; reopening" *flows-quiet-seconds*))
              (error (e)
                (log-warn "flows: ~A" e)
                (sleep 10)))))
