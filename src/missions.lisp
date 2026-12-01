@@ -155,3 +155,88 @@
                    (progn (log-info "Missions off: ~A" (kube-error-message e))
                           (return))
                    (progn (log-warn "Missions: ~A" e) (sleep 10)))))))
+
+;;; Making one (the New mission dialog, multigr8-bl1.6)
+
+(defparameter +mission-strategies+ '("parallel" "bestOf" "solo"))
+(defparameter +mission-max-items+ 200)
+
+(defun validate-mission (spec)
+  "Check a new mission's SPEC (a JSON object from the dialog); signal BAD-REQUEST.
+What each of its sessions runs with is checked as a session's is."
+  (let ((brief (or (jget spec "brief") ""))
+        (strategy (or (jget spec "strategy") "solo"))
+        (items (jlist spec "items")))
+    (when (string= (string-trim " " brief) "") (bad-request "a mission needs a brief"))
+    (when (> (length brief) 20000) (bad-request "the brief is too long"))
+    (unless (member strategy +mission-strategies+ :test #'equal)
+      (bad-request "the strategy must be one of ~{~A~^, ~}" +mission-strategies+))
+    (when (> (length items) +mission-max-items+)
+      (bad-request "a mission has at most ~D items" +mission-max-items+))
+    (unless (every (lambda (item) (and (stringp item) (< 0 (length item) 2001))) items)
+      (bad-request "each item must be a line of text"))
+    (when (and (equal strategy "parallel") (null items))
+      (bad-request "a parallel mission needs items, one session each"))
+    (when (equal strategy "bestOf")
+      (let ((n (jget spec "n")))
+        (unless (and (integerp n) (<= 1 n 20)) (bad-request "best of n needs n from 1 to 20"))))
+    (validate-spec (obj "agent" (jget spec "agent") "repo" (or (jget spec "repo") "")
+                        "hosts" (or (jget spec "hosts") #()) "size" (jget spec "size")))
+    spec))
+
+(defun mission-object (name spec)
+  "The Mission NAME for checked SPEC."
+  (obj "apiVersion" (format nil "~A/~A" +agent-session-group+ +agent-session-version+) "kind" "Mission"
+       "metadata" (obj "name" name)
+       "spec" (obj "brief" (jget spec "brief") "strategy" (or (jget spec "strategy") "solo")
+                   "items" (coerce (jlist spec "items") 'vector)
+                   "n" (if (equal (jget spec "strategy") "bestOf") (jget spec "n") :omit)
+                   "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
+                   "hosts" (or (jget spec "hosts") #())
+                   "size" (let ((size (jget spec "size"))) (if (member size '(nil "" "standard") :test #'equal) "" size)))))
+
+(defun create-mission (spec)
+  "Make a mission from SPEC; its name. Its controller makes the sessions."
+  (validate-mission spec)
+  (let ((name (format nil "~A-~A" (or (let ((s (slug (jget spec "brief") :max 30))) (and (plusp (length s)) s))
+                                      "mission")
+                      (random-suffix))))
+    (kube-request "POST" (missions-path) :body (mission-object name spec))
+    name))
+
+;;; Items from GitHub issues
+
+(defun github-issues-url (repo label)
+  "The GitHub API's open issues of REPO (OWNER/NAME) with LABEL, or NIL for a bad REPO."
+  (when (and (stringp repo) (github-repo-name-p repo))
+    (format nil "https://api.github.com/repos/~A/issues?~A" repo
+            (query-string (append '(("state" . "open") ("per_page" . "100"))
+                                  (and label (plusp (length label)) `(("labels" . ,label))))))))
+
+(defun github-repo-name-p (repo)
+  "True for OWNER/NAME of letters, digits, dot, dash and underscore."
+  (let ((parts (split-sequence:split-sequence #\/ repo)))
+    (and (= 2 (length parts))
+         (every (lambda (part)
+                  (and (plusp (length part))
+                       (every (lambda (c) (or (alphanumericp c) (find c ".-_"))) part)))
+                parts))))
+
+(defun github-issue-items (issues)
+  "Items, #NUMBER TITLE, from the GitHub API's ISSUES, pull requests left out."
+  (loop for issue in (if (vectorp issues) (coerce issues 'list) issues)
+        unless (jget issue "pull_request")
+          collect (format nil "#~D ~A" (jget issue "number") (jget issue "title"))))
+
+(defun github-issues (repo label)
+  "Open issues of REPO with LABEL, as items; with the operator's GitHub token when
+the credentials Secret has one (git-github.com)."
+  (let ((url (or (github-issues-url repo label) (bad-request "the repository must be OWNER/NAME")))
+        (token (ignore-errors (gethash "git-github.com" (read-credentials)))))
+    (multiple-value-bind (status headers body)
+        (http-request "GET" url :headers (append '(("Accept" . "application/vnd.github+json")
+                                                    ("User-Agent" . "multigr8"))
+                                                  (and token `(("Authorization" . ,(format nil "Bearer ~A" token))))))
+      (declare (ignore headers))
+      (unless (= status 200) (bad-request "GitHub answered ~D for ~A" status repo))
+      (github-issue-items (parse-json (from-utf8 body))))))

@@ -278,6 +278,40 @@
       (is (eq :null (gethash "project" json)))
       (is (equalp #() (multigr8::jget json "tags"))))))
 
+(test missions-are-checked-and-built
+  (with-config ()
+    (let ((object (multigr8::mission-object
+                   "fix-flaky-x1y2z"
+                   (multigr8::validate-mission
+                    (multigr8::obj "brief" "Fix the flaky tests" "strategy" "parallel"
+                                   "items" (vector "raft" "wal") "agent" "claude"
+                                   "repo" "https://github.com/a/b" "hosts" (vector "pypi.org"))))))
+      (is (string= "Mission" (multigr8::jget object "kind")))
+      (is (string= "fix-flaky-x1y2z" (multigr8::jget object "metadata" "name")))
+      (is (equalp #("raft" "wal") (multigr8::jget object "spec" "items")))
+      (is (string= "parallel" (multigr8::jget object "spec" "strategy"))))
+    ;; What the dialog could get wrong is refused before anything is made.
+    (dolist (bad (list (multigr8::obj "brief" "" "agent" "claude")
+                       (multigr8::obj "brief" "x" "agent" "claude" "strategy" "sometimes")
+                       (multigr8::obj "brief" "x" "agent" "claude" "strategy" "parallel" "items" #())
+                       (multigr8::obj "brief" "x" "agent" "claude" "strategy" "bestOf" "n" 50)
+                       (multigr8::obj "brief" "x" "agent" "nobody")
+                       (multigr8::obj "brief" "x" "agent" "claude" "repo" "file:///etc")
+                       (multigr8::obj "brief" "x" "agent" "claude" "strategy" "parallel"
+                                      "items" (coerce (loop repeat 201 collect "i") 'vector))))
+      (signals multigr8::bad-request (multigr8::validate-mission bad)))))
+
+(test github-issues-become-items
+  (is (string= "https://api.github.com/repos/a/b/issues?state=open&per_page=100&labels=flaky"
+               (multigr8::github-issues-url "a/b" "flaky")))
+  (is (null (multigr8::github-issues-url "not a repo" "")))
+  ;; Pull requests come back from the issues API too; they aren't items.
+  (is (equal '("#12 Raft election flakes" "#7 WAL replay")
+             (multigr8::github-issue-items
+              (multigr8::parse-json "[{\"number\":12,\"title\":\"Raft election flakes\"},
+                                      {\"number\":9,\"title\":\"A PR\",\"pull_request\":{}},
+                                      {\"number\":7,\"title\":\"WAL replay\"}]")))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

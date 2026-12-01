@@ -138,10 +138,16 @@ button.danger { color: var(--danger); }
 
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 0; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
-#new-form { display: flex; flex-direction: column; gap: 10px; padding: 16px; width: min(560px, 92vw); }
+#new-form, #mission-form { display: flex; flex-direction: column; gap: 10px; padding: 16px; width: min(560px, 92vw); }
+#mission-github { grid-template-columns: 2fr 1fr auto; align-items: end; }
+#mission-github[hidden] { display: none; }
+.mission-preview { font-size: 13px; color: var(--muted); max-height: 140px; overflow-y: auto; }
+.mission-preview ol { margin: 4px 0 0; padding-left: 20px; }
 #new-form h2 { margin: 0 0 4px; font-size: 18px; }
-#new-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-#new-form input, #new-form select, #new-form textarea {
+#new-form label, #mission-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+#mission-form label[hidden] { display: none; }
+#new-form input, #new-form select, #new-form textarea,
+#mission-form input, #mission-form select, #mission-form textarea {
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--text);
 }
 #new-form small { font-size: 12px; }

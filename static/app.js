@@ -698,6 +698,101 @@ async function createSession(form) {
   }
 }
 
+// ---------------------------------------------------------------- new mission
+
+// The New mission dialog (multigr8-bl1.6): a brief, a strategy and its items, from
+// pasted lines, pasted bd list --json, or a repository's GitHub issues; a preview of
+// the sessions it will make; and the Mission, whose controller makes them.
+function missionItems() {
+  const text = $("#mission-items").value.trim();
+  if (text.startsWith("[")) {
+    // bd list --json: each issue as "ID title".
+    try {
+      return JSON.parse(text).filter((issue) => issue && issue.title)
+        .map((issue) => `${issue.id ? issue.id + " " : ""}${issue.title}`);
+    } catch (_) { /* not JSON after all: lines */ }
+  }
+  return text.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function missionPlan() {
+  const form = $("#mission-form");
+  const strategy = form.strategy.value;
+  const brief = form.brief.value.trim();
+  if (strategy === "parallel") return missionItems();
+  if (strategy === "bestOf") {
+    const n = Math.max(1, Math.min(20, Number(form.n.value) || 1));
+    return Array.from({length: n}, (_, i) => `${brief || "The brief"} (take ${i + 1})`);
+  }
+  return [brief || "The brief"];
+}
+
+function updateMissionDialog() {
+  const strategy = $("#mission-strategy").value;
+  $("#mission-n-label").hidden = strategy !== "bestOf";
+  $("#mission-items-label").hidden = strategy !== "parallel";
+  $("#mission-github").hidden = strategy !== "parallel";
+  const plan = missionPlan();
+  const shown = plan.slice(0, 50);
+  $("#mission-preview").replaceChildren(
+    el("span", {}, plan.length ? `Will make ${plan.length} session${plan.length === 1 ? "" : "s"}:` : "No items yet."),
+    el("ol", {}, ...shown.map((title) => el("li", {}, title))),
+    ...(plan.length > shown.length ? [el("span", {}, `…and ${plan.length - shown.length} more`)] : []));
+}
+
+function openMissionDialog() {
+  $("#mission-error").textContent = "";
+  $("#mission-form").reset();
+  $("#mission-agent").replaceChildren(...app.config.agents.map((a) => el("option", {value: a.name}, a.name)));
+  $("#mission-size").replaceChildren(...(app.config.sizes || ["standard"]).map((size) => el("option", {value: size}, size)));
+  updateMissionDialog();
+  $("#mission-dialog").showModal();
+}
+
+async function fetchGitHubItems() {
+  const form = $("#mission-form");
+  const query = new URLSearchParams({repo: form.ghRepo.value.trim(), label: form.ghLabel.value.trim()});
+  $("#mission-error").textContent = "";
+  try {
+    const items = await api("GET", `/api/github-issues?${query}`);
+    $("#mission-items").value = items.join("\n");
+    updateMissionDialog();
+  } catch (error) {
+    $("#mission-error").textContent = error.message;
+  }
+}
+
+async function createMission() {
+  const form = $("#mission-form");
+  const data = {
+    brief: form.brief.value.trim(), strategy: form.strategy.value, agent: form.agent.value,
+    repo: form.repo.value.trim(), size: form.size.value === "standard" ? "" : form.size.value,
+    hosts: form.hosts.value.split(/[\s,]+/).filter(Boolean),
+  };
+  if (data.strategy === "parallel") data.items = missionItems();
+  if (data.strategy === "bestOf") data.n = Number(form.n.value);
+  $("#mission-create").disabled = true;
+  try {
+    const {name} = await api("POST", "/api/missions", data);
+    $("#mission-dialog").close();
+    toast(`Created mission ${name}`);
+    select({kind: "mission", key: name});
+  } catch (error) {
+    $("#mission-error").textContent = error.message;
+  } finally {
+    $("#mission-create").disabled = false;
+  }
+}
+
+function followMissionDialog() {
+  $("#new-mission").addEventListener("click", openMissionDialog);
+  $("#mission-form").addEventListener("input", updateMissionDialog);
+  $("#mission-github-fetch").addEventListener("click", fetchGitHubItems);
+  $("#mission-form").addEventListener("submit", (event) => {
+    if (event.submitter?.value === "create") { event.preventDefault(); createMission(); }
+  });
+}
+
 // ---------------------------------------------------------------- events
 
 function applySession(session) {
@@ -783,6 +878,7 @@ async function main() {
   app.pins = new Set(recall("multigr8.pins", []));
   app.collapsed = new Set(recall("multigr8.collapsed", []));
   followNavigator();
+  followMissionDialog();
   followRail();
   $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
   showView("wall");

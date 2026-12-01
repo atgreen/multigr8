@@ -146,6 +146,7 @@ node tests/terminals.mjs                             # terminal sockets follow t
 node tests/missions.mjs                              # Missions in the API and event stream
 node tests/navigator.mjs                             # the sidebar's counts at 1,000 sessions
 node tests/wall.mjs                                  # a mission's sessions as tiles
+node tests/new-mission.mjs                           # the New mission dialog
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

@@ -25,6 +25,7 @@
         <button data-layout="4" title="Four panes">4</button>
       </div>
       <button id="notify-toggle" title="Browser notifications">🔔</button>
+      <button id="new-mission">New mission</button>
       <button id="new-session" class="primary">New session</button>
       <form method="post" action="/logout" class="logout"><button type="submit" title="Log out">⎋</button></form>
     </div>
@@ -76,6 +77,43 @@
       </div>
     </article>
   </template>
+
+  <dialog id="mission-dialog">
+    <form id="mission-form" method="dialog">
+      <h2>New mission</h2>
+      <label>Brief <textarea name="brief" rows="4" placeholder="What should the sessions do? Each is told this, and its item."></textarea></label>
+      <div class="row">
+        <label>Strategy
+          <select name="strategy" id="mission-strategy">
+            <option value="parallel">One session per item</option>
+            <option value="bestOf">Best of N, on the brief</option>
+            <option value="solo">One session</option>
+          </select>
+        </label>
+        <label id="mission-n-label" hidden>N <input name="n" type="number" min="1" max="20" value="3"></label>
+      </div>
+      <label id="mission-items-label">Items, one per line
+        <textarea name="items" id="mission-items" rows="7" placeholder="One line each: a test name, an issue, a file, a service. Pasting bd list --json works too."></textarea>
+      </label>
+      <div class="row" id="mission-github">
+        <label>From GitHub issues <input name="ghRepo" placeholder="owner/repo" autocomplete="off"></label>
+        <label>Label <input name="ghLabel" placeholder="flaky" autocomplete="off"></label>
+        <button type="button" id="mission-github-fetch">Fetch</button>
+      </div>
+      <div class="row">
+        <label>Agent <select name="agent" id="mission-agent"></select></label>
+        <label>Size <select name="size" id="mission-size"></select></label>
+      </div>
+      <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
+      <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off"></label>
+      <div class="mission-preview" id="mission-preview" aria-live="polite"></div>
+      <p class="form-error" id="mission-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="create" class="primary" id="mission-create">Create</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="new-dialog">
     <form id="new-form" method="dialog">
