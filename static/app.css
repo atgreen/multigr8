@@ -279,3 +279,8 @@ body.login { display: grid; place-items: center; }
 @media (pointer: coarse) { .keys { display: flex; } }
 
 .health tr.bad td, .health tr.bad th { color: var(--failed, #c33); font-weight: 600; }
+
+.spend-days { display: flex; align-items: flex-end; gap: 2px; height: 120px; margin: 8px 0 12px; }
+.spend-day { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+.spend-bar { width: 100%; min-height: 1px; background: var(--accent, #4a7); border-radius: 2px 2px 0 0; }
+.spend-label { font-size: 9px; color: var(--muted, #888); }

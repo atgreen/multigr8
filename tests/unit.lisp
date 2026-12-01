@@ -683,6 +683,24 @@
                                               (multigr8::obj "path" "/claims" "lag" 900)))))
     (is (equal '("hooks" "memory" "watch /claims") (mapcar #'car (multigr8::health-alerts bad 30 600))))))
 
+(test spend-per-day
+  ;; A daily ledger of what agents report spending (multigr8-666.5).
+  (is (= 0.25d0 (multigr8::spend-delta 0.5d0 0.75d0)))
+  (is (= 0.75d0 (multigr8::spend-delta nil 0.75d0)))
+  (is (= 0.1d0 (multigr8::spend-delta 2d0 0.1d0)))     ; the agent started over
+  (let ((ledger (make-hash-table :test 'equal))
+        (before-midnight (multigr8::parse-iso-time "2026-12-01T23:59:30Z"))
+        (after-midnight (multigr8::parse-iso-time "2026-12-02T00:00:30Z")))
+    (multigr8::ledger-add ledger before-midnight 0.5d0)
+    (multigr8::ledger-add ledger before-midnight 0.25d0)
+    (multigr8::ledger-add ledger after-midnight 1d0)
+    (is (= 0.75d0 (gethash "2026-12-01" ledger)))
+    (is (= 1d0 (gethash "2026-12-02" ledger)))
+    (is (equal '("2026-11-30" "2026-12-01" "2026-12-02")
+               (mapcar (lambda (d) (multigr8::jget d "day"))
+                       (coerce (multigr8::ledger-days ledger after-midnight 3) 'list))))
+    (is (= 0 (multigr8::jget (aref (multigr8::ledger-days ledger after-midnight 3) 0) "usd")))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

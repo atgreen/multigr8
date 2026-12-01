@@ -595,19 +595,79 @@ the exit status multigr8-session set. NIL for what isn't there."
 (defparameter +spend-save-seconds+ 300
   "How often a session's spend is written to its claim, for a restarted GUI.")
 
+(defun spend-delta (previous now)
+  "What was spent between reports of PREVIOUS and NOW dollars: all of NOW when there
+was none before, or when the agent started over and its total fell."
+  (if (or (null previous) (< now previous)) now (- now previous)))
+
+(defun day-of (time)
+  (subseq (iso-time time) 0 10))
+
+(defun ledger-add (ledger time usd)
+  "Add USD to TIME's day, in UTC, in LEDGER (day to dollars)."
+  (incf (gethash (day-of time) ledger 0) usd))
+
+(defun ledger-days (ledger now n)
+  "The N days up to NOW's, oldest first, each {day, usd}."
+  (coerce (loop for i from (1- n) downto 0
+                for day = (day-of (- now (* i 86400)))
+                collect (obj "day" day "usd" (gethash day ledger 0)))
+          'vector))
+
+(defvar *spend-ledger* (make-hash-table :test 'equal) "Day (UTC) to the dollars agents reported spending.")
+(defvar *ledger-lock* (bt:make-lock "spend ledger"))
+(defvar *ledger-saved* 0)
+(defvar *ledger-dirty* nil)
+
+(defun ledger-file ()
+  (when-let (dir (config-data-directory *config*))
+    (merge-pathnames "spend.json" (uiop:ensure-directory-pathname dir))))
+
+(defun save-ledger (&key force)
+  "Write the ledger when it changed, every 10 s at most unless FORCE."
+  (let ((file (ledger-file)))
+    (when (and file *ledger-dirty* (or force (> (- (get-universal-time) *ledger-saved*) 10)))
+      (let ((json (bt:with-lock-held (*ledger-lock*)
+                    (setf *ledger-dirty* nil *ledger-saved* (get-universal-time))
+                    (to-json *spend-ledger*))))
+        (ignore-errors
+         (ensure-directories-exist file)
+         (with-open-file (out file :direction :output :if-exists :supersede :external-format :utf-8)
+           (write-string json out)))))))
+
+(defun load-ledger ()
+  (let ((file (ledger-file)))
+    (when (and file (probe-file file))
+      (let ((table (ignore-errors (parse-json (uiop:read-file-string file)))))
+        (when (hash-table-p table)
+          (bt:with-lock-held (*ledger-lock*)
+            (maphash (lambda (day usd) (when (realp usd) (setf (gethash day *spend-ledger*) usd))) table)))))))
+
+(defun spend-days (&optional (n 30))
+  (bt:with-lock-held (*ledger-lock*) (ledger-days *spend-ledger* (get-universal-time) n)))
+
 (defun record-spend (name text)
-  "Keep what session NAME's agent reports it spent, from its status line."
+  "Keep what session NAME's agent reports it spent, from its status line, and add
+what it spent since its last report to today's (multigr8-666.5)."
   (let ((spend (parse-spend-report text))
         (save nil))
     (when spend
       (updating (record name)
+        ;; After a restart, the claim's copy is where the last report left off.
+        (let ((delta (spend-delta (let ((before (session-spend-of record))) (and before (jget before "usd")))
+                                  (jget spend "usd"))))
+          (when (plusp delta)
+            (bt:with-lock-held (*ledger-lock*)
+              (ledger-add *spend-ledger* (get-universal-time) delta)
+              (setf *ledger-dirty* t))))
         (setf (session-spend record) spend)
         (when (> (- (get-universal-time) (session-spend-saved record)) +spend-save-seconds+)
           (setf (session-spend-saved record) (get-universal-time) save t)))
       (when save
         (ignore-errors
          (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                           (obj "metadata" (obj "annotations" (obj (note "spend") (to-json spend))))))))))
+                           (obj "metadata" (obj "annotations" (obj (note "spend") (to-json spend)))))))
+      (save-ledger))))
 
 (defun mission-spend (mission)
   "The dollars MISSION's sessions report: the sum of theirs."
@@ -635,6 +695,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
 
 (defun start-watches ()
   (setf *running* t)
+  (load-ledger)
   (let ((namespace (sessions-namespace))
         (query `(("labelSelector" . ,+selector+))))
     (spawn "watch claims"
@@ -656,6 +717,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
                                              do (flush-live-lines) (publish-clock-changes)
                                                 ;; A slot freed: fill it now, not at the next housekeeping.
                                                 (when (shiftf *queue-due* nil) (run-queue))
+                                                (save-ledger)
                                                 (handler-case (check-health)
                                                   (error (e) (log-warn "health: ~A" e)))
                                                 (sleep 1))))

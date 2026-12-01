@@ -177,6 +177,8 @@ configured one, or names the host it was sent to."
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
         ((route "GET" "api" "missions") (respond-json request (missions-json)))
+        ((route "GET" "api" "spend")
+         (respond-json request (obj "days" (spend-days) "estimate" t)))
         ((route "GET" "api" "health")
          (respond-json request (health-figures)))
         ((route "GET" "api" "capacity")

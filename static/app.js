@@ -98,6 +98,9 @@ function paletteItems() {
     {kind: "do", label: "Show the panes", run: () => showView("panes")},
     {kind: "do", label: "Select all shown", run: () => { showView("wall"); for (const n of railOrder()) app.marked.add(n); scheduleRail(); }},
     {kind: "do", label: "Save a view…", run: addView},
+    {kind: "do", label: "Spend by day", run: showSpend},
+    {kind: "do", label: "Capacity", run: showCapacity},
+    {kind: "do", label: "Health", run: showHealth},
   ];
   for (const v of VIEWS) items.push({kind: "view", label: v.label, run: () => select({kind: "view", key: v.key})});
   for (const v of app.savedViews) items.push({kind: "view", label: v.name, detail: v.query, run: () => select({kind: "saved", key: v.name})});
@@ -1245,6 +1248,23 @@ function disconnect(pane) {
 
 // ---------------------------------------------------------------- drawers
 
+// Spend by day (multigr8-666.5): what agents reported, the last 30 days.
+async function showSpend() {
+  let spend;
+  try { spend = await api("GET", "/api/spend"); } catch (error) { toast(error.message, "error"); return; }
+  const most = Math.max(...spend.days.map((d) => d.usd), 0.01);
+  const total = spend.days.reduce((sum, d) => sum + d.usd, 0);
+  openDrawer("Spend by day", [
+    el("p", {class: "muted"}, `${dollars(total)} in the last ${spend.days.length} days, as agents reported it: an estimate.`),
+    el("div", {class: "spend-days", role: "img", "aria-label": "Spend per day"},
+      ...spend.days.map((d) => el("div", {class: "spend-day", title: `${d.day}: ${dollars(d.usd)}`, "data-day": d.day},
+        el("span", {class: "spend-bar", style: `height: ${Math.round(100 * d.usd / most)}%`}),
+        el("span", {class: "spend-label"}, d.day.slice(8))))),
+    el("table", {class: "flows"}, el("tbody", {},
+      ...spend.days.filter((d) => d.usd > 0).reverse().map((d) => el("tr", {}, el("td", {}, d.day), el("td", {}, dollars(d.usd)))))),
+  ]);
+}
+
 // Health (multigr8-666.4): the GUI's own figures.
 async function showHealth() {
   let h;
@@ -1603,6 +1623,7 @@ async function main() {
   $("#compare").addEventListener("click", () => showCompare(app.selection.key));
   $("#capacity").addEventListener("click", showCapacity);
   $("#health").addEventListener("click", showHealth);
+  $("#list-head").addEventListener("click", () => { if ($("#list-head").textContent.includes("≈$")) showSpend(); });
   $("#select-all").addEventListener("click", () => { for (const name of railOrder()) app.marked.add(name); scheduleRail(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && app.marked.size && !event.target.closest("input, textarea, .xterm, dialog")) {
