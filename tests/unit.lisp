@@ -312,6 +312,13 @@
                                       {\"number\":9,\"title\":\"A PR\",\"pull_request\":{}},
                                       {\"number\":7,\"title\":\"WAL replay\"}]")))))
 
+(test tags-are-short-slugs
+  (is (equal '("flaky" "raft-2") (multigr8::validate-tags (vector "Flaky" " raft-2 " "flaky"))))
+  (is (null (multigr8::validate-tags #())))
+  (dolist (bad (list (vector "two words") (vector "") (vector (make-string 33 :initial-element #\a))
+                     (coerce (loop for i below 11 collect (format nil "t~D" i)) 'vector) "flaky"))
+    (signals multigr8::bad-request (multigr8::validate-tags bad))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

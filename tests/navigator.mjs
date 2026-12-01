@@ -23,7 +23,7 @@ check(await until(async () => (await evaluate("app.sessions.size")) === 1000 &&
 await sleep(500);
 
 // What the sidebar says, entry by entry.
-const shown = async () => evaluate(`Object.fromEntries([...document.querySelectorAll("#navigator .nav-entry")]
+const shown = async () => evaluate(`Object.fromEntries([...document.querySelectorAll("#navigator .nav-entry:not([data-add-view])")]
   .map((e) => [e.dataset.nav, Number(e.querySelector(".nav-count").textContent)]))`);
 const sessions = await (await fetch(`${it.base}/api/sessions`)).json();
 const expected = {"inbox:": 0, "review:": 0, "view:all": sessions.length};

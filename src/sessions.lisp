@@ -408,6 +408,31 @@ there is room. Returns the names started."
         (push (object-name claim) started)))
     (nreverse started)))
 
+(defparameter +max-tags+ 10)
+
+(defun validate-tags (tags)
+  "TAGS, a list from a browser, as short lowercase slugs without repeats; signal
+BAD-REQUEST for anything else (multigr8-bl1.5)."
+  (unless (and (vectorp tags) (not (stringp tags))) (bad-request "tags must be a list"))
+  (let ((clean (remove-duplicates
+                (map 'list (lambda (tag)
+                             (let ((tag (and (stringp tag) (string-downcase (string-trim " " tag)))))
+                               (unless (and tag (< 0 (length tag) 33)
+                                            (every (lambda (c) (or (char<= #\a c #\z) (char<= #\0 c #\9) (char= c #\-))) tag))
+                                 (bad-request "~S is not a tag: letters, digits and dashes, up to 32" tag))
+                               tag))
+                     tags)
+                :test #'string= :from-end t)))
+    (when (> (length clean) +max-tags+) (bad-request "at most ~D tags" +max-tags+))
+    clean))
+
+(defun set-session-tags (name tags)
+  "Give session NAME the tags TAGS; its claim keeps them."
+  (let ((tags (validate-tags tags)))
+    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                      (obj "metadata" (obj "annotations" (obj (note "tags") (to-json (coerce tags 'vector))))))
+    name))
+
 (defun set-desired (name desired)
   (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
                     (obj "metadata" (obj "annotations" (obj (note "desired") desired)))))

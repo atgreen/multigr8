@@ -77,6 +77,10 @@ button.danger { color: var(--danger); }
 .session .pin { position: absolute; top: 6px; right: 6px; border: 0; background: transparent; padding: 0 4px;
   color: var(--muted); opacity: 0; font-size: 13px; }
 .session:hover .pin, .session .pin.on { opacity: 1; }
+.session .tag-edit { position: absolute; top: 6px; right: 26px; border: 0; background: transparent; padding: 0 4px;
+  color: var(--muted); opacity: 0; font-size: 13px; }
+.session:hover .tag-edit { opacity: 1; }
+.nav-add .nav-label { color: var(--muted); }
 .session .pin.on { color: var(--needs); }
 .session {
   position: absolute; height: 96px; overflow: hidden; background: var(--panel);

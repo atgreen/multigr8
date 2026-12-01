@@ -15,6 +15,7 @@ const app = {
   missions: new Map(),   // name -> mission JSON
   selection: {kind: "view", key: "all"},  // what the list shows; see selectionTest
   pins: new Set(),       // pinned session names (this browser's)
+  savedViews: [],        // [{name, query}] (this browser's); see viewTest
   collapsed: new Set(),  // collapsed navigator sections (this browser's)
   panes: [],             // [{name, element, term, fit, socket, ...}] in pane order
   focused: 0,
@@ -93,8 +94,38 @@ const VIEWS = [
   {key: "stopped", label: "Stopped", test: (s) => s.state === "stopped"},
 ];
 
+// A saved view's query: words, all of which a session must match. key:value matches
+// tag, state, agent, mission or project; age>2h and age<30m its age; any other word
+// its title. For example: tag:flaky state:working agent:claude age>1h
+function viewTest(query) {
+  const tests = query.trim().split(/\s+/).filter(Boolean).map((word) => {
+    const age = /^age([<>])(\d+)([smhd])$/.exec(word);
+    if (age) {
+      const seconds = Number(age[2]) * {s: 1, m: 60, h: 3600, d: 86400}[age[3]];
+      return (s) => {
+        const old = (Date.now() - Date.parse(s.created || 0)) / 1000;
+        return age[1] === ">" ? old > seconds : old < seconds;
+      };
+    }
+    const [key, value] = word.includes(":") ? word.split(/:(.*)/) : [null, word];
+    const want = value.toLowerCase();
+    switch (key) {
+      case "tag": return (s) => (s.tags || []).includes(want);
+      case "state": return (s) => s.state === want;
+      case "agent": return (s) => s.agent === want;
+      case "mission": return (s) => s.mission === value;
+      case "project": return (s) => s.project === value;
+      default: return (s) => (s.title || s.name).toLowerCase().includes(word.toLowerCase());
+    }
+  });
+  return (s) => tests.every((test) => test(s));
+}
+
+function savedView(name) { return app.savedViews.find((v) => v.name === name); }
+
 function selectionTest(selection) {
   switch (selection.kind) {
+    case "saved": return viewTest(savedView(selection.key)?.query || "");
     case "inbox": return (s) => s.state === "needs-you";
     case "review": return (s) => s.state === "finished";
     case "mission": return (s) => s.mission === selection.key;
@@ -106,6 +137,7 @@ function selectionTest(selection) {
 
 function selectionLabel(selection) {
   switch (selection.kind) {
+    case "saved": return `${selection.key} (${savedView(selection.key)?.query || ""})`;
     case "inbox": return "Inbox";
     case "review": return "Review";
     case "mission": return `Mission: ${selection.key}`;
@@ -149,13 +181,15 @@ function recall(key, fallback) {
 
 function navigatorCounts() {
   const counts = {inbox: 0, review: 0, pinned: 0, views: new Map(VIEWS.map((v) => [v.key, 0])),
-                  missions: new Map(), projects: new Map()};
+                  saved: new Map(app.savedViews.map((v) => [v.name, 0])), missions: new Map(), projects: new Map()};
+  const saved = app.savedViews.map((v) => [v.name, viewTest(v.query)]);
   for (const name of app.missions.keys()) counts.missions.set(name, 0);
   for (const s of app.sessions.values()) {
     if (s.state === "needs-you") counts.inbox++;
     if (s.state === "finished") counts.review++;
     if (app.pins.has(s.name)) counts.pinned++;
     for (const view of VIEWS) if (view.test(s)) counts.views.set(view.key, counts.views.get(view.key) + 1);
+    for (const [name, test] of saved) if (test(s)) counts.saved.set(name, counts.saved.get(name) + 1);
     if (s.mission) counts.missions.set(s.mission, (counts.missions.get(s.mission) || 0) + 1);
     if (s.project) counts.projects.set(s.project, (counts.projects.get(s.project) || 0) + 1);
   }
@@ -186,7 +220,10 @@ function renderNavigator() {
     entry("inbox", "", "Inbox", counts.inbox, {top: true, attention: true}),
     entry("review", "", "Review", counts.review, {top: true}),
     ...section("views", "Views", app.sessions.size,
-               VIEWS.map((v) => entry("view", v.key, v.label, counts.views.get(v.key)))),
+               [...VIEWS.map((v) => entry("view", v.key, v.label, counts.views.get(v.key))),
+                ...app.savedViews.map((v) => entry("saved", v.name, v.name, counts.saved.get(v.name), {title: `${v.query} · Alt-click removes it`})),
+                el("button", {class: "nav-entry nested nav-add", "data-nav": "add-view:", "data-add-view": "1"},
+                   el("span", {class: "nav-label"}, "+ Save a view…"))]),
     ...section("missions", "Missions", sum(counts.missions),
                missions.map(([name, n]) => entry("mission", name, name, n, {title: app.missions.get(name)?.brief || ""}))),
     ...section("projects", "Projects", sum(counts.projects),
@@ -207,7 +244,9 @@ function followNavigator() {
       scheduleRail();
       return;
     }
+    if (event.target.closest("[data-add-view]")) { addView(); return; }
     const item = event.target.closest(".nav-entry");
+    if (item && event.altKey && item.dataset.kind === "saved") { removeView(item.dataset.key); return; }
     if (item) select({kind: item.dataset.kind, key: item.dataset.key});
   });
   host.addEventListener("keydown", (event) => {
@@ -218,6 +257,36 @@ function followNavigator() {
     next?.focus();
     event.preventDefault();
   });
+}
+
+function saveView(name, query) {
+  app.savedViews = [...app.savedViews.filter((v) => v.name !== name), {name, query}];
+  remember("multigr8.views", app.savedViews);
+  select({kind: "saved", key: name});
+}
+
+function removeView(name) {
+  if (!confirm(`Remove the view ${name}?`)) return;
+  app.savedViews = app.savedViews.filter((v) => v.name !== name);
+  remember("multigr8.views", app.savedViews);
+  if (app.selection.kind === "saved" && app.selection.key === name) select({kind: "view", key: "all"});
+  else scheduleRail();
+}
+
+function addView() {
+  const query = prompt("Which sessions? Words they all match, such as\ntag:flaky state:working agent:claude mission:NAME project:OWNER/REPO age>2h");
+  if (!query || !query.trim()) return;
+  const name = prompt("Its name in the sidebar:", query.trim().slice(0, 30));
+  if (name && name.trim()) saveView(name.trim(), query.trim());
+}
+
+async function editTags(name) {
+  const session = app.sessions.get(name);
+  const text = prompt(`Tags for ${titleOf(session)}, separated by commas:`, (session.tags || []).join(", "));
+  if (text === null) return;
+  try {
+    await api("PATCH", `/api/sessions/${encodeURIComponent(name)}`, {tags: text.split(/[\s,]+/).filter(Boolean)});
+  } catch (error) { toast(error.message, "error"); }
 }
 
 function togglePin(name) {
@@ -236,8 +305,10 @@ function railRowContent(session) {
   const children = [
     el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
     el("span", {class: "session-title"}, titleOf(session)),
-    el("span", {class: "session-meta"}, [session.agent, session.mission || session.branch].filter(Boolean).join(" · ")),
+    el("span", {class: "session-meta"}, [session.agent, session.mission || session.branch,
+                                         ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · ")),
     el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),
+    el("button", {class: "tag-edit", title: "Tags", "aria-label": "Tags"}, "#"),
   ];
   if (session.approvals && session.approvals.length) {
     children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
@@ -296,6 +367,7 @@ function followRail() {
     const item = event.target.closest("li[data-name]");
     if (!item) return;
     if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
+    if (event.target.closest(".tag-edit")) { editTags(item.dataset.name); return; }
     openInPane(item.dataset.name);
     document.body.classList.remove("rail-open");
   };
@@ -877,6 +949,7 @@ async function main() {
   app.selection = recall("multigr8.selection", app.selection);
   app.pins = new Set(recall("multigr8.pins", []));
   app.collapsed = new Set(recall("multigr8.collapsed", []));
+  app.savedViews = recall("multigr8.views", []);
   followNavigator();
   followMissionDialog();
   followRail();
