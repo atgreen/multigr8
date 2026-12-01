@@ -214,6 +214,7 @@ node tests/usage.mjs                                 # the subscription's 5h/7d 
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
 node tests/projects.mjs                              # the first session on a repo makes its project and namespace; archive, delete; 100 sessions, 17 projects
 node tests/images.mjs                                # sessions start from the dialog's image, else the project's default, else the GUI's; the digest is kept
+node tests/boot.mjs                                  # a starting session prints its steps as they happen, then gives way to the terminal
 node tests/settings.mjs                              # the gear: credentials, logins and passkeys without the palette; fits a phone
 node tests/credentials.mjs                           # set a GitHub token in the browser once; it never comes back; sessions get a stand-in
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on

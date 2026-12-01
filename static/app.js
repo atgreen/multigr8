@@ -1370,8 +1370,11 @@ function renderPane(pane) {
   $('[data-action="review"]', element).disabled = !running;
   renderApprovals(pane, session);
   if (running) {
-    hideMessage(pane);
+    if (pane.booting) leaveBoot(pane); else hideMessage(pane);
     if (!pane.socket) connect(pane);
+  } else if (session.state === "starting" && session.boot) {
+    disconnect(pane);
+    showBoot(pane, session.boot);
   } else {
     disconnect(pane);
     const why = {
@@ -1399,8 +1402,75 @@ async function answer(name, host, allow) {
   } catch (error) { toast(error.message, "error"); }
 }
 
+// The boot log: a starting session's steps, printed as each begins, as a machine
+// prints its boot, with the step under way spinning and timed. It scrolls away as the
+// terminal arrives.
+const BOOT_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function showBoot(pane, steps) {
+  const box = $(".pane-message", pane.element);
+  if (!pane.booting) {
+    pane.booting = {printed: new Set()};
+    box.replaceChildren(el("div", {class: "boot-log", role: "log", "aria-live": "polite"}));
+    box.classList.add("boot");
+  }
+  // What has happened, and the step under way; what is still to come isn't printed yet.
+  const now = steps.findIndex((s) => s.state === "todo");
+  const shown = steps.filter((s, i) => s.state !== "todo" || i === now);
+  const log = $(".boot-log", box);
+  let delay = 0;   // fresh lines type one after another
+  log.replaceChildren(...shown.map((step) => {
+    const current = step.state === "todo";
+    const fresh = !pane.booting.printed.has(step.label);
+    pane.booting.printed.add(step.label);
+    const text = el("span", {class: "boot-text"}, step.label);
+    const start = delay;
+    if (fresh) delay += step.label.length * 22 + 120;
+    return el("div", {class: `boot-line ${current ? "now" : step.state}${fresh && !calm() ? " typing" : ""}`,
+                      style: `--chars: ${step.label.length}; --delay: ${start}ms`},
+      el("span", {class: "boot-mark"}, step.state === "done" ? "✓" : step.state === "failed" ? "✗" : calm() ? "▸" : BOOT_SPINNER[0]),
+      text,
+      el("span", {class: current ? "boot-cursor" : "boot-cursor-slot"}),
+      el("span", {class: "boot-time", "data-since": step.since || "", "data-until": step.until || ""}),
+      step.note ? el("div", {class: "boot-note"}, step.note) : "");
+  }));
+  box.hidden = false;
+  $(".terminal-host", pane.element).hidden = true;
+  tickBoot();
+}
+
+function leaveBoot(pane) {
+  const box = $(".pane-message", pane.element);
+  pane.booting = null;
+  if (calm()) { hideMessage(pane); box.classList.remove("boot"); return; }
+  box.classList.add("leaving");
+  setTimeout(() => { hideMessage(pane); box.classList.remove("boot", "leaving"); }, 450);
+  $(".terminal-host", pane.element).classList.add("arriving");
+}
+
+function bootSeconds(seconds) {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+let bootFrame = 0;
+function tickBoot() {
+  const times = document.querySelectorAll(".boot-time");
+  if (!times.length) return;
+  bootFrame = (bootFrame + 1) % BOOT_SPINNER.length;
+  if (!calm()) for (const mark of document.querySelectorAll(".boot-line.now .boot-mark")) mark.textContent = BOOT_SPINNER[bootFrame];
+  for (const time of times) {
+    const since = Date.parse(time.dataset.since), until = Date.parse(time.dataset.until);
+    const end = Number.isNaN(until) ? Date.now() : until;
+    time.textContent = Number.isNaN(since) ? "" : bootSeconds(Math.max(0, Math.round((end - since) / 1000)));
+  }
+}
+setInterval(tickBoot, 100);
+
 function showMessage(pane, text) {
   const box = $(".pane-message", pane.element);
+  pane.booting = null;
+  box.classList.remove("boot", "leaving");
   box.textContent = text;
   box.hidden = false;
   $(".terminal-host", pane.element).hidden = true;

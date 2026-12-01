@@ -99,6 +99,89 @@ call or state report. A session nothing was heard from isn't judged."
                                         (jget condition "message"))
                                 return (truncate-string (jget condition "message") 200)))))
 
+;;; The boot log: a starting session's steps, from its Pod, for the pane to show as
+;;; they happen rather than Kubernetes' one line about incomplete containers.
+
+(defun image-short-name (image)
+  "IMAGE without its registry and path: multigr8-agent:a6a84da."
+  (let ((slash (position #\/ image :from-end t)))
+    (if slash (subseq image (1+ slash)) image)))
+
+(defun container-status (pod name)
+  (find name (append (jlist pod "status" "initContainerStatuses") (jlist pod "status" "containerStatuses"))
+        :key (lambda (status) (jget status "name")) :test #'equal))
+
+(defun pod-condition (pod type)
+  (find type (jlist pod "status" "conditions") :key (lambda (c) (jget c "type")) :test #'equal))
+
+(defun boot-step (label done &key since until failed note)
+  "One step of the boot log: DONE, or FAILED (with NOTE), else still to come."
+  (obj "label" label "state" (cond (failed "failed") (done "done") (t "todo"))
+       "since" (or since :null) "until" (or until :null) "note" (or note :null)))
+
+(defun container-step (pod name label &key since)
+  "The step of POD's container NAME: done once it has run to success (or runs, for
+the last), failed when it can't start or exits badly."
+  (let* ((status (container-status pod name))
+         (state (and status (jget status "state")))
+         (waiting (and state (jget state "waiting")))
+         (terminated (and state (jget state "terminated")))
+         (running (and state (jget state "running"))))
+    (cond (terminated
+           (let ((ok (eql 0 (jget terminated "exitCode"))))
+             (boot-step label ok :since (jget terminated "startedAt") :until (jget terminated "finishedAt")
+                                 :failed (not ok)
+                                 :note (and (not ok) (format nil "exited ~A" (jget terminated "exitCode"))))))
+          (running (boot-step label (equal name "agent") :since (jget running "startedAt")
+                                                         :until (and (equal name "agent") (jget running "startedAt"))))
+          ((and waiting (not (member (jget waiting "reason") '("PodInitializing" "ContainerCreating") :test #'equal)))
+           (boot-step label nil :since since :failed t
+                                :note (format nil "~A~@[: ~A~]" (jget waiting "reason")
+                                              (and (jget waiting "message") (truncate-string (jget waiting "message") 160)))))
+          (t (boot-step label nil :since since)))))
+
+(defun boot-steps (claim pod)
+  "A starting session's steps, in order, from its CLAIM and POD."
+  (let* ((created (and pod (jget pod "metadata" "creationTimestamp")))
+         (scheduled (and pod (pod-condition pod "PodScheduled")))
+         (scheduled-at (and scheduled (equal (jget scheduled "status") "True") (jget scheduled "lastTransitionTime")))
+         (node (and pod (jget pod "spec" "nodeName")))
+         (inits (and pod (mapcar (lambda (c) (jget c "name")) (jlist pod "spec" "initContainers"))))
+         (first-container (or (first inits) "agent"))
+         (first-status (and pod (container-status pod first-container)))
+         (first-started (and first-status
+                             (or (jget first-status "state" "running" "startedAt")
+                                 (jget first-status "state" "terminated" "startedAt"))))
+         (image (and pod (jget (first (append (jlist pod "spec" "initContainers") (jlist pod "spec" "containers"))) "image")))
+         (repo (and claim (annotation claim (note "repo"))))
+         (agent (or (and claim (annotation claim (note "agent"))) "the agent"))
+         (fenced (and pod (find "gr8s.io/NetworkReady" (jlist pod "spec" "readinessGates")
+                                :key (lambda (g) (jget g "conditionType")) :test #'equal)))
+         (fence (and fenced (pod-condition pod "gr8s.io/NetworkReady"))))
+    (if (null pod)
+        (list (boot-step "making the Pod" nil))
+        (remove nil
+                (list (boot-step (if node (format nil "scheduled on ~A" node) "finding a node") scheduled-at
+                                 :since created :until scheduled-at
+                                 :note (and scheduled (not scheduled-at) (jget scheduled "message")))
+                      (and fenced
+                           (boot-step "fencing the network (gr8s)" (equal (and fence (jget fence "status")) "True")
+                                      :since created :until (and fence (jget fence "lastTransitionTime"))))
+                      ;; The first container starts once the image is on the node.
+                      (let ((step (container-step pod first-container "") ))
+                        (if (equal (jget step "state") "failed")
+                            (boot-step (format nil "pulling ~A" (image-short-name image)) nil
+                                       :since scheduled-at :failed t :note (jget step "note"))
+                            (boot-step (format nil "pulling ~A" (image-short-name image)) first-started
+                                       :since scheduled-at :until first-started)))
+                      (and (member "clone" inits :test #'equal)
+                           (container-step pod "clone" (if (plusp (length (or repo "")))
+                                                           (format nil "cloning ~A" (or (repo-project repo) repo))
+                                                           "preparing the workspace")))
+                      (and (member "gr8" inits :test #'equal)
+                           (container-step pod "gr8" "copying gr8 in"))
+                      (container-step pod "agent" (format nil "starting ~A" agent)))))))
+
 (defun session-state (record)
   "One of starting, working, needs-you, finished, stopped, failed."
   (let* ((claim (session-claim record))
@@ -196,7 +279,8 @@ when given."
          "approvals" (coerce (loop for (host . time) in (session-approvals record)
                                    collect (obj "host" host "time" (iso-time time)))
                              'vector)
-         "tmux" (coerce (session-tmux) 'vector))))
+         "tmux" (coerce (session-tmux) 'vector)
+         "boot" (if (equal (session-state record) "starting") (coerce (boot-steps claim pod) 'vector) :null))))
 
 (defun sessions-json ()
   (with-state

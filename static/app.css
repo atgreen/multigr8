@@ -303,3 +303,33 @@ body.login { display: grid; place-items: center; }
 .settings-actions, .settings-login { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .settings-login span { flex: 1 1 auto; }
 @media (max-width: 640px) { #palette-button, #health, #capacity { display: none; } }
+
+/* The boot log (a starting session's steps), in the terminal's own type. */
+.pane-message.boot { place-items: start stretch; text-align: left; background: #0f1115; overflow: hidden; }
+.boot-log { font-family: ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace; font-size: 13px;
+            line-height: 1.7; color: #e6e6e6; max-width: 72ch; }
+.boot-line { display: grid; grid-template-columns: 2ch max-content 1ch 1fr; align-items: baseline; column-gap: 1ch; }
+.boot-mark { color: #7ee0a1; }
+.boot-line.done { color: #8a909c; }
+.boot-line.done .boot-mark { color: #4f9f6f; }
+.boot-line.failed, .boot-line.failed .boot-mark { color: #f0a080; }
+.boot-time { justify-self: end; color: #6b7280; font-variant-numeric: tabular-nums; padding-left: 2ch; }
+.boot-note { grid-column: 2 / -1; color: #f0a080; white-space: normal; font-size: 12px; }
+.boot-cursor { width: 1ch; height: 1.1em; background: #7ee0a1; animation: boot-blink 1.06s steps(1) infinite; align-self: center; }
+.boot-line.typing .boot-text { display: inline-block; overflow: hidden; white-space: nowrap; width: 0;
+                               animation: boot-type calc(var(--chars) * 22ms) steps(var(--chars)) var(--delay, 0ms) forwards; }
+.boot-line.typing .boot-mark, .boot-line.typing .boot-time, .boot-line.typing .boot-cursor {
+  opacity: 0; animation: boot-show 0s calc(var(--delay, 0ms) + var(--chars, 20) * 22ms) forwards; }
+.boot-line.typing .boot-cursor { animation: boot-show 0s calc(var(--delay, 0ms) + var(--chars, 20) * 22ms) forwards,
+                                            boot-blink 1.06s steps(1) calc(var(--delay, 0ms) + var(--chars, 20) * 22ms) infinite; }
+.pane-message.boot.leaving .boot-log { animation: boot-leave .45s ease-in forwards; }
+.terminal-host.arriving { animation: boot-arrive .45s ease-out; }
+@keyframes boot-type { to { width: calc(var(--chars) * 1ch); } }
+@keyframes boot-show { to { opacity: 1; } }
+@keyframes boot-blink { 50% { opacity: 0; } }
+@keyframes boot-leave { to { transform: translateY(-40%); opacity: 0; } }
+@keyframes boot-arrive { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .boot-cursor, .boot-line.typing .boot-text, .pane-message.boot.leaving .boot-log, .terminal-host.arriving { animation: none; }
+  .boot-line.typing .boot-text { width: auto; }
+}

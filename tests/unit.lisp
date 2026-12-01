@@ -1501,3 +1501,46 @@
       (signals multigr8::bad-request (project "{\"project\": \"old\"}"))
       (signals multigr8::bad-request (project "{\"project\": \"going\"}"))
       (is (null (project "{\"project\": \"\", \"repo\": \"\"}")) "no project, no repository: none"))))
+
+;; The boot log: a starting session's steps from its Pod, as they happen.
+(defparameter +booting-pod+
+  "{\"metadata\": {\"creationTimestamp\": \"2026-12-01T22:47:05Z\"},
+    \"spec\": {\"nodeName\": \"gr8s-local\",
+               \"initContainers\": [{\"name\": \"clone\", \"image\": \"registry.example:5000/multigr8-agent:a6a84da\"},
+                                    {\"name\": \"gr8\", \"image\": \"registry.example:5000/gr8:in-pod\"}],
+               \"containers\": [{\"name\": \"agent\", \"image\": \"registry.example:5000/multigr8-agent:a6a84da\"}],
+               \"readinessGates\": [{\"conditionType\": \"gr8s.io/NetworkReady\"}]},
+    \"status\": {\"conditions\": [{\"type\": \"PodScheduled\", \"status\": \"True\", \"lastTransitionTime\": \"2026-12-01T22:47:06Z\"},
+                                 {\"type\": \"gr8s.io/NetworkReady\", \"status\": \"True\", \"lastTransitionTime\": \"2026-12-01T22:47:07Z\"}],
+               \"initContainerStatuses\": [~A],
+               \"containerStatuses\": [~A]}}")
+
+(defun booting-pod (inits containers)
+  (multigr8::parse-json (format nil +booting-pod+ inits containers)))
+
+(test boot-log-follows-the-pod
+  (let ((claim (multigr8::parse-json "{\"metadata\": {\"annotations\": {\"multigr8.gr8s.io/repo\": \"https://github.com/libffi/libffi\", \"multigr8.gr8s.io/agent\": \"claude\"}}}")))
+    (flet ((steps (pod) (map 'list (lambda (s) (list (multigr8::jget s "label") (multigr8::jget s "state")))
+                             (multigr8::boot-steps claim pod))))
+      ;; Pulling: scheduled and fenced, the image not yet on the node.
+      (is (equal '(("scheduled on gr8s-local" "done") ("fencing the network (gr8s)" "done")
+                   ("pulling multigr8-agent:a6a84da" "todo") ("cloning libffi/libffi" "todo")
+                   ("copying gr8 in" "todo") ("starting claude" "todo"))
+                 (steps (booting-pod "{\"name\": \"clone\", \"state\": {\"waiting\": {\"reason\": \"PodInitializing\"}}}"
+                                     "{\"name\": \"agent\", \"state\": {\"waiting\": {\"reason\": \"PodInitializing\"}}}"))))
+      ;; A pull that fails says so, on the pull.
+      (let ((failed (multigr8::boot-steps claim (booting-pod "{\"name\": \"clone\", \"state\": {\"waiting\": {\"reason\": \"ImagePullBackOff\", \"message\": \"Back-off pulling image\"}}}" ""))))
+        (is (equal "failed" (multigr8::jget (elt failed 2) "state")))
+        (is (search "ImagePullBackOff" (multigr8::jget (elt failed 2) "note"))))
+      ;; Cloning: the image is there, since the clone started.
+      (is (equal '("cloning libffi/libffi" "todo")
+                 (fourth (steps (booting-pod "{\"name\": \"clone\", \"state\": {\"running\": {\"startedAt\": \"2026-12-01T22:51:00Z\"}}}" "")))))
+      (is (equal '("pulling multigr8-agent:a6a84da" "done")
+                 (third (steps (booting-pod "{\"name\": \"clone\", \"state\": {\"running\": {\"startedAt\": \"2026-12-01T22:51:00Z\"}}}" "")))))
+      ;; All done once the agent runs.
+      (is (every (lambda (s) (equal "done" (second s)))
+                 (steps (booting-pod "{\"name\": \"clone\", \"state\": {\"terminated\": {\"exitCode\": 0, \"startedAt\": \"2026-12-01T22:51:00Z\", \"finishedAt\": \"2026-12-01T22:51:32Z\"}}},
+                                      {\"name\": \"gr8\", \"state\": {\"terminated\": {\"exitCode\": 0, \"startedAt\": \"2026-12-01T22:51:33Z\", \"finishedAt\": \"2026-12-01T22:51:37Z\"}}}"
+                                     "{\"name\": \"agent\", \"state\": {\"running\": {\"startedAt\": \"2026-12-01T22:51:38Z\"}}}"))))
+      ;; Before the Pod: one step.
+      (is (equal '(("making the Pod" "todo")) (steps nil))))))
