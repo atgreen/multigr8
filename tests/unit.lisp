@@ -429,6 +429,14 @@
       (is (<= (length (multigr8::session-events record)) multigr8::+timeline-limit+))
       (is (string= "step 299" (multigr8::jget (aref (multigr8::session-timeline "s-x") (1- (length (multigr8::session-timeline "s-x")))) "text"))))))
 
+(test input-for-a-session
+  ;; What may be typed into a session from the GUI (multigr8-eco.1).
+  (is (string= "yes, go ahead" (multigr8::validate-input "yes, go ahead")))
+  (is (string= (format nil "line one~%line two") (multigr8::validate-input (format nil "line one~%line two"))))
+  (dolist (bad (list "" (make-string 5000 :initial-element #\a) (format nil "~C[31m" (code-char 27))
+                     (string (code-char 3)) 42))
+    (signals multigr8::bad-request (multigr8::validate-input bad))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

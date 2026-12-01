@@ -466,6 +466,34 @@ BAD-REQUEST for anything else (multigr8-bl1.5)."
   (release-egress name)
   name)
 
+(defparameter +max-input-bytes+ 4096)
+
+(defun validate-input (text)
+  "TEXT to type into a session: 1 to +MAX-INPUT-BYTES+ bytes, no control characters
+but newline and tab (an escape could drive the agent's terminal). BAD-REQUEST else."
+  (unless (and (stringp text) (plusp (length text))) (bad-request "nothing to type"))
+  (when (> (length (utf8 text)) +max-input-bytes+) (bad-request "at most ~D bytes at once" +max-input-bytes+))
+  (when (find-if (lambda (c) (and (< (char-code c) 32) (not (member c '(#\Newline #\Tab))))) text)
+    (bad-request "control characters can't be typed from here"))
+  text)
+
+(defun send-input (name text &key enter)
+  "Type TEXT into session NAME's agent window, as keys, then Enter when ENTER
+(multigr8-eco.1). Run by exec with no shell between, so nothing in TEXT is a command."
+  (validate-input text)
+  (multiple-value-bind (out failure)
+      (exec-run (sessions-namespace) name "agent" (append (session-tmux) (list "send-keys" "-t" "main" "-l" text)))
+    (when failure (bad-request "couldn't type into ~A: ~A" name (or failure out))))
+  (when enter
+    (exec-run (sessions-namespace) name "agent" (append (session-tmux) '("send-keys" "-t" "main" "Enter"))))
+  name)
+
+(defun restart-session (name)
+  "Stop session NAME and start it again on its workspace."
+  (stop-session name)
+  (wait-for-pod-gone name)
+  (start-session name))
+
 (defun delete-session (name)
   "Delete the session: Pod, claim, policy and history."
   (ignore-errors (set-desired name "deleted"))
