@@ -1531,7 +1531,8 @@
       ;; A pull that fails says so, on the pull.
       (let ((failed (multigr8::boot-steps claim (booting-pod "{\"name\": \"clone\", \"state\": {\"waiting\": {\"reason\": \"ImagePullBackOff\", \"message\": \"Back-off pulling image\"}}}" ""))))
         (is (equal "failed" (multigr8::jget (elt failed 2) "state")))
-        (is (search "ImagePullBackOff" (multigr8::jget (elt failed 2) "note"))))
+        (is (search "ImagePullBackOff" (multigr8::jget (elt failed 2) "note")))
+        (is (equal "todo" (multigr8::jget (elt failed 3) "state")) "said once, on the pull, not the clone too"))
       ;; Cloning: the image is there, since the clone started.
       (is (equal '("cloning libffi/libffi" "todo")
                  (fourth (steps (booting-pod "{\"name\": \"clone\", \"state\": {\"running\": {\"startedAt\": \"2026-12-01T22:51:00Z\"}}}" "")))))

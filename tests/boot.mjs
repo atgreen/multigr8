@@ -57,6 +57,7 @@ await starting(steps({label: "pulling multigr8-agent:a6a84da", state: "failed", 
                       note: "ImagePullBackOff: Back-off pulling image"}));
 shown = await lines();
 check(shown[2].mark === "✗" && shown[2].note.includes("ImagePullBackOff"), "a failed step is crossed, with why");
+check(shown.length === 3 && !shown.some((l) => l.cls.includes("now")), "and nothing is under way after it");
 
 // Running: the log gives way to the terminal.
 await evaluate(`(() => { const s = {...app.sessions.get(${JSON.stringify(name)}), state: "working", phase: "Running", boot: null};

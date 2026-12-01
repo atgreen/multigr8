@@ -7,7 +7,7 @@ FROM registry.fedoraproject.org/fedora:44
 RUN dnf install -y --setopt=install_weak_deps=False \
       `# the session: terminal, git, everyday tools` \
       tmux git git-lfs openssh-clients curl wget ca-certificates gnupg2 \
-      less vim-minimal nano emacs-nox procps-ng findutils which file diffutils patch \
+      less vim-minimal nano procps-ng findutils which file diffutils patch \
       tar xz gzip bzip2 zstd unzip zip jq yq ripgrep fd-find tree gh rsync \
       `# C and C++, and libffi's build and testsuite` \
       make gcc gcc-c++ clang lld gdb valgrind strace ltrace cmake ninja-build \
@@ -45,6 +45,10 @@ RUN curl -fsSL -o /tmp/icl.rpm \
 
 RUN npm install -g --prefix /usr/local @anthropic-ai/claude-code @openai/codex typescript \
  && npm cache clean --force
+
+# Additions go in layers of their own, after the big ones, so a node that has the
+# image before them pulls only what is new.
+RUN dnf install -y --setopt=install_weak_deps=False emacs-nox && dnf clean all
 
 # SSL_CERT_DIR: one PEM per CA. /etc/ssl/certs also holds OpenSSL's TRUSTED
 # CERTIFICATE bundle, which tools that read the whole directory (ocicl) warn they

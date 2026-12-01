@@ -1416,7 +1416,10 @@ function showBoot(pane, steps) {
     box.classList.add("boot");
   }
   // What has happened, and the step under way; what is still to come isn't printed yet.
-  const now = steps.findIndex((s) => s.state === "todo");
+  // Nothing is under way after a failure: the log stops there.
+  const failed = steps.findIndex((s) => s.state === "failed");
+  const todo = steps.findIndex((s) => s.state === "todo");
+  const now = failed >= 0 && failed < todo ? -1 : todo;
   const shown = steps.filter((s, i) => s.state !== "todo" || i === now);
   const log = $(".boot-log", box);
   let delay = 0;   // fresh lines type one after another

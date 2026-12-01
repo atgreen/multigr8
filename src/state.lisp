@@ -174,10 +174,14 @@ the last), failed when it can't start or exits badly."
                                        :since scheduled-at :failed t :note (jget step "note"))
                             (boot-step (format nil "pulling ~A" (image-short-name image)) first-started
                                        :since scheduled-at :until first-started)))
+                      ;; The first container waiting on its image is the pull's failure, said once.
                       (and (member "clone" inits :test #'equal)
-                           (container-step pod "clone" (if (plusp (length (or repo "")))
-                                                           (format nil "cloning ~A" (or (repo-project repo) repo))
-                                                           "preparing the workspace")))
+                           (let ((label (if (plusp (length (or repo "")))
+                                            (format nil "cloning ~A" (or (repo-project repo) repo))
+                                            "preparing the workspace")))
+                             (if (and (equal first-container "clone") (null first-started))
+                                 (boot-step label nil)
+                                 (container-step pod "clone" label))))
                       (and (member "gr8" inits :test #'equal)
                            (container-step pod "gr8" "copying gr8 in"))
                       (container-step pod "agent" (format nil "starting ~A" agent)))))))
