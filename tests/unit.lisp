@@ -583,6 +583,32 @@
   (signals multigr8::bad-request
     (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "backlog" "agent" "claude" "items" #()))))
 
+(test scheduled-missions
+  ;; Cron, in UTC, and a dated run of the mission each time (multigr8-str.4).
+  (flet ((at (string) (multigr8::parse-iso-time string))
+         (next (cron from) (let ((n (multigr8::cron-next (multigr8::parse-cron cron) (multigr8::parse-iso-time from))))
+                             (and n (multigr8::iso-time n)))))
+    (is (equal "2026-12-02T09:30:00Z" (next "30 9 * * *" "2026-12-01T09:30:00Z")))
+    (is (equal "2026-12-01T09:45:00Z" (next "*/15 * * * *" "2026-12-01T09:31:10Z")))
+    (is (equal "2026-12-07T09:00:00Z" (next "0 9 * * 1-5" "2026-12-04T10:00:00Z")))
+    (is (equal "2026-12-05T00:00:00Z" (next "0 0 * * 0,6" "2026-12-04T10:00:00Z")))
+    (is (equal "2027-01-01T00:00:00Z" (next "0 0 1 1 *" "2026-12-04T10:00:00Z")))
+    (is (null (multigr8::parse-cron "61 * * * *")))
+    (is (null (multigr8::parse-cron "every day")))
+    (flet ((mission (status)
+             (multigr8::obj "metadata" (multigr8::obj "name" "nightly" "creationTimestamp" "2026-12-01T09:00:00Z")
+                            "spec" (multigr8::obj "brief" "Update the deps." "strategy" "solo" "schedule" "30 9 * * *")
+                            "status" status)))
+      (is (equal "20261201-0930" (multigr8::mission-run-due (mission (multigr8::obj)) (at "2026-12-01T09:31:00Z"))))
+      (is (null (multigr8::mission-run-due (mission (multigr8::obj)) (at "2026-12-01T09:29:00Z"))))
+      (is (null (multigr8::mission-run-due (mission (multigr8::obj "lastRun" "2026-12-01T09:30:00Z")) (at "2026-12-01T12:00:00Z"))))
+      (is (null (multigr8::mission-sessions (mission (multigr8::obj)))))
+      (let ((made (multigr8::mission-sessions (mission (multigr8::obj "runs" #("20261201-0930" "20261202-0930"))))))
+        (is (equal '("s-nightly-20261201-0930" "s-nightly-20261202-0930") (mapcar #'car made)))
+        (is (search "20261202-0930" (multigr8::jget (cdr (second made)) "title"))))))
+  (signals multigr8::bad-request
+    (multigr8::validate-mission (multigr8::obj "brief" "x" "strategy" "solo" "agent" "claude" "schedule" "nightly"))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

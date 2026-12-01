@@ -36,6 +36,7 @@
          "items" (length (jlist spec "items"))
          "n" (or (jget spec "n") :null)
          "priority" (or (jget spec "priority") 0)
+         "schedule" (or (jget spec "schedule") :null)
          "maxRunning" (or (jget spec "maxRunning") :null)
          "agent" (or (jget spec "agent") "claude")
          "repo" (or (jget spec "repo") "")
@@ -87,11 +88,21 @@ default), else spec.maxRunning; NIL, no limit."
     (and (integerp n) (plusp n) n)))
 
 (defun mission-sessions (object)
-  "The sessions Mission OBJECT asks for, as (name . spec) pairs."
+  "The sessions Mission OBJECT asks for, as (name . spec) pairs: its strategy's, or
+for a scheduled mission, its strategy's once per run in status.runs, the run's
+stamp in their names and titles."
+  (if (plusp (length (or (jget object "spec" "schedule") "")))
+      (loop for run in (jlist object "status" "runs")
+            append (loop for (name . spec) in (strategy-sessions object (format nil "~A-~A" (slug (object-name object) :max 40) run))
+                         do (setf (gethash "title" spec) (truncate-string (format nil "~A (~A)" (jget spec "title") run) 200))
+                         collect (cons name spec)))
+      (strategy-sessions object (slug (object-name object) :max 40))))
+
+(defun strategy-sessions (object base)
+  "The sessions Mission OBJECT's strategy asks for, named s-BASE...."
   (let* ((mission (object-name object))
          (spec (or (jget object "spec") (obj)))
-         (brief (or (jget spec "brief") ""))
-         (base (slug mission :max 40)))
+         (brief (or (jget spec "brief") "")))
     (flet ((session (name title prompt)
              (cons name (obj "agent" (or (jget spec "agent") "claude")
                              "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
@@ -250,6 +261,104 @@ retries and parked items on its status; the controller makes the retries."
                                                                     collect (nth (1- i) (jlist object "spec" "items")))
                                                               'vector))))))))
 
+;;; Scheduled missions (multigr8-str.4): spec.schedule, cron in UTC.
+
+(defun parse-cron-field (text low high)
+  "The values cron field TEXT allows, from LOW to HIGH; NIL when malformed."
+  (ignore-errors
+   (let ((values '()))
+     (dolist (part (uiop:split-string text :separator ",") (sort (remove-duplicates values) #'<))
+       (let* ((slash (position #\/ part))
+              (range (subseq part 0 slash))
+              (step (if slash (parse-integer part :start (1+ slash)) 1))
+              (dash (position #\- range)))
+         (multiple-value-bind (from to)
+             (cond ((string= range "*") (values low high))
+                   (dash (values (parse-integer range :end dash) (parse-integer range :start (1+ dash))))
+                   (t (let ((n (parse-integer range))) (values n (if slash high n)))))
+           (unless (and (plusp step) (<= low from to high)) (return nil))
+           (loop for v from from to to by step do (push v values))))))))
+
+(defun parse-cron (text)
+  "Cron TEXT (minute hour day-of-month month day-of-week) as a list of the values
+each field allows, and whether day of month and day of week were each given; NIL
+when it isn't one."
+  (let ((fields (remove "" (uiop:split-string (or text "") :separator '(#\Space #\Tab)) :test #'string=)))
+    (when (= 5 (length fields))
+      (let ((parsed (loop for field in fields
+                          for (low high) in '((0 59) (0 23) (1 31) (1 12) (0 7))
+                          collect (parse-cron-field field low high))))
+        (when (every #'identity parsed)
+          ;; Sunday is 0 or 7.
+          (setf (fifth parsed) (remove-duplicates (substitute 0 7 (fifth parsed))))
+          (append parsed (list (string/= (third fields) "*") (string/= (fifth fields) "*"))))))))
+
+(defun cron-next (cron after)
+  "The first minute, in UTC, after universal time AFTER that CRON allows; NIL
+within no year."
+  (destructuring-bind (minutes hours days months weekdays day-given weekday-given) cron
+    (let ((time (* 60 (1+ (floor after 60))))
+          (limit (+ after (* 400 24 3600))))
+      (loop while (< time limit)
+            do (multiple-value-bind (s mi h d mo y dow) (decode-universal-time time 0)
+                 (declare (ignore s))
+                 (let ((day-ok (let ((by-day (member d days))
+                                     (by-weekday (member (mod (1+ dow) 7) weekdays)))
+                                 ;; Both given: either will do, as cron has it.
+                                 (if (and day-given weekday-given) (or by-day by-weekday) (and by-day by-weekday)))))
+                   (cond ((not (and (member mo months) day-ok))
+                          (setf time (+ (encode-universal-time 0 0 0 d mo y 0) (* 24 3600))))
+                         ((not (member h hours))
+                          (setf time (+ (encode-universal-time 0 0 h d mo y 0) 3600)))
+                         ((not (member mi minutes)) (incf time 60))
+                         (t (return time)))))))))
+
+(defun run-stamp (time)
+  (multiple-value-bind (s mi h d mo y) (decode-universal-time time 0)
+    (declare (ignore s))
+    (format nil "~4,'0D~2,'0D~2,'0D-~2,'0D~2,'0D" y mo d h mi)))
+
+(defun mission-run-due (object now)
+  "The stamp of scheduled OBJECT's run due by NOW, the latest of any missed; NIL
+when none is."
+  (let* ((cron (parse-cron (jget object "spec" "schedule")))
+         (since (or (parse-iso-time (or (jget object "status" "lastRun") ""))
+                    (parse-iso-time (or (jget object "metadata" "creationTimestamp") ""))
+                    now)))
+    (when cron
+      (loop with due = nil
+            for next = (cron-next cron since) then (cron-next cron next)
+            repeat 100000
+            while (and next (<= next now))
+            do (setf due next)
+            finally (return (and due (run-stamp due)))))))
+
+(defun stamp-time (stamp)
+  (encode-universal-time 0 (parse-integer stamp :start 11 :end 13) (parse-integer stamp :start 9 :end 11)
+                         (parse-integer stamp :start 6 :end 8) (parse-integer stamp :start 4 :end 6)
+                         (parse-integer stamp :end 4) 0))
+
+(defun start-due-runs ()
+  "Record a run on each scheduled mission whose time has come; the controller makes
+its sessions. Only the last 50 runs are kept on the status."
+  (let ((now (get-universal-time)))
+    (dolist (object (with-state (alexandria:hash-table-values *missions*)))
+      (let ((run (and (plusp (length (or (jget object "spec" "schedule") "")))
+                      (not (jget object "metadata" "deletionTimestamp"))
+                      (mission-run-due object now))))
+        (when run
+          (let ((runs (append (jlist object "status" "runs") (list run))))
+            (log-info "mission ~A: run ~A" (object-name object) run)
+            (handler-case
+                (kube-merge-patch (missions-path (object-name object) "status")
+                                  (obj "status" (obj "lastRun" (iso-time (stamp-time run))
+                                                     "runs" (coerce (last runs 50) 'vector))))
+              (error (e) (log-warn "mission ~A schedule: ~A" (object-name object) e)))
+            ;; Seen at once, so the next second doesn't run it again.
+            (with-state (setf (gethash "lastRun" (or (jget object "status")
+                                                     (setf (gethash "status" object) (obj))))
+                              (iso-time (stamp-time run))))))))))
+
 (defun report-dirty-missions ()
   "Write status.counts of each mission a session change touched since the last time,
 and move pipelines on."
@@ -271,7 +380,7 @@ and move pipelines on."
 (defun report-missions-loop ()
   "Every second, the counts of missions whose sessions changed: within 2 s of a change."
   (loop while *running*
-        do (handler-case (report-dirty-missions)
+        do (handler-case (progn (report-dirty-missions) (start-due-runs))
              (error (e) (log-warn "missions: ~A" e)))
            (sleep 1)))
 
@@ -359,6 +468,12 @@ What each of its sessions runs with is checked as a session's is."
     (let ((cap (jget spec "maxRunning")))
       (unless (or (null cap) (and (integerp cap) (<= 1 cap 200)))
         (bad-request "at most running is a whole number from 1 to 200")))
+    (let ((schedule (jget spec "schedule")))
+      (when (plusp (length (or schedule "")))
+        (unless (parse-cron schedule)
+          (bad-request "the schedule is cron, five fields in UTC, like 0 9 * * 1-5"))
+        (unless (member strategy '("solo" "parallel" "bestOf") :test #'equal)
+          (bad-request "only solo, parallel and best-of-N missions can be scheduled"))))
     (when (equal strategy "bestOf")
       (let ((n (jget spec "n")))
         (unless (and (integerp n) (<= 1 n 20)) (bad-request "best of n needs n from 1 to 20"))))
@@ -375,6 +490,7 @@ What each of its sessions runs with is checked as a session's is."
                    "n" (if (equal (jget spec "strategy") "bestOf") (jget spec "n") :omit)
                    "priority" (or (jget spec "priority") :omit)
                    "maxRunning" (or (jget spec "maxRunning") :omit)
+                   "schedule" (let ((s (jget spec "schedule"))) (if (plusp (length (or s ""))) s :omit))
                    "parallel" (if (equal (jget spec "strategy") "backlog") (or (jget spec "parallel") 2) :omit)
                    "agent" (jget spec "agent") "repo" (or (jget spec "repo") "") "base" (or (jget spec "base") "")
                    "hosts" (or (jget spec "hosts") #())

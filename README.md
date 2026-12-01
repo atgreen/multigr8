@@ -166,6 +166,7 @@ node tests/overlap.mjs                               # sessions that changed the
 node tests/pipeline.mjs                              # a plan session, then one per item of its plan
 node tests/caps.mjs                                  # per-mission caps, and priority in the queue
 node tests/backlog.mjs                               # a list worked through a few at a time
+node tests/schedule.mjs                              # scheduled missions: a dated run when due
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

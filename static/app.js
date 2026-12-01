@@ -1399,6 +1399,7 @@ async function createMission() {
   if (data.strategy === "backlog") data.parallel = Number(form.maxRunning.value) || 2;
   else if (form.maxRunning.value) data.maxRunning = Number(form.maxRunning.value);
   if (Number(form.priority.value)) data.priority = Number(form.priority.value);
+  if (form.schedule.value.trim()) data.schedule = form.schedule.value.trim();
   $("#mission-create").disabled = true;
   try {
     const {name} = await api("POST", "/api/missions", data);
