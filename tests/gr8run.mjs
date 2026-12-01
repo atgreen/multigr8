@@ -58,8 +58,11 @@ check(!JSON.stringify(pod).includes("REAL"), "and no real token");
 check(!("ANTHROPIC_API_KEY" in env), "and no API key's variable");
 check(agent.command.slice(0, 5).join(" ") === "/opt/gr8/gr8 --in-pod --cwd /home/agent --" &&
       agent.command.at(-1) === "claude", `its agent runs under gr8 (${agent.command.join(" ")})`);
-check(pod.spec.volumes.find((v) => v.name === "gr8")?.image?.reference === GR8 &&
-      agent.volumeMounts.find((m) => m.name === "gr8")?.mountPath === "/opt/gr8", "gr8 comes from an image volume");
+// Pod Security restricted allows no image volume, so an init container copies gr8 (multigr8-1uy.14).
+const copier = pod.spec.initContainers.find((c) => c.name === "gr8");
+check(copier?.image === GR8 && copier.command.join(" ") === "/gr8 --install /opt/gr8" &&
+      pod.spec.volumes.find((v) => v.name === "gr8")?.emptyDir &&
+      agent.volumeMounts.find((m) => m.name === "gr8")?.readOnly === true, "gr8 is copied into an emptyDir the agent runs it from");
 check(pod.metadata.labels["gr8s.io/gr8-command"] === "claude" && pod.metadata.labels["gr8s.io/gr8-run"] === name,
       "the Pod carries gr8's sandbox labels");
 check(pod.spec.readinessGates?.[0]?.conditionType === "gr8s.io/NetworkReady", "and waits on its network as gr8's do");

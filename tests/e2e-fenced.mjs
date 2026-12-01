@@ -41,7 +41,8 @@ const curl = (name, url) => inPod(name,
   `. /home/agent/.multigr8/toolkit/bin/multigr8-trust; curl -sS -m 20 -o /dev/null -w '%{http_code}' ${url}`);
 
 const created = await call("POST", "/api/sessions", {agent: "bash", title: "Fenced",
-  repo: "https://github.com/atgreen/gr8", branch: "multigr8/fenced", hosts: ["example.com"]});
+  repo: "https://github.com/atgreen/gr8", branch: "multigr8/fenced", hosts: ["example.com"],
+  ...(process.env.E2E_SIZE ? {size: process.env.E2E_SIZE} : {})});
 check(created.status === 201, `create a fenced session (${JSON.stringify(created.data)})`);
 const name = created.data.name;
 check(await until(async () => (await session(name))?.phase === "Running", 240), "it runs (the clone reached github.com)");
@@ -56,6 +57,22 @@ if (gr8run) {
 }
 const built = `gr8run.${ns}.${name}`;
 check(kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", built).ok, "gr8s built its ClusterNetworkPolicy");
+
+// Under gr8 (docs/prd.md, Phase 7), when the GUI mounts it: gr8 is the agent's first
+// process, Landlock confines the agent's shell, and the agent is told its sandbox.
+// A kubectl exec is beside gr8, not under it, so these run in the agent's tmux.
+if (process.env.MULTIGR8_GR8_IMAGE) {
+  const pid1 = inPod(name, "tr '\\0' ' ' </proc/1/cmdline").out;
+  check(pid1.startsWith("/opt/gr8/gr8 --in-pod"), `gr8 is PID 1 (${pid1.trim().slice(0, 60)})`);
+  const tmux = "/home/agent/.multigr8/toolkit/bin/tmux -S /tmp/multigr8.tmux";
+  inPod(name, `${tmux} send-keys -t main '(echo x > /dev/termination-log) 2>/dev/null && echo written > ~/gr8-check || echo denied > ~/gr8-check; echo context=\${#GR8_AGENT_CONTEXT} >> ~/gr8-check' Enter`);
+  check(await until(() => inPod(name, "cat ~/gr8-check").out.includes("context="), 20), "the agent's shell ran the check");
+  const seen = inPod(name, "cat ~/gr8-check").out;
+  check(seen.includes("denied"), "Landlock denies the agent a write outside its workspace");
+  check(inPod(name, "(echo x > /dev/termination-log) && echo written").out.includes("written"),
+        "which a process beside gr8 may make, so the denial is gr8's");
+  check(/context=[1-9]/.test(seen), "the agent is told it runs in gr8's sandbox");
+}
 
 // Default deny.
 check(curl(name, "https://example.com/").out.endsWith("200"), "an allowed host answers");
@@ -106,7 +123,8 @@ await call("DELETE", `/api/sessions/${name}`);
 
 // AgentSession.
 const object = {apiVersion: "multigr8.gr8s.io/v1alpha1", kind: "AgentSession",
-  metadata: {name: "verify-fencing", namespace: ns}, spec: {agent: "bash", title: "From kubectl"}};
+  metadata: {name: "verify-fencing", namespace: ns}, spec: {agent: "bash", title: "From kubectl",
+                                                            ...(process.env.E2E_SIZE ? {size: process.env.E2E_SIZE} : {})}};
 check(execFileSyncSafe(["apply", "-f", "-"], JSON.stringify(object)).ok, "apply an AgentSession");
 check(await until(async () => (await session("s-verify-fencing"))?.phase === "Running", 180), "its session runs");
 check(await until(() => kubectl("-n", ns, "get", "agentsession", "verify-fencing", "-o", "jsonpath={.status.state}").out.length > 0, 60),

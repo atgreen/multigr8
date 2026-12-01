@@ -163,7 +163,27 @@
 ;; Sessions under gr8 (multigr8-1uy.7): gr8 from an image volume is the agent
 ;; container's first process, and a fenced Pod carries gr8's sandbox labels.
 (test session-pod-under-gr8
+  ;; By default an init container copies gr8 into an emptyDir: Pod Security
+  ;; restricted allows no image volume (multigr8-1uy.14).
   (with-config (:image "img" :gr8-image "registry.example/gr8@sha256:abc")
+    (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude")))
+           (agent (multigr8::jget pod "spec" "containers" 0))
+           (copier (find-named "gr8" (multigr8::jget pod "spec" "initContainers")))
+           (volume (find-named "gr8" (multigr8::jget pod "spec" "volumes"))))
+      (is (multigr8::jget volume "emptyDir"))
+      (is (null (multigr8::jget volume "image")))
+      (is (equal "registry.example/gr8@sha256:abc" (multigr8::jget copier "image")))
+      (is (equalp #("/gr8" "--install" "/opt/gr8") (multigr8::jget copier "command")))
+      (is (eq nil (multigr8::jget copier "securityContext" "allowPrivilegeEscalation")))
+      (is (null (multigr8::jget (find-named "gr8" (multigr8::jget copier "volumeMounts")) "readOnly")))
+      (is (eq t (multigr8::jget (find-named "gr8" (multigr8::jget agent "volumeMounts")) "readOnly")))
+      (is (equal "/opt/gr8/gr8" (multigr8::jget agent "command" 0)))
+      ;; The namespace's quota needs limits on every container, init ones too.
+      (dolist (container (append (coerce (multigr8::jget pod "spec" "initContainers") 'list)
+                                 (coerce (multigr8::jget pod "spec" "containers") 'list)))
+        (is (multigr8::jget container "resources" "limits" "cpu") "~A has a CPU limit" (multigr8::jget container "name"))
+        (is (multigr8::jget container "resources" "limits" "memory") "~A has a memory limit" (multigr8::jget container "name")))))
+  (with-config (:image "img" :gr8-image "registry.example/gr8@sha256:abc" :gr8-mount :image)
     (let* ((pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude")))
            (agent (multigr8::jget pod "spec" "containers" 0))
            (volume (find-named "gr8" (multigr8::jget pod "spec" "volumes"))))
@@ -174,8 +194,9 @@
         (is (eq t (multigr8::jget mount "readOnly"))))
       (is (equalp #("/opt/gr8/gr8" "--in-pod" "--cwd" "/home/agent" "--" "multigr8-session" "claude")
                   (multigr8::jget agent "command")))
-      ;; The clone isn't the agent: it runs as before.
+      ;; The clone isn't the agent: it runs as before, and no copier is needed.
       (is (null (find-named "gr8" (multigr8::jget pod "spec" "initContainers" 0 "volumeMounts"))))
+      (is (null (find-named "gr8" (multigr8::jget pod "spec" "initContainers"))))
       ;; Unfenced, gr8s isn't asked to treat it as a sandbox, whose egress it would deny.
       (is (null (multigr8::jget pod "metadata" "labels" "gr8s.io/gr8-command")))))
   (with-config (:toolkit "tk" :gr8-image "g")

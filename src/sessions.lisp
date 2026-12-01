@@ -18,6 +18,10 @@
   ;; The gr8 image (ideally pinned by digest): set, each session's agent runs under
   ;; gr8 --in-pod, mounted from it as an image volume (multigr8-1uy.7).
   (gr8-image nil)
+  ;; How the agent's container gets gr8: :copy, an init container copies it into an
+  ;; emptyDir (Pod Security restricted allows no image volume, multigr8-1uy.14), or
+  ;; :image, mounted as an image volume.
+  (gr8-mount :copy)
   (storage "10Gi")
   (storage-class nil)
   (cpu-request "500m") (memory-request "1Gi")
@@ -303,11 +307,20 @@ variables (stand-ins, from egress.lisp)."
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
                             credentials))
          (size (find-size (jget spec "size")))
+         ;; Every container's, init ones too: the namespace's quota needs limits on
+         ;; each, and an init container's count toward the Pod's alongside the agent's.
+         (resources (obj "requests" (obj "cpu" (or (and size (size-cpu-request size)) (config-cpu-request *config*))
+                                         "memory" (or (and size (size-memory-request size))
+                                                      (config-memory-request *config*)))
+                         "limits" (obj "cpu" (or (and size (size-cpu-limit size)) (config-cpu-limit *config*))
+                                       "memory" (or (and size (size-memory-limit size))
+                                                    (config-memory-limit *config*)))))
          (home-mount (obj "name" "home" "mountPath" +home+))
          (trust-mount (obj "name" "egress-trust" "mountPath" "/run/multigr8/trust" "readOnly" t))
          (mounts (append (list home-mount) (and fenced (list trust-mount))))
          (labels (session-labels name agent (jget spec "mission")))
          (gr8 (config-gr8-image *config*))
+         (gr8-copied (and gr8 (eq (config-gr8-mount *config*) :copy)))
          (session-command (list (if toolkit
                                     (concatenate 'string +toolkit-bin+ "multigr8-session")
                                     "multigr8-session")
@@ -332,15 +345,26 @@ variables (stand-ins, from egress.lisp)."
                                      "fsGroup" 1000
                                      "seccompProfile" (obj "type" "RuntimeDefault"))
               "initContainers"
-              (arr (obj "name" "clone" "image" image
+              (coerce
+               (append
+                (list (obj "name" "clone" "image" image
                         "command" (if toolkit
                                       (arr "sh" "-c" "mkdir -p /tmp/tk && tar -C /tmp/tk -xJf /toolkit/toolkit.txz && exec /tmp/tk/bin/multigr8-clone")
                                       (arr "multigr8-clone"))
                         "env" (coerce clone-env 'vector)
                         "securityContext" (restricted-security-context)
+                        "resources" resources
                         "volumeMounts" (coerce (append mounts
                                                        (and toolkit (list (obj "name" "toolkit" "mountPath" "/toolkit" "readOnly" t))))
                                                'vector)))
+                (and gr8-copied
+                     (list (obj "name" "gr8" "image" gr8 "imagePullPolicy" "IfNotPresent"
+                                "command" (arr "/gr8" "--install" "/opt/gr8")
+                                "securityContext" (restricted-security-context)
+                                "resources" (obj "requests" (obj "cpu" "10m" "memory" "32Mi")
+                                                 "limits" (obj "cpu" "200m" "memory" "64Mi"))
+                                "volumeMounts" (arr (obj "name" "gr8" "mountPath" "/opt/gr8"))))))
+               'vector)
               "containers"
               (arr (obj "name" "agent" "image" image
                         "command" (coerce (if gr8
@@ -351,14 +375,7 @@ variables (stand-ins, from egress.lisp)."
                         "env" (coerce agent-env 'vector)
                         "stdin" t "tty" t
                         "securityContext" (restricted-security-context)
-                        "resources" (obj "requests" (obj "cpu" (or (and size (size-cpu-request size))
-                                                                    (config-cpu-request *config*))
-                                                         "memory" (or (and size (size-memory-request size))
-                                                                      (config-memory-request *config*)))
-                                         "limits" (obj "cpu" (or (and size (size-cpu-limit size))
-                                                                 (config-cpu-limit *config*))
-                                                       "memory" (or (and size (size-memory-limit size))
-                                                                    (config-memory-limit *config*))))
+                        "resources" resources
                         "volumeMounts" (coerce (append mounts
                                                        (and gr8 (list (obj "name" "gr8" "mountPath" "/opt/gr8"
                                                                            "readOnly" t))))
@@ -366,8 +383,10 @@ variables (stand-ins, from egress.lisp)."
               "volumes"
               (coerce (append (list (obj "name" "home" "persistentVolumeClaim" (obj "claimName" name)))
                               (and toolkit (list (obj "name" "toolkit" "configMap" (obj "name" toolkit))))
-                              (and gr8 (list (obj "name" "gr8" "image" (obj "reference" gr8
-                                                                            "pullPolicy" "IfNotPresent"))))
+                              (and gr8 (list (if gr8-copied
+                                                 (obj "name" "gr8" "emptyDir" (obj))
+                                                 (obj "name" "gr8" "image" (obj "reference" gr8
+                                                                                "pullPolicy" "IfNotPresent")))))
                               (and fenced
                                    (list (obj "name" "egress-trust"
                                               "projected" (obj "sources"

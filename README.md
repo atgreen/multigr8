@@ -90,7 +90,8 @@ The GUI reads its environment.
 | `MULTIGR8_NAMESPACE` | `multigr8-agents` in a cluster | Where sessions run |
 | `MULTIGR8_IMAGE` | `ghcr.io/atgreen/multigr8-agent:latest` | The session image |
 | `MULTIGR8_EGRESS` | `gr8s` | `gr8s` fences sessions, declaring each one's run as a Gr8Run that gr8s builds the policy from (a gr8s that knows Gr8Run); `none` leaves them to the namespace |
-| `MULTIGR8_GR8_IMAGE` | | The gr8 image, pinned by digest: each session's agent runs under `gr8 --in-pod`, mounted from it as an image volume (Landlock, PID 1, gr8's sandbox context) |
+| `MULTIGR8_GR8_IMAGE` | | The gr8 image, pinned by digest: each session's agent runs under `gr8 --in-pod` (Landlock, PID 1, gr8's sandbox context) |
+| `MULTIGR8_GR8_MOUNT` | `copy` | `copy`: an init container copies gr8 into an emptyDir (Pod Security `restricted` allows no image volume); `image`: mount the image as a volume |
 | `MULTIGR8_CREDENTIALS` | | `NAMESPACE/SECRET` holding the real tokens |
 | `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
 | `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
@@ -187,7 +188,7 @@ node tests/rewind.mjs                                # snapshots at each finishe
 node tests/login.mjs                                 # password login in a real browser
 node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
-node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 from an image volume
+node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 copied in by an init container
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/missions-crd.mjs                          # without the Mission CRD: the dialog says what to install; installed, missions turn on
 ```
