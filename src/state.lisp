@@ -26,7 +26,9 @@
 
 ;;; Derived state
 
-(defparameter +hook-states+ '("working" "needs-input" "finished"))
+(defparameter +hook-states+ '("working" "needs-input" "finished" "failed")
+  "What a session reports: its agent's hooks the first three; multigr8-session
+finished or failed when the agent exits, by its exit status.")
 (defparameter +silence-seconds+ 90
   "How long an agent without hooks may be quiet before it is taken to be waiting.")
 (defparameter +approval-seconds+ 600
@@ -65,6 +67,11 @@ but allowing it still lets the agent's next try through.")
           ((equal phase "Succeeded") "stopped")
           ((not (equal phase "Running")) "starting")
           ((session-approvals record) "needs-you")
+          ;; Reported by any agent's session when the agent exits; for an agent
+          ;; without hooks, finished means only that.
+          ((equal (session-hook-state record) "failed") "failed")
+          ((and (not (agent-has-hooks-p agent)) (equal (session-hook-state record) "finished"))
+           "finished")
           ((not (agent-has-hooks-p agent))
            (let ((activity (session-activity record)))
              (if (and activity (> (- (get-universal-time) activity) +silence-seconds+))
@@ -78,8 +85,10 @@ but allowing it still lets the agent's next try through.")
   "How many sessions run or are starting, queued ones not counted."
   (with-state
     (loop for record being the hash-values of *sessions*
-          count (member (session-state record) '("starting" "working" "needs-you" "finished")
-                        :test #'equal))))
+          ;; A Pod still up holds its slot, whatever its agent did.
+          count (or (member (session-state record) '("starting" "working" "needs-you" "finished")
+                            :test #'equal)
+                    (equal "Running" (jget (session-pod record) "status" "phase"))))))
 
 (defun note-started (name)
   (with-state
@@ -162,7 +171,7 @@ but allowing it still lets the agent's next try through.")
     (publish "session" json)
     (let ((state (jget json "state")))
       (when (and previous-state (not (equal state previous-state))
-                 (member state '("needs-you" "finished") :test #'equal))
+                 (member state '("needs-you" "finished" "failed") :test #'equal))
         (notify-session json)))))
 
 (defmacro updating ((record name &key create) &body body)
@@ -296,13 +305,22 @@ time is when the GUI heard it, not the Pod's clock, and nothing is written back.
 
 ;;; The housekeeping loop
 
-(defun tmux-activity (name)
-  "When session NAME's tmux window last had output (universal time), or NIL."
-  (let ((out (ignore-errors
-              (exec-run (sessions-namespace) name "agent"
-                        (append (session-tmux) '("display-message" "-p" "#{window_activity}"))))))
-    (when-let (seconds (and out (parse-integer out :junk-allowed t)))
-      (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))))
+(defun parse-tmux-report (text)
+  "From tmux's \"#{window_activity} #{@multigr8-exit}\": when the window last had
+output (universal time), and finished or failed once the agent has exited, by
+the exit status multigr8-session set. NIL for what isn't there."
+  (let* ((fields (uiop:split-string (string-trim '(#\Space #\Newline) (or text "")) :separator " "))
+         (seconds (ignore-errors (parse-integer (first fields))))
+         (status (ignore-errors (parse-integer (second fields)))))
+    (values (and seconds (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))
+            (and status (if (zerop status) "finished" "failed")))))
+
+(defun tmux-report (name)
+  "Ask session NAME's tmux what PARSE-TMUX-REPORT reads."
+  (parse-tmux-report
+   (ignore-errors
+    (exec-run (sessions-namespace) name "agent"
+              (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit}"))))))
 
 (defun housekeeping ()
   (handler-case
@@ -319,13 +337,19 @@ time is when the GUI heard it, not the Pod's clock, and nothing is written back.
             (when-let (action (reconcile-session claim pod))
               (log-info "session ~A: pod ~(~A~)" name action))
           (error (e) (log-warn "session ~A: ~A" name e)))
-        ;; Sessions that can reach the GUI report their own activity (RECORD-ACTIVITY).
-        ;; Ones that can't, with no hook URL (a development GUI on a laptop), are asked.
+        ;; Sessions that can reach the GUI report their activity and their agent's
+        ;; exit themselves. Ones that can't, with no hook URL (a development GUI on
+        ;; a laptop), are asked.
         (when (and (null (config-hook-url *config*))
-                   pod (equal (jget pod "status" "phase") "Running")
-                   (not (agent-has-hooks-p (annotation claim (note "agent")))))
-          (when-let (activity (tmux-activity name))
-            (updating (r name) (setf (session-activity r) activity))))
+                   pod (equal (jget pod "status" "phase") "Running"))
+          (multiple-value-bind (activity exit) (tmux-report name)
+            (when (or (and activity (not (agent-has-hooks-p (annotation claim (note "agent")))))
+                      (and exit (not (equal exit (session-hook-state record)))))
+              (updating (r name)
+                (when activity (setf (session-activity r) activity))
+                (when exit
+                  (setf (session-hook-state r) exit
+                        (session-hook-detail r) "the agent exited"))))))
         (let ((cutoff (- (get-universal-time) +approval-seconds+)))
           (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))
             (updating (r name)

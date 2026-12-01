@@ -5,7 +5,8 @@
 # tmux session to end. The browser attaches with `tmux attach`, so the agent
 # outlives every terminal that views it. When the agent exits, its window
 # drops to a shell, so its last screen stays readable; the session ends when
-# that shell does.
+# that shell does. The agent's exit status is posted (finished or failed) and
+# kept as tmux option @multigr8-exit for a GUI the session can't reach.
 #
 # Environment (all optional):
 #   MULTIGR8_PROMPT   first prompt, given to the agent on its first start only
@@ -54,7 +55,9 @@ fi
 
 cd "$workdir"
 tmux -S "$socket" -f /dev/null new-session -d -s main -x 200 -y 50 \
-  "$command; status=\$?; echo; echo \"multigr8: $agent exited (\$status). This shell ends the session.\"; exec bash -l"
+  "$command; status=\$?; tmux set-option -g @multigr8-exit \$status; \
+   if [ \$status = 0 ]; then multigr8-hook finished; else multigr8-hook failed; fi </dev/null; \
+   echo; echo \"multigr8: $agent exited (\$status). This shell ends the session.\"; exec bash -l"
 tmux -S "$socket" set-option -g history-limit 50000 >/dev/null
 tmux -S "$socket" set-option -g mouse on >/dev/null
 chmod 600 "$socket"

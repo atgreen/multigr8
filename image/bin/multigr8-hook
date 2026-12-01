@@ -1,7 +1,8 @@
 #!/bin/sh
 # multigr8-hook STATE: tell the GUI this session's agent changed state.
 #
-# STATE is working, needs-input or finished, or activity: the terminal had
+# STATE is working, needs-input or finished; failed, when the agent exited with
+# an error (multigr8-session); or activity: the terminal had
 # output, for an agent without hooks (multigr8-session). An agent's hook may pipe its event
 # (JSON) on stdin; it goes to the GUI as the body, for the notification's text.
 # The token is this session's own, so a session can report only for itself.

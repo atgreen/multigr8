@@ -263,6 +263,26 @@
   (is (string= "working" (multigr8::session-state (record :agent "bash" :activity (get-universal-time)))))
   (is (string= "needs-you" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
 
+(test agent-exit
+  ;; An agent that has exited is finished or failed, never working (multigr8-3b5).
+  (is (string= "failed" (multigr8::session-state (record :hook "failed"))))
+  (is (string= "finished" (multigr8::session-state (record :hook "finished"))))
+  (is (string= "failed" (multigr8::session-state (record :agent "bash" :hook "failed"
+                                                         :activity (get-universal-time)))))
+  (is (string= "finished" (multigr8::session-state (record :agent "bash" :hook "finished"
+                                                           :activity (get-universal-time)))))
+  ;; Still a running Pod: it holds a slot in the queue.
+  (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+    (setf (gethash "s-x" multigr8::*sessions*) (record :hook "failed"))
+    (is (= 1 (multigr8::running-count))))
+  ;; What a GUI the session can't reach reads from tmux: activity, and the exit status.
+  (multiple-value-bind (activity exit) (multigr8::parse-tmux-report "1764550000 3")
+    (is (= activity (+ 1764550000 (encode-universal-time 0 0 0 1 1 1970 0))))
+    (is (string= "failed" exit)))
+  (is (string= "finished" (nth-value 1 (multigr8::parse-tmux-report "1764550000 0"))))
+  (is (null (nth-value 1 (multigr8::parse-tmux-report "1764550000 "))))
+  (is (null (multigr8::parse-tmux-report ""))))
+
 (test activity-reports
   ;; A session's own report of output, for agents without hooks (multigr8-20k.3):
   ;; the GUI keeps the time it heard it, and writes nothing to the cluster.
