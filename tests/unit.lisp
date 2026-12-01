@@ -522,6 +522,25 @@
     (is (equal '(("s-a" "src/raft.lisp") ("s-c" "src/wal.lisp")) (multigr8::overlaps-with "s-b" changed)))
     (is (null (multigr8::overlaps-with "s-d" changed)))))
 
+(test pipelines
+  ;; A plan session, then one session per item of its plan (multigr8-str.1).
+  (is (equal '("Add the schema" "Write the migration" "Backfill old rows")
+             (multigr8::parse-plan-items (format nil "# Plan~%~%Some words.~%~%- Add the schema~%* Write the migration~%3. Backfill old rows~%  ~%"))))
+  (is (null (multigr8::parse-plan-items (format nil "I couldn't make a plan.~%"))))
+  (is (= 200 (length (multigr8::parse-plan-items (format nil "~{- item ~D~%~}" (loop for i below 300 collect i))))))
+  (flet ((mission (status)
+           (multigr8::obj "metadata" (multigr8::obj "name" "db-move")
+                          "spec" (multigr8::obj "brief" "Move to Postgres." "strategy" "pipeline")
+                          "status" status)))
+    (let ((before (multigr8::mission-sessions (mission (multigr8::obj)))))
+      (is (equal '("s-db-move-plan") (mapcar #'car before)))
+      (is (search ".multigr8/plan.md" (multigr8::jget (cdr (first before)) "prompt"))))
+    (let ((after (multigr8::mission-sessions (mission (multigr8::obj "plan" #("Add the schema" "Backfill"))))))
+      (is (equal '("s-db-move-plan" "s-db-move-1" "s-db-move-2") (mapcar #'car after)))
+      (is (equal "Backfill" (multigr8::jget (cdr (third after)) "title")))
+      (is (search "Your part: Backfill" (multigr8::jget (cdr (third after)) "prompt")))))
+  (is (multigr8::validate-mission (multigr8::obj "brief" "Move to Postgres." "strategy" "pipeline" "agent" "claude"))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

@@ -163,6 +163,7 @@ node tests/review.mjs                                # the review queue
 node tests/pull-requests.mjs                         # Open PR and Merge, against a GitHub stand-in
 node tests/compare.mjs                               # best of N: compare and keep one
 node tests/overlap.mjs                               # sessions that changed the same files
+node tests/pipeline.mjs                              # a plan session, then one per item of its plan
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

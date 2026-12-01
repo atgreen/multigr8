@@ -9,7 +9,8 @@
 ;;;; A session belongs to a mission by its label multigr8.gr8s.io/mission. The GUI
 ;;;; keeps every Mission it sees, as the browser groups sessions by them, and its
 ;;;; controller (multigr8-bl1.2) makes the sessions a mission asks for: one per item
-;;;; (parallel), n on the brief (bestOf), or one (solo). It makes each once,
+;;;; (parallel), n on the brief (bestOf), one (solo), or one that plans and then one
+;;;; per item of its plan (pipeline, recorded in status.plan). It makes each once,
 ;;;; recording it in status.made, so a session the user deletes stays deleted, and it
 ;;;; deletes them with the mission. status.counts follows their states.
 
@@ -17,6 +18,8 @@
 
 (defvar *missions* (make-hash-table :test 'equal)
   "The Missions last seen, by name.")
+
+(defparameter +mission-max-items+ 200)
 
 (defun missions-path (&optional name subresource)
   (format nil "~A~@[/~A~]"
@@ -44,6 +47,28 @@
                           :key (lambda (m) (or (jget m "metadata" "creationTimestamp") ""))))
             'vector)))
 
+(defparameter +plan-request+
+  "Plan this work; don't do it yet. Write the plan to ~/work/.multigr8/plan.md as a
+Markdown list, one item per line, each a piece of work another agent can do on its own,
+in the order they should land. Then stop."
+  "What a pipeline's plan session is asked for, after the brief.")
+
+(defun parse-plan-items (text)
+  "The items of the Markdown list in TEXT (- x, * x, 1. x), at most +MISSION-MAX-ITEMS+."
+  (loop for line in (uiop:split-string text :separator '(#\Newline))
+        for item = (let ((line (string-trim '(#\Space #\Tab #\Return) line)))
+                     (cond ((and (> (length line) 2) (member (char line 0) '(#\- #\*)) (char= (char line 1) #\Space))
+                            (subseq line 2))
+                           ((let ((dot (position-if-not #'digit-char-p line)))
+                              (and dot (plusp dot) (< (1+ dot) (length line))
+                                   (member (char line dot) '(#\. #\)))
+                                   (char= (char line (1+ dot)) #\Space)
+                                   (subseq line (+ 2 dot)))))))
+        for trimmed = (and item (string-trim " " item))
+        when (and trimmed (plusp (length trimmed)))
+          collect (truncate-string trimmed 2000) into items
+        finally (return (subseq items 0 (min (length items) +mission-max-items+)))))
+
 (defun mission-sessions (object)
   "The sessions Mission OBJECT asks for, as (name . spec) pairs."
   (let* ((mission (object-name object))
@@ -62,6 +87,15 @@
                      for i from 1
                      collect (session (format nil "s-~A-~D" base i) item
                                       (format nil "~A~%~%~A" brief item))))
+              ((equal strategy "pipeline")
+               (let ((plan (jlist object "status" "plan")))
+                 (cons (session (format nil "s-~A-plan" base) (format nil "Plan: ~A" brief)
+                                (format nil "~A~%~%~A" brief +plan-request+))
+                       (loop for item in plan
+                             for i from 1
+                             collect (session (format nil "s-~A-~D" base i) item
+                                              (format nil "~A~%~%The plan:~%~{- ~A~%~}~%Your part: ~A"
+                                                      brief plan item))))))
               ((equal strategy "bestOf")
                (loop for i from 1 to (max 1 (min 20 (or (jget spec "n") 2)))
                      collect (session (format nil "s-~A-~D" base i) (format nil "~A (take ~D)" brief i) brief)))
@@ -115,11 +149,34 @@
                  (incf total)))
     (values counts total)))
 
+(defun advance-pipeline (object)
+  "When pipeline OBJECT's plan session has finished and its plan isn't read yet, read
+.multigr8/plan.md into status.plan, whose items the controller then makes sessions
+for; a plan with no items is refused, on status.refused."
+  (let* ((mission (object-name object))
+         (plan-session (format nil "s-~A-plan" (slug mission :max 40)))
+         (record (session-record plan-session)))
+    (when (and (equal "pipeline" (jget object "spec" "strategy"))
+               (null (jlist object "status" "plan"))
+               (null (jget object "status" "refused"))
+               record (equal "finished" (session-state record)))
+      (let* ((text (ignore-errors (exec-run (sessions-namespace) plan-session "agent"
+                                            '("sh" "-c" "cat ~/work/.multigr8/plan.md 2>/dev/null"))))
+             (items (parse-plan-items (or text ""))))
+        (log-info "mission ~A: the plan has ~D items" mission (length items))
+        (kube-merge-patch (missions-path mission "status")
+                          (obj "status" (if items
+                                            (obj "plan" (coerce items 'vector))
+                                            (obj "refused" "the plan session wrote no plan items to .multigr8/plan.md"))))))))
+
 (defun report-dirty-missions ()
-  "Write status.counts of each mission a session change touched since the last time."
+  "Write status.counts of each mission a session change touched since the last time,
+and move pipelines on."
   (dolist (mission (take-dirty-missions))
     (let ((object (with-state (gethash mission *missions*))))
       (when object
+        (handler-case (advance-pipeline object)
+          (error (e) (log-warn "mission ~A plan: ~A" mission e)))
         (multiple-value-bind (counts total) (mission-counts mission)
           (handler-case
               (kube-merge-patch (missions-path mission "status")
@@ -191,8 +248,7 @@ discarded; housekeeping deletes them after *DISCARD-SECONDS*."
 
 ;;; Making one (the New mission dialog, multigr8-bl1.6)
 
-(defparameter +mission-strategies+ '("parallel" "bestOf" "solo"))
-(defparameter +mission-max-items+ 200)
+(defparameter +mission-strategies+ '("parallel" "bestOf" "pipeline" "solo"))
 
 (defun validate-mission (spec)
   "Check a new mission's SPEC (a JSON object from the dialog); signal BAD-REQUEST.
