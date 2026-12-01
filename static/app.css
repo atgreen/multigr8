@@ -51,10 +51,12 @@ button.danger { color: var(--danger); }
   width: 280px; flex: none; border-right: 1px solid var(--line); background: var(--panel);
   display: flex; flex-direction: column; overflow-y: auto;
 }
-.rail ul { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.rail ul { list-style: none; margin: 8px; padding: 0; position: relative; flex: none; }
 .rail-empty { padding: 16px; color: var(--muted); }
+/* Rows are absolutely placed and RAIL_ROW (app.js) apart: 66px plus a 6px gap. */
 .session {
-  display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 8px;
+  position: absolute; left: 0; right: 0; height: 66px; overflow: hidden;
+  display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 2px 8px; padding: 8px;
   border: 1px solid transparent; border-radius: 8px; cursor: pointer;
 }
 .session:hover, .session:focus { border-color: var(--line); outline: none; }

@@ -208,10 +208,21 @@ async function railRender() {
   const evaluate = async (expression) =>
     (await cdp("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true})).result.result.value;
   await cdp("Page.navigate", {url: base + "/"});
-  await until(async () => (await evaluate("document.querySelectorAll('#session-list li').length")) >= SESSIONS, 60);
+  await until(async () => (await evaluate("app.sessions.size")) >= SESSIONS, 60);
+  // An update as an event makes one: a session changes state, then the rail
+  // renders and the page lays out. The first render (no rows yet) counts too.
   const times = await evaluate(`(() => {
-    const times = [];
-    for (let i = 0; i < 20; i++) { const t = performance.now(); renderRail(); document.body.offsetHeight; times.push(performance.now() - t); }
+    const time = (f) => { const t = performance.now(); f(); document.body.offsetHeight; return performance.now() - t; };
+    for (const row of rail.rows.values()) row.element.remove();
+    rail.rows.clear();
+    const times = [time(renderRail)];
+    const names = [...app.sessions.keys()];
+    for (let i = 0; i < 19; i++) {
+      const name = names[Math.floor(Math.random() * names.length)];
+      const session = app.sessions.get(name);
+      app.sessions.set(name, {...session, state: session.state === "working" ? "needs-you" : "working"});
+      times.push(time(renderRail));
+    }
     return times.sort((a, b) => a - b);
   })()`);
   ws.close();

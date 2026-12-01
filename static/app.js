@@ -58,28 +58,84 @@ function titleOf(session) { return session.title || session.branch || session.na
 
 // ---------------------------------------------------------------- the rail
 
+// The rail draws only the rows in view, each RAIL_ROW pixels high, so a thousand
+// sessions cost what a screenful does. A row is rebuilt only when what it shows
+// changes. Events mark the rail stale, and it renders once per frame.
+const RAIL_ROW = 72;
+const rail = {order: null, rows: new Map(), frame: 0};
+
+function railOrder() {
+  rail.order ||= [...app.sessions.values()]
+    .sort((a, b) => (b.created || "").localeCompare(a.created || ""))
+    .map((session) => session.name);
+  return rail.order;
+}
+
+function scheduleRail() {
+  rail.frame ||= requestAnimationFrame(() => { rail.frame = 0; renderRail(); });
+}
+
+function railRowContent(session) {
+  const children = [
+    el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
+    el("span", {class: "session-title"}, titleOf(session)),
+    el("span", {class: "session-meta"}, [session.agent, session.branch].filter(Boolean).join(" · ")),
+  ];
+  if (session.approvals && session.approvals.length) {
+    children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
+  } else if (session.detail && session.state !== "working") {
+    children.push(el("span", {class: "session-note"}, session.detail));
+  }
+  return children;
+}
+
 function renderRail() {
   const list = $("#session-list");
-  const sessions = [...app.sessions.values()].sort((a, b) => (b.created || "").localeCompare(a.created || ""));
-  $("#rail-empty").hidden = sessions.length > 0;
-  list.replaceChildren(...sessions.map((session) => {
+  const scroller = list.parentElement;
+  const order = railOrder();
+  $("#rail-empty").hidden = order.length > 0;
+  list.style.height = `${order.length * RAIL_ROW}px`;
+  const top = scroller.scrollTop - list.offsetTop;
+  const first = Math.max(0, Math.floor(top / RAIL_ROW) - 4);
+  const last = Math.min(order.length, Math.ceil((top + scroller.clientHeight) / RAIL_ROW) + 4);
+  const visible = new Set(order.slice(first, last));
+  for (const [name, row] of rail.rows) {
+    if (!visible.has(name)) { row.element.remove(); rail.rows.delete(name); }
+  }
+  for (let i = first; i < last; i++) {
+    const session = app.sessions.get(order[i]);
     const open = app.panes.some((pane) => pane.name === session.name);
-    const item = el("li", {class: `session ${open ? "open" : ""}`, tabindex: "0", "data-name": session.name},
-      el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
-      el("span", {class: "session-title"}, titleOf(session)),
-      el("span", {class: "session-meta"}, [session.agent, session.branch].filter(Boolean).join(" · ")));
-    if (session.approvals && session.approvals.length) {
-      item.append(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
-    } else if (session.detail && session.state !== "working") {
-      item.append(el("span", {class: "session-note"}, session.detail));
+    let row = rail.rows.get(session.name);
+    if (!row) {
+      row = {element: el("li", {tabindex: "0", "data-name": session.name}), session: null, open: null};
+      rail.rows.set(session.name, row);
+      list.append(row.element);
     }
-    const open_ = () => { openInPane(session.name); document.body.classList.remove("rail-open"); };
-    item.addEventListener("click", open_);
-    item.addEventListener("keydown", (event) => { if (event.key === "Enter") open_(); });
-    return item;
-  }));
-  const waiting = sessions.filter((s) => s.state === "needs-you").length;
+    if (row.session !== session || row.open !== open) {
+      row.element.className = `session ${open ? "open" : ""}`;
+      row.element.replaceChildren(...railRowContent(session));
+      row.session = session;
+      row.open = open;
+    }
+    row.element.style.top = `${i * RAIL_ROW}px`;
+  }
+  let waiting = 0;
+  for (const session of app.sessions.values()) if (session.state === "needs-you") waiting++;
   document.title = waiting ? `(${waiting}) multigr8` : "multigr8";
+}
+
+function followRail() {
+  const list = $("#session-list");
+  const open = (event) => {
+    const item = event.target.closest("li[data-name]");
+    if (!item) return;
+    openInPane(item.dataset.name);
+    document.body.classList.remove("rail-open");
+  };
+  list.addEventListener("click", open);
+  list.addEventListener("keydown", (event) => { if (event.key === "Enter") open(event); });
+  list.parentElement.addEventListener("scroll", scheduleRail, {passive: true});
+  window.addEventListener("resize", scheduleRail);
 }
 
 // ---------------------------------------------------------------- panes
@@ -114,7 +170,7 @@ function openInPane(name) {
   $("#panes").replaceChildren(...app.panes.map((p) => p.element));
   focusPane(index);
   renderPane(pane);
-  renderRail();
+  scheduleRail();
   saveLayout();
   location.hash = name;
 }
@@ -135,7 +191,7 @@ function closePane(index, keepDom = false) {
   app.panes.splice(index, 1);
   if (!keepDom) {
     pane.element.remove();
-    renderRail();
+    scheduleRail();
     saveLayout();
   }
 }
@@ -476,6 +532,7 @@ async function createSession(form) {
 // ---------------------------------------------------------------- events
 
 function applySession(session) {
+  if (!app.sessions.has(session.name)) rail.order = null;
   app.sessions.set(session.name, session);
   for (const pane of app.panes) if (pane.name === session.name) renderPane(pane);
 }
@@ -487,15 +544,17 @@ function followEvents() {
   events.addEventListener("sessions", (event) => {
     app.sessions.clear();
     for (const session of JSON.parse(event.data)) app.sessions.set(session.name, session);
+    rail.order = null;
     app.panes.forEach(renderPane);
-    renderRail();
+    scheduleRail();
   });
-  events.addEventListener("session", (event) => { applySession(JSON.parse(event.data)); renderRail(); });
+  events.addEventListener("session", (event) => { applySession(JSON.parse(event.data)); scheduleRail(); });
   events.addEventListener("removed", (event) => {
     const {name} = JSON.parse(event.data);
     app.sessions.delete(name);
+    rail.order = null;
     app.panes.filter((p) => p.name === name).forEach(renderPane);
-    renderRail();
+    scheduleRail();
   });
   events.addEventListener("notify", (event) => {
     const note = JSON.parse(event.data);
@@ -537,6 +596,7 @@ async function main() {
   try { saved = JSON.parse(localStorage.getItem("multigr8.layout") || "null"); } catch (_) { /* none */ }
   const narrow = window.matchMedia("(max-width: 700px)").matches;
   setLayout(narrow ? 1 : saved?.layout || 1);
+  followRail();
   followEvents();
   const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);
   for (const name of initial.slice(0, app.layout)) openInPane(name);
