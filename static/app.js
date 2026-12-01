@@ -87,8 +87,46 @@ function railOrder() {
 // done, found by the letters of a few words in order; Enter goes or does.
 const palette = {items: [], shown: [], at: 0};
 
+// Templates (multigr8-uuz.1): the selected mission, or the focused pane's session,
+// saved to make again; each template a one-step "New from" in the palette.
+let templates = [];
+const loadTemplates = () => api("GET", "/api/templates").then((list) => { templates = list; }).catch(() => {});
+
+// What is in front of you: the focused pane's session when panes show, else the
+// selected mission's wall.
+function templateSource() {
+  const pane = app.view === "panes" ? app.panes[app.focused] : null;
+  if (pane?.name) return {kind: "session", from: pane.name};
+  if (app.selection.kind === "mission" && app.missions.has(app.selection.key)) return {kind: "mission", from: app.selection.key};
+  return null;
+}
+
+async function saveTemplate() {
+  const source = templateSource();
+  if (!source) { toast("Select a mission, or focus a session's pane, to save it as a template", "error"); return; }
+  const suggested = source.kind === "mission" ? source.from.replace(/-[a-z0-9]{5}$/, "") : titleOf(app.sessions.get(source.from));
+  const name = prompt(`Save this ${source.kind} as a template named`, suggested);
+  if (!name) return;
+  try {
+    await api("POST", "/api/templates", {name, ...source});
+    await loadTemplates();
+    toast(`Saved the template ${name}`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function useTemplate(t) {
+  try {
+    const made = await api("POST", `/api/templates/${encodeURIComponent(t.key)}/use`);
+    toast(`Made ${made.kind} ${made.name} from ${t.name}`);
+    if (made.kind === "mission") select({kind: "mission", key: made.name});
+  } catch (error) { toast(error.message, "error"); }
+}
+
 function paletteItems() {
   const items = [
+    ...(templateSource() ? [{kind: "do", label: "Save as template…", detail: `this ${templateSource().kind}`, run: saveTemplate}] : []),
+    ...templates.map((t) => ({kind: "template", label: `New from template: ${t.name}`, detail: t.kind,
+                              run: () => useTemplate(t)})),
     {kind: "do", label: "New session", run: openNewDialog},
     {kind: "do", label: "New mission", run: openMissionDialog},
     {kind: "go", label: "Inbox", run: () => select({kind: "inbox"})},
@@ -146,6 +184,12 @@ function renderPalette() {
 
 function openPalette() {
   palette.items = paletteItems();
+  // Templates live in the cluster; the list fills in when they arrive.
+  loadTemplates().then(() => {
+    if (!$("#palette").open) return;
+    palette.items = paletteItems();
+    renderPalette();
+  });
   palette.at = 0;
   $("#palette-input").value = "";
   renderPalette();

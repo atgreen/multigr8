@@ -23,6 +23,7 @@
                (:file "capacity")
                (:file "agentsessions")
                (:file "missions")
+               (:file "templates")
                (:file "notify")
                (:file "review")
                (:file "auth")

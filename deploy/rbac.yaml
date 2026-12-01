@@ -29,10 +29,11 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "list", "watch"]
-  # The daily spend ledger, multigr8-spend (multigr8-666.5).
+  # The daily spend ledger, multigr8-spend (multigr8-666.5), and the templates,
+  # multigr8-templates (multigr8-uuz.1).
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["multigr8-spend"]
+    resourceNames: ["multigr8-spend", "multigr8-templates"]
     verbs: ["get", "patch"]
   - apiGroups: [""]
     resources: ["configmaps"]

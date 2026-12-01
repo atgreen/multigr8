@@ -714,6 +714,30 @@
     (is (multigr8::explain-due-p explained "other.org" (+ now 60)))
     (is (multigr8::explain-due-p explained "pypi.org" (+ now 700)))))
 
+(test templates
+  ;; A session or mission kept as a template (multigr8-uuz.1).
+  (let ((template (multigr8::session-template
+                   (multigr8::obj "agent" "claude" "repo" "https://github.com/o/r" "base" "main" "branch" "multigr8/x"
+                                  "title" "Fix flakes" "prompt" "Find the flake." "hosts" #("pypi.org") "size" "large"
+                                  "startAt" "2026-12-01T00:00:00Z" "desired" "running" "mission" "m"))))
+    (is (equal "Find the flake." (multigr8::jget template "prompt")))
+    (is (equal "large" (multigr8::jget template "size")))
+    (is (null (nth-value 1 (gethash "branch" template))))
+    (is (null (nth-value 1 (gethash "startAt" template))))
+    (is (null (nth-value 1 (gethash "desired" template))))
+    (is (null (nth-value 1 (gethash "mission" template)))))
+  (let ((template (multigr8::mission-template
+                   (multigr8::obj "brief" "Fix them." "strategy" "backlog" "items" #("a" "b") "parallel" 3
+                                  "agent" "claude" "budget" 5 "schedule" "0 2 * * *"))))
+    (is (equal "backlog" (multigr8::jget template "strategy")))
+    (is (= 3 (multigr8::jget template "parallel")))
+    (is (= 5 (multigr8::jget template "budget"))))
+  (is (equal "nightly-deps" (multigr8::template-key "Nightly deps!")))
+  (signals multigr8::bad-request (multigr8::template-key "!!!"))
+  (signals multigr8::bad-request (multigr8::validate-template (multigr8::obj "kind" "pizza" "spec" (multigr8::obj))))
+  (signals multigr8::bad-request
+    (multigr8::validate-template (multigr8::obj "kind" "mission" "spec" (multigr8::obj "strategy" "solo" "agent" "claude")))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
