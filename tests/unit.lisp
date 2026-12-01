@@ -319,6 +319,45 @@
                      (coerce (loop for i below 11 collect (format nil "t~D" i)) 'vector) "flaky"))
     (signals multigr8::bad-request (multigr8::validate-tags bad))))
 
+(test live-lines-from-tool-calls
+  ;; What a session is doing, from Claude Code's PreToolUse event (multigr8-3wz.1).
+  (flet ((line (json) (multigr8::doing-line (multigr8::parse-json json))))
+    (is (string= "$ npm test" (line "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"npm test\\nnpm run lint\"}}")))
+    (is (string= "editing src/state.lisp" (line "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"/home/agent/work/src/state.lisp\"}}")))
+    (is (string= "writing NOTES.md" (line "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/home/agent/work/NOTES.md\"}}")))
+    (is (string= "reading /etc/hosts" (line "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"/etc/hosts\"}}")))
+    (is (string= "fetching docs.python.org" (line "{\"tool_name\":\"WebFetch\",\"tool_input\":{\"url\":\"https://docs.python.org/3/library/\"}}")))
+    (is (string= "searching for raft election" (line "{\"tool_name\":\"WebSearch\",\"tool_input\":{\"query\":\"raft election\"}}")))
+    (is (string= "grep TODO" (line "{\"tool_name\":\"Grep\",\"tool_input\":{\"pattern\":\"TODO\"}}")))
+    (is (string= "TodoWrite" (line "{\"tool_name\":\"TodoWrite\",\"tool_input\":{}}")))
+    (is (<= (length (line (format nil "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"~A\"}}"
+                                  (make-string 300 :initial-element #\x))))
+            80))
+    (is (null (line "{}")))
+    (is (null (multigr8::doing-line nil)))))
+
+(test live-lines-reach-browsers-at-most-once-a-second
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (subscriber (multigr8::subscribe)))
+      (unwind-protect
+           (let ((record (record :hook "working")))
+             (setf (gethash "s-x" multigr8::*sessions*) record)
+             (flet ((doing (command)
+                      (multigr8::record-doing "s-x" (format nil "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"~A\"}}" command)))
+                    (messages () (loop for m = (multigr8::next-message subscriber 0) while m collect m)))
+               (doing "make")
+               (is (string= "$ make" (multigr8::jget (multigr8::session-json record) "doing")))
+               (is (= 1 (length (messages))))
+               ;; A second within the second waits for the next flush.
+               (doing "make test")
+               (is (null (messages)))
+               (is (string= "$ make test" (multigr8::session-doing record)))
+               (setf (multigr8::session-doing-published record) 0)
+               (multigr8::flush-live-lines)
+               (is (some (lambda (m) (search "$ make test" m)) (messages)))))
+        (multigr8::unsubscribe subscriber)))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))

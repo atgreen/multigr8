@@ -11,7 +11,10 @@
   ;; When tmux last saw output, for agents without hooks.
   (activity nil)
   ;; The state browsers were last told.
-  (published nil))
+  (published nil)
+  ;; What the agent is doing, from its last tool call, and when browsers were last
+  ;; told of it (multigr8-3wz.1).
+  (doing nil) (doing-published 0))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -117,6 +120,7 @@ but allowing it still lets the agent's next try through.")
          "mission" (let ((mission (jget spec "mission"))) (if (plusp (length mission)) mission :null))
          "project" (or (repo-project (jget spec "repo")) :null)
          "tags" (or (jget spec "tags") #())
+         "doing" (or (session-doing record) :null)
          "hosts" (or (jget spec "hosts") #())
          "approved" (coerce (approved-hosts claim) 'vector)
          "state" (session-state record)
@@ -263,6 +267,56 @@ time is when the GUI heard it, not the Pod's clock, and nothing is written back.
   (updating (record name)
     (setf (session-activity record) (get-universal-time))))
 
+(defun doing-line (event)
+  "One line, at most 80 long, saying what Claude Code's PreToolUse EVENT does, or NIL."
+  (let* ((tool (jget event "tool_name"))
+         (input (or (jget event "tool_input") (obj)))
+         (path (let ((file (jget input "file_path")))
+                 (and file (let ((work (concatenate 'string +home+ "/work/")))
+                             (if (alexandria:starts-with-subseq work file) (subseq file (length work)) file)))))
+         (line (cond ((null tool) nil)
+                     ((equal tool "Bash")
+                      (let ((command (or (jget input "command") "")))
+                        (format nil "$ ~A" (subseq command 0 (or (position #\Newline command) (length command))))))
+                     ((and path (member tool '("Edit" "MultiEdit" "NotebookEdit") :test #'equal))
+                      (format nil "editing ~A" path))
+                     ((and path (equal tool "Write")) (format nil "writing ~A" path))
+                     ((and path (equal tool "Read")) (format nil "reading ~A" path))
+                     ((and (equal tool "WebFetch") (jget input "url"))
+                      (format nil "fetching ~A" (or (nth-value 1 (ignore-errors (parse-url (jget input "url")))) (jget input "url"))))
+                     ((and (equal tool "WebSearch") (jget input "query")) (format nil "searching for ~A" (jget input "query")))
+                     ((and (member tool '("Grep" "Glob") :test #'equal) (jget input "pattern"))
+                      (format nil "~(~A~) ~A" tool (jget input "pattern")))
+                     ((and (member tool '("Task" "Agent") :test #'equal) (jget input "description"))
+                      (format nil "agent: ~A" (jget input "description")))
+                     (t tool))))
+    (and line (truncate-string line 80))))
+
+(defvar *pending-live-lines* '()
+  "Sessions whose live line changed within a second of the last time browsers were told.")
+
+(defun record-doing (name body)
+  "Session NAME's agent is about to run a tool, its PreToolUse event BODY: keep the
+line saying so, and tell browsers, at most once a second per session; the rest wait
+for FLUSH-LIVE-LINES. Nothing is written to the cluster."
+  (let ((line (doing-line (ignore-errors (parse-json body))))
+        (record (session-record name)))
+    (when (and line record)
+      (let ((now (get-universal-time)))
+        (with-state (setf (session-doing record) line))
+        (if (>= (- now (session-doing-published record)) 1)
+            (progn (setf (session-doing-published record) now)
+                   (changed record))
+            (with-state (pushnew name *pending-live-lines* :test #'equal)))))))
+
+(defun flush-live-lines ()
+  "Tell browsers the live lines held back since the last second."
+  (dolist (name (with-state (shiftf *pending-live-lines* '())))
+    (let ((record (session-record name)))
+      (when record
+        (setf (session-doing-published record) (get-universal-time))
+        (changed record)))))
+
 (defun hook-detail (state body)
   "A line for the notification, from an agent hook's event JSON."
   (let ((event (ignore-errors (parse-json body))))
@@ -408,6 +462,7 @@ that has been quiet too long now needs you (multigr8-20k.7)."
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "watch missions" #'watch-missions)
     (spawn "mission counts" #'report-missions-loop)
+    (spawn "live lines" (lambda () (loop while *running* do (flush-live-lines) (sleep 1))))
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)

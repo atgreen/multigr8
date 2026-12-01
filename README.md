@@ -148,6 +148,7 @@ node tests/navigator.mjs                             # the sidebar's counts at 1
 node tests/wall.mjs                                  # a mission's sessions as tiles
 node tests/new-mission.mjs                           # the New mission dialog
 node tests/views.mjs                                 # tags and saved views
+node tests/live-lines.mjs                            # what each agent is doing, on its tile
 ```
 
 The development toolkit runs this machine's tmux through the image's loader,

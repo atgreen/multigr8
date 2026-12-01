@@ -14,9 +14,17 @@ if [ -t 0 ]; then
 else
   body=$(head -c 16384)
 fi
-printf '%s' "$body" | curl -fsS -m 5 -X POST \
-  -H "Authorization: Bearer ${MULTIGR8_HOOK_TOKEN:-}" \
-  -H 'Content-Type: application/json' \
-  --data-binary @- \
-  "$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION?state=$state" >/dev/null 2>&1 || true
+post() {
+  printf '%s' "$body" | curl -fsS -m 5 -X POST \
+    -H "Authorization: Bearer ${MULTIGR8_HOOK_TOKEN:-}" \
+    -H 'Content-Type: application/json' \
+    --data-binary @- \
+    "$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION?state=$state" >/dev/null 2>&1 || true
+}
+# doing runs before every tool call and activity every few seconds: neither may
+# hold up the agent, so they go in the background.
+case $state in
+  doing|activity) post & ;;
+  *) post ;;
+esac
 exit 0

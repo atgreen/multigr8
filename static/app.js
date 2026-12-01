@@ -314,6 +314,8 @@ function railRowContent(session) {
     children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
   } else if (session.detail && session.state !== "working") {
     children.push(el("span", {class: "session-note"}, session.detail));
+  } else if (session.doing && session.state === "working") {
+    children.push(el("span", {class: "session-note doing"}, session.doing));
   }
   return children;
 }

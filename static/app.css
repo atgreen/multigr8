@@ -99,6 +99,7 @@ button.danger { color: var(--danger); }
 .session-meta, .session-note { grid-column: 2; color: var(--muted); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-note { color: var(--needs); }
+.session-note.doing { color: var(--text); font-family: ui-monospace, monospace; font-size: 12px; }
 .connection { margin-top: auto; padding: 8px 16px; font-size: 12px; color: var(--muted); }
 .connection.live::before { content: "● "; color: var(--finished); }
 

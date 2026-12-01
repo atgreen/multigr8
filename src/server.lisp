@@ -241,9 +241,10 @@ configured one, or names the host it was sent to."
     (if (and token (constant-time-equal token (hook-token name))
              (with-state (gethash name *sessions*)))
         (let ((state (or (query-param request "state") "")))
-          (if (string= state "activity")
-              (record-activity name)
-              (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #())))))
+          (cond ((string= state "activity") (record-activity name))
+                ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
+                (t
+               (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
           (respond request 204))
         (respond request 403 :body "no"))))
 

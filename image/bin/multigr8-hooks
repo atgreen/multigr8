@@ -2,10 +2,11 @@
 # multigr8-hooks AGENT: configure AGENT to report its state with multigr8-hook.
 #
 # Claude Code: Stop (a turn is done), Notification (a permission prompt, or
-# waiting for input) and UserPromptSubmit (working again). Codex: notify, run
-# when a turn completes. Other agents get nothing here; the GUI falls back to
-# watching their terminal for silence. Existing settings are kept: the hooks
-# are added once, beside whatever the user configured.
+# waiting for input), UserPromptSubmit (working again) and PreToolUse (what it is
+# doing now, for the GUI's live line). Codex: notify, run when a turn completes.
+# Other agents get nothing here; the GUI falls back to watching their terminal
+# for silence. Existing settings are kept: each hook is added once, beside
+# whatever the user configured, so a session made before one existed gets it.
 set -eu
 agent=${1:?usage: multigr8-hooks AGENT}
 hook=$(command -v multigr8-hook)
@@ -15,7 +16,6 @@ case $agent in
   claude)
     mkdir -p "$home/.claude"
     settings=$home/.claude/settings.json
-    [ -e "$settings" ] && grep -q multigr8-hook "$settings" && exit 0
     python3 - "$settings" "$hook" <<'EOF'
 import json, os, sys
 path, hook = sys.argv[1], sys.argv[2]
@@ -25,9 +25,11 @@ if os.path.exists(path):
         settings = json.load(f)
 hooks = settings.setdefault("hooks", {})
 for event, state in (("Stop", "finished"), ("Notification", "needs-input"),
-                     ("UserPromptSubmit", "working")):
-    hooks.setdefault(event, []).append(
-        {"hooks": [{"type": "command", "command": f"{hook} {state}"}]})
+                     ("UserPromptSubmit", "working"), ("PreToolUse", "doing")):
+    command = f"{hook} {state}"
+    entries = hooks.setdefault(event, [])
+    if not any(h.get("command") == command for e in entries for h in e.get("hooks", [])):
+        entries.append({"hooks": [{"type": "command", "command": command}]})
 with open(path, "w") as f:
     json.dump(settings, f, indent=2)
 EOF
