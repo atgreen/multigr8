@@ -1,6 +1,8 @@
 # Upstream checkouts for reference (not part of multigr8)
 /gr8/
 /gr8s/
+/gr8s-*/
+/gr8-*/
 
 # Beads / Dolt files (added by bd init)
 .dolt/
