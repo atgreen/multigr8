@@ -35,6 +35,10 @@ rules:
   - apiGroups: ["agents.kruise.io"]
     resources: ["securityprofiles"]
     verbs: ["create", "get", "patch", "delete"]
+  # A session's run, declared to gr8s, which builds what fences it (multigr8-1uy.4).
+  - apiGroups: ["gr8.gr8s.io"]
+    resources: ["gr8runs"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
   - apiGroups: ["gr8s.io"]
     resources: ["flows"]
     verbs: ["list", "watch"]
