@@ -13,7 +13,7 @@ This document says what multigr8 becomes next, in an order a build loop can foll
 - Scale targets
 - The model: projects, missions, sessions
 - The screen
-- Phases 1 to 11
+- Phases 1 to 12
 - Non-goals
 - Open questions
 
@@ -318,6 +318,27 @@ Acceptance:
 - **Namespace:** a new project's sessions can `kubectl run` a database in the project namespace and reach it as `NAME.mg8-PROJECT.svc.cluster.local`, and cannot read the stored logins or touch another project's namespace.
 - **Images:** an agent's `multigr8-image build` produces a draft image with an SBOM in zot; once promoted, a new session starts from it and records its digest.
 - **No new privileges in sessions:** session Pods stay restricted, non-root, with no ServiceAccount token.
+
+### Phase 12. A mission's whole life
+
+A mission today is created and then only watched: nothing pauses it, approves its plan, notices it is blocked, says it is finished, or cleans it up. On 2026-12-02 a revoked login failed every session of a mission at once, and the mission was left at "0 of 0 done" with no way on. Every control below follows from a mission state.
+
+- **A mission state,** in `status.phase`: Planning, Waiting for approval, Running, Paused, Blocked, Finished, Archived. The controller sets it from the spec and its sessions; the sidebar glyph, the inbox and the summary's buttons follow it. `status.counts` holds only the states its sessions are in now.
+- **Pause, Continue, Stop:** Pause starts nothing new (queued sessions wait, running ones go on); Stop stops every session, keeping workspaces, and makes no more; Continue undoes either.
+- **Approve the plan:** a pipeline's plan waits in Waiting for approval: the summary shows its items, editable, with Approve, Re-plan (a new plan session, told what was wrong) and Discard. Nothing fans out before Approve. A mission may opt out (`spec.autoApprove`).
+- **Blocked:** when several of a mission's sessions fail for one cause (the agent's login, the usage ceiling, gr8s refusing its Gr8Run), the mission goes to Blocked with that cause and starts nothing more; Continue retries once the cause is fixed. The inbox shows one row for the mission, not one per session.
+- **Recover:** per item, Retry (a new session beside the failed workspace, told about it) and Skip; for the mission, Retry failed, and Resume (make again the sessions it asks for that are gone). `status.made` stops blocking them.
+- **Finished:** a mission is Finished when every item is done, skipped or parked; its summary says what succeeded, what failed and what waits for review, and its review queue lists its sessions' results to push or open PRs for in one step. Best-of-N keeps Compare and Keep.
+- **Archive and Delete:** Archive moves a finished mission out of the sidebar into an Archived view, its record kept; Delete says what goes (its sessions and workspaces, or keep them as plain sessions) and removes it.
+- **Again:** Run again (a new mission from the same spec), Run again with the failed items only, and Duplicate (the New mission dialog filled in). A scheduled mission gains Run now, Skip next run and Pause schedule.
+- **Edit while running:** concurrency, priority, usage ceiling and schedule; add and remove items; change the brief for items not yet started.
+
+Acceptance:
+- **States:** each of the seven states is reached by a test, and the sidebar and summary show it with only the controls that apply.
+- **Approval:** a pipeline makes no step sessions until Approve; an edited plan's items are the ones made.
+- **Blocked:** three sessions failing with "OAuth token revoked" block their mission after the third; no fourth starts.
+- **Resume:** a mission whose session was deleted makes it again on Resume, and only that one.
+- **Scale:** a 100-item mission's summary, state and counts stay within the Scale targets.
 
 ## Also in scope
 
