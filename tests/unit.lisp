@@ -1636,3 +1636,13 @@
       ;; Not finished while items are still to be made.
       (is (equal "Running" (phase-of "{\"brief\": \"b\", \"strategy\": \"parallel\", \"items\": [\"a\", \"b\"]}"
                                   "{\"made\": [\"s-m-1\"]}" '(("finished" . 1))))))))
+
+(test a-held-or-archived-mission-takes-no-scheduled-runs
+  ;; Runs recorded while archived would all start on Unarchive (multigr8-lck.6).
+  (flet ((on (spec) (multigr8::mission-on-schedule-p
+                     (multigr8::parse-json (format nil "{\"metadata\": {\"name\": \"m\"}, \"spec\": ~A}" spec)))))
+    (is-true (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\"}"))
+    (is-false (on "{\"brief\": \"b\"}"))
+    (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"archived\": true}"))
+    (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"hold\": \"pause\"}"))
+    (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"hold\": \"stop\"}"))))

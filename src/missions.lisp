@@ -22,6 +22,9 @@
 
 (defparameter +mission-max-items+ 200)
 
+(defparameter +keep-sessions-annotation+ "multigr8.gr8s.io/keep-sessions"
+  "On a Mission being deleted: its sessions stay, as plain sessions.")
+
 (defun missions-path (&optional name subresource)
   (format nil "~A~@[/~A~]"
           (group-path +agent-session-group+ +agent-session-version+ (sessions-namespace) "missions" name)
@@ -157,15 +160,17 @@ stamp in their names and titles."
   "Make the sessions OBJECT asks for that were never made; delete them with it."
   (let ((mission (object-name object)))
     (cond ((string= type "DELETED")
-           ;; Only those its claim still names: one kept as a plain session was let go
-           ;; before (multigr8-lck.6), which the cache may not have seen yet.
-           (dolist (name (mission-session-names mission))
-             (let ((claim (get-claim name)))
-               (when (and claim (equal mission (annotation claim (note "mission"))))
-                 (ignore-errors (delete-session name))))))
+           ;; Its sessions as the API has them, not as this GUI last saw them: deleted,
+           ;; or let go when it was deleted keeping them (multigr8-lck.6).
+           (let ((keep (equal "true" (jget object "metadata" "annotations" +keep-sessions-annotation+))))
+             (dolist (claim (mission-claims mission))
+               (if keep
+                   (ignore-errors (release-mission-session (object-name claim)))
+                   (ignore-errors (delete-session (object-name claim)))))))
           ((jget object "metadata" "deletionTimestamp"))
           ;; Paused, stopped or archived, it makes nothing new (multigr8-lck.1).
-          ((or (mission-hold object) (jget object "spec" "archived")))
+          ((or (mission-hold object) (jget object "spec" "archived")
+               (jget object "metadata" "annotations" +keep-sessions-annotation+)))
           (t
            (let ((made (jlist object "status" "made"))
                  (new '()))
@@ -350,15 +355,20 @@ when none is."
                          (parse-integer stamp :start 6 :end 8) (parse-integer stamp :start 4 :end 6)
                          (parse-integer stamp :end 4) 0))
 
+(defun mission-on-schedule-p (object)
+  "True when scheduled OBJECT takes its runs: not while it is going, paused, stopped
+or archived, so none piles up to start when it comes back (multigr8-lck.6)."
+  (and (plusp (length (or (jget object "spec" "schedule") "")))
+       (not (jget object "metadata" "deletionTimestamp"))
+       (not (mission-hold object))
+       (not (jget object "spec" "archived"))))
+
 (defun start-due-runs ()
   "Record a run on each scheduled mission whose time has come; the controller makes
 its sessions. Only the last 50 runs are kept on the status."
   (let ((now (get-universal-time)))
     (dolist (object (with-state (alexandria:hash-table-values *missions*)))
-      (let ((run (and (plusp (length (or (jget object "spec" "schedule") "")))
-                      (not (jget object "metadata" "deletionTimestamp"))
-                      (not (mission-hold object))
-                      (mission-run-due object now))))
+      (let ((run (and (mission-on-schedule-p object) (mission-run-due object now))))
         (when run
           (let ((runs (append (jlist object "status" "runs") (list run))))
             (log-info "mission ~A: run ~A" (object-name object) run)
@@ -679,14 +689,29 @@ working is stopped or paused first."
                                          "annotations" (obj (note "mission") "")
                                          "ownerReferences" :null))))
 
+(defun mission-claims (mission)
+  "The claims of MISSION's sessions, listed from the API: those made a moment ago,
+or that this GUI hasn't seen, too."
+  (jlist (kube-request "GET" (ns-path (sessions-namespace) "persistentvolumeclaims")
+                       :query `(("labelSelector" . ,(format nil "~A=~A" +label-mission+ mission))))
+         "items"))
+
 (defun delete-mission (name &key keep-sessions)
-  "Delete mission NAME and, unless KEEP-SESSIONS, its sessions and their workspaces;
-kept, they stay as plain sessions. Returns what went."
+  "Delete mission NAME and, unless KEEP-SESSIONS, its sessions and their workspaces.
+Kept, they stay as plain sessions: the mission first stops making sessions and says
+they are to be kept, then lets go of each it has, and is deleted orphaning any it
+still owns; one made in between is let go once it has gone (RECONCILE-MISSION).
+Returns what went."
   (mission-object-named name)
   (let ((sessions (mission-session-names name)))
-    (when keep-sessions
-      (dolist (session sessions) (release-mission-session session)))
-    (kube-request "DELETE" (missions-path name) :not-found nil)
+    (cond (keep-sessions
+           (kube-merge-patch (missions-path name)
+                             (obj "metadata" (obj "annotations" (obj +keep-sessions-annotation+ "true"))))
+           (let ((claims (mission-claims name)))
+             (dolist (claim claims) (release-mission-session (object-name claim)))
+             (setf sessions (union sessions (mapcar #'object-name claims) :test #'equal)))
+           (kube-request "DELETE" (missions-path name) :not-found nil
+                                                       :query '(("propagationPolicy" . "Orphan"))))
+          (t (kube-request "DELETE" (missions-path name) :not-found nil)))
     (obj "name" name
          (if keep-sessions "kept" "deleted") (coerce sessions 'vector))))
-

@@ -92,12 +92,24 @@ await until(async () => (await buttons()).includes("Delete"), 10);
 await click("delete");
 const dialog = () => evaluate(`document.querySelector("#delete-mission")?.textContent ?? null`);
 check(await until(async () => (await dialog())?.includes("It has 3 sessions"), 10), `Delete says what goes (${await dialog()})`);
+// A claim of the mission that this GUI hasn't seen, as one made a moment ago: kept too.
+const template = it.fake.get("persistentvolumeclaims", (await sessionsOf(name))[0].name);
+const unseen = JSON.parse(JSON.stringify(template));
+unseen.metadata.name = `s-${name}-unseen`;
+unseen.metadata.uid = `uid-${unseen.metadata.name}`;
+unseen.metadata.ownerReferences = [{apiVersion: "multigr8.gr8s.io/v1alpha1", kind: "Mission", name,
+                                    uid: it.fake.get("missions", name).metadata.uid}];
+it.fake.putUnseen("persistentvolumeclaims", unseen);
 await evaluate(`document.querySelector('#delete-mission [data-choice="keep"]').click()`);
 check(await until(async () => !(await mission(name)), 15), "the mission goes");
+await sleep(1500);
+const kept = it.fake.get("persistentvolumeclaims", unseen.metadata.name);
+check(kept && !kept.metadata.ownerReferences && !kept.metadata.labels?.["multigr8.gr8s.io/mission"],
+      `a claim the GUI hadn't seen stays, let go (${JSON.stringify(kept?.metadata.ownerReferences)}, ${kept?.metadata.labels?.["multigr8.gr8s.io/mission"]})`);
 const names = (await (await fetch(`${it.base}/api/sessions`)).json()).filter((s) => s.name.startsWith(`s-${name}`));
 await sleep(2000);
 const after = (await (await fetch(`${it.base}/api/sessions`)).json()).filter((s) => s.name.startsWith(`s-${name}`));
-check(after.length === 3 && after.every((s) => !s.mission), `its sessions stay, as plain sessions (${after.length}, ${after.map((s) => s.mission)})`);
+check(after.length === 4 && after.every((s) => !s.mission), `its sessions stay, as plain sessions (${after.length}, ${after.map((s) => s.mission)})`);
 
 // Delete with its sessions.
 const other = (await call("POST", "/api/missions", {brief: "Do one thing.", strategy: "solo", agent: "bash", repo: ""})).data?.name;

@@ -90,6 +90,25 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     for (const response of watchers[resource]) response.write(line);
   }
 
+  // As Kubernetes's garbage collector: what OWNER owned goes with it, or with
+  // propagationPolicy=Orphan, stays without the reference.
+  function collectGarbage(owner, orphan) {
+    for (const [resource, objects] of Object.entries(store)) {
+      for (const object of [...objects.values()]) {
+        const refs = object.metadata?.ownerReferences || [];
+        if (!refs.some((r) => r.uid === owner.metadata.uid)) continue;
+        if (orphan) {
+          object.metadata.ownerReferences = refs.filter((r) => r.uid !== owner.metadata.uid);
+          if (!object.metadata.ownerReferences.length) delete object.metadata.ownerReferences;
+          put(resource, object, "MODIFIED");
+        } else {
+          objects.delete(object.metadata.name);
+          emit(resource, "DELETED", object);
+        }
+      }
+    }
+  }
+
   function put(resource, object, type) {
     object.metadata.resourceVersion = String(version++);
     store[resource].set(object.metadata.name, object);
@@ -265,7 +284,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       if (request.method === "GET" && !name) {
         count(`list ${resource}`);
         return send(response, 200, {kind: "List", apiVersion: "v1", metadata: {resourceVersion: String(version)},
-                                    items: [...store[resource].values()]});
+                                    items: [...store[resource].values()].filter((o) => labelsMatch(o, url.searchParams.get("labelSelector")))});
       }
       const existing = name && store[resource].get(name);
       if (request.method === "GET") {
@@ -357,6 +376,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         }
         store[resource].delete(name);
         emit(resource, "DELETED", existing);
+        collectGarbage(existing, url.searchParams.get("propagationPolicy") === "Orphan");
         return send(response, 200, existing);
       }
       count(`other ${request.method}`);
@@ -404,6 +424,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         // What the GUI made outside the stores, by path (a project's namespace and its objects).
         other: (path) => other.get(path),
         otherPaths: () => [...other.keys()],
+        // An object put straight into a store, as one made by someone else that the
+        // GUI's watch hasn't delivered yet; and what a store holds now.
+        putUnseen: (resource, object) => { store[resource].set(object.metadata.name, object); },
+        get: (resource, name) => store[resource].get(name),
         // A Secret in the fake namespace, its DATA as strings.
         secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),
           data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString("base64")]))}),
