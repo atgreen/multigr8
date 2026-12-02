@@ -1210,6 +1210,11 @@ function attentionNote(s) {
   // An exited agent leaves its Pod up: the workspace and its shell are still there (multigr8-jlb).
   if (s.state === "failed") return `${s.detail || "Failed"} · ${how}${s.phase === "Running" ? " · workspace open" : ""}`;
   if (s.state === "idle") return `Quiet ${how}: at its prompt, or running something silent`;
+  // A finished turn says what came of it (multigr8-jin): the agent's last words.
+  if (s.state === "finished" && agentNames[s.agent] !== "Bash shell") {
+    const said = (s.detail || "").split("\n").map((l) => l.trim()).find(Boolean);
+    return `Turn complete${said && said !== "finished its turn" ? ` · ${said.length > 140 ? `${said.slice(0, 139)}…` : said}` : ""} · ${how}`;
+  }
   return null;
 }
 

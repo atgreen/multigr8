@@ -30,6 +30,10 @@ check(await note({state: "failed", detail: "Agent exited · 137", phase: "Runnin
       "Agent exited · 137 · for 4 min · workspace open", "an exited agent says its code, and that its workspace is open");
 check(await note({state: "failed", detail: "Agent exited · 137", phase: "Failed", since: ago(4)}) ===
       "Agent exited · 137 · for 4 min", "with its Pod gone, no workspace is claimed");
+check(await note({state: "finished", agent: "claude", detail: "Wrote life.c and smoke-tested it.\nMore.", since: ago(1)}) ===
+      "Turn complete · Wrote life.c and smoke-tested it. · for 1 min", "a finished turn says what came of it");
+check(await note({state: "finished", agent: "codex", detail: "finished its turn", since: ago(0)}) === "Turn complete · just now",
+      "with nothing said, just that the turn is done");
 check(await note({state: "working", since: ago(2)}) === null, "a working row has no attention note");
 check(await evaluate(`stateLabels.idle`) === "Idle", "Idle has its label");
 check(await evaluate(`needsYou({state: "idle"})`) === false, "an idle shell stays out of the inbox");

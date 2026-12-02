@@ -7,16 +7,52 @@
 # output, for an agent without hooks (multigr8-session); or spend, Claude Code's
 # status line input, with its cost (multigr8-statusline). An agent's hook may pipe its event
 # (JSON) on stdin; it goes to the GUI as the body, for the notification's text.
-# The token is this session's own, so a session can report only for itself.
+# Codex's notify passes its event as an argument instead, after STATE. The token
+# is this session's own, so a session can report only for itself.
 # Never fails the agent: a GUI that is down just misses the update.
 state=${1:?usage: multigr8-hook STATE}
 [ -n "${MULTIGR8_HOOK_URL:-}" ] && [ -n "${MULTIGR8_SESSION:-}" ] || exit 0
-if [ -t 0 ]; then
+if [ -n "${2:-}" ]; then
+  body=$(printf '%s' "$2" | head -c 16384)   # Codex notify (multigr8-jin)
+elif [ -t 0 ]; then
   body=
 elif [ "$state" = screen ]; then
   body=$(tail -c 16384)   # a screen's last lines are the ones that matter
 else
   body=$(head -c 16384)
+fi
+# A finished turn's event without the agent's last words, Claude Code's Stop
+# with only its transcript's path: take them from the transcript, for the row's
+# summary (multigr8-jin).
+if [ "$state" = finished ] && command -v python3 >/dev/null 2>&1; then
+  body=$(printf '%s' "$body" | python3 -c '
+import json, sys
+raw = sys.stdin.read()
+try:
+    event = json.loads(raw)
+except ValueError:
+    sys.stdout.write(raw); sys.exit()
+path = isinstance(event, dict) and event.get("transcript_path")
+if path and not (event.get("last_assistant_message") or event.get("message")):
+    last = None
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                message = entry.get("message") or {}
+                if entry.get("type") == "assistant" and isinstance(message.get("content"), list):
+                    text = "".join(c.get("text", "") for c in message["content"] if c.get("type") == "text")
+                    if text.strip():
+                        last = text.strip()
+    except OSError:
+        pass
+    if last:
+        event["last_assistant_message"] = last[:4000]
+sys.stdout.write(json.dumps(event))
+' 2>/dev/null || printf '%s' "$body")
 fi
 post() {
   printf '%s' "$body" | curl -fsS -m 5 -X POST \
