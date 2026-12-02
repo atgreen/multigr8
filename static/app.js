@@ -896,8 +896,8 @@ function renderInbox() {
       }
     }
     card.element.classList.toggle("focused", s.name === inbox.focus);
-    const at = i + missions.length;
-    if (host.children[at] !== card.element) host.insertBefore(card.element, host.children[at] || null);
+    // Budget cards no longer go first (usage ceilings replaced budgets): card i is child i.
+    if (host.children[i] !== card.element) host.insertBefore(card.element, host.children[i] || null);
   });
 }
 
