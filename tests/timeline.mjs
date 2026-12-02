@@ -38,9 +38,10 @@ const {cdp, evaluate} = chrome;
 await cdp("Page.navigate", {url: `${it.base}/#${name}`});
 check(await until(async () => (await evaluate(`app.panes[0]?.name`)) === name, 20), "the session's pane opens");
 await evaluate(`document.querySelector('.pane [data-action="timeline"]').click(); true`);
-check(await until(async () => (await evaluate(`document.querySelectorAll("#drawer-body .timeline li").length`)) >= 4, 5),
-      "Timeline opens a drawer listing the events");
-check((await evaluate(`document.querySelector("#drawer-body .timeline").textContent`)).includes("cargo test"),
+// The pane's Activity tab (multigr8-dmy.6).
+check(await until(async () => (await evaluate(`document.querySelectorAll(".pane .panel-body .timeline li").length`)) >= 4, 5),
+      "Activity lists the events in the pane");
+check((await evaluate(`document.querySelector(".pane .panel-body .timeline").textContent`)).includes("cargo test"),
       "with the tool calls among them");
 
 // Routine traffic waits behind a button; a refusal shows at once (multigr8-ab7).

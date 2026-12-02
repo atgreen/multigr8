@@ -473,3 +473,25 @@ details.menu > summary::-webkit-details-marker { display: none; }
   .attention-title { flex: 1 1 0; min-width: 0; }
   .attention-note { flex-basis: 100%; }
 }
+
+/* A session's workspace: tabs, a panel in place of the terminal, maximize, the split
+   and stacking when side by side would clip the text (multigr8-dmy.6). */
+.pane-tabs { flex-basis: 100%; display: flex; gap: 2px; margin: 2px 0 -7px; }
+.pane-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+                    padding: 4px 10px; font-size: 13px; color: var(--muted); }
+.pane-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.pane-panel { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; background: var(--panel); color: var(--text); }
+.pane-panel[hidden] { display: none; }
+.panel-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.panel-title { margin: 0; font-size: 14px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane.tabbed .keys { display: none; }
+.panes { position: relative; }
+.panes[data-layout="2"] { grid-template-columns: minmax(0, var(--split-a, 1fr)) minmax(0, var(--split-b, 1fr)); }
+.panes.stacked { grid-template-columns: minmax(0, 1fr) !important; grid-auto-rows: minmax(0, 1fr); grid-template-rows: none; }
+.panes.has-max { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) !important; }
+.panes.has-max > .pane:not(.maximized) { display: none; }
+#split-handle { position: absolute; top: 8px; bottom: 8px; width: 8px; cursor: col-resize; z-index: 3; border-radius: 4px; }
+#split-handle:hover, #split-handle:focus-visible { background: color-mix(in srgb, var(--accent) 40%, transparent); outline: none; }
+.pane-actions [data-action="maximize"][aria-pressed="true"] { background: var(--line); }
+#session-list.table .open-beside { opacity: .35; font-size: 13px; padding: 0 6px; }
+#session-list.table li:hover .open-beside { opacity: 1; }

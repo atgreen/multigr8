@@ -90,14 +90,13 @@
 
   <template id="pane-template">
     <article class="pane">
+      <!-- A session: what it is, where its workspace and agent are, and its tabs (multigr8-dmy.6). -->
       <header class="pane-head">
         <span class="badge"></span>
         <span class="pane-title"></span>
         <span class="pane-meta"></span>
         <span class="pane-actions">
-          <button data-action="review" class="primary-quiet" title="Review the changes">Review</button>
-          <button data-action="timeline" title="What happened, in order">Timeline</button>
-          <button data-action="network" title="Network history">Network</button>
+          <button data-action="maximize" class="icon-button" title="Fill the workspace with this session (again to put it back)" aria-label="Maximize">⤢</button>
           <details class="menu pane-menu">
             <summary class="icon-button" aria-label="Session" title="Stop, start or delete this session">⋯</summary>
             <div class="menu-items" role="menu">
@@ -108,9 +107,19 @@
           </details>
           <button data-action="close" class="icon-button" title="Close this pane">✕</button>
         </span>
+        <nav class="pane-tabs" role="tablist" aria-label="Session">
+          <button role="tab" data-tab="terminal" aria-selected="true" title="The agent's terminal">Terminal</button>
+          <button role="tab" data-tab="changes" data-action="review" title="What it changed, and pushing it">Changes</button>
+          <button role="tab" data-tab="activity" data-action="timeline" title="What happened, in order">Activity</button>
+          <button role="tab" data-tab="network" data-action="network" title="Where it connected, and what gr8s decided">Network</button>
+        </nav>
       </header>
       <div class="approvals"></div>
       <div class="terminal-host"></div>
+      <section class="pane-panel" role="tabpanel" hidden>
+        <div class="panel-head"><h3 class="panel-title"></h3><span class="panel-actions"></span></div>
+        <div class="panel-body"></div>
+      </section>
       <div class="pane-message"></div>
       <div class="keys" aria-label="Keys">
         <button data-key="esc">Esc</button>

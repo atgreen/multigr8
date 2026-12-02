@@ -436,6 +436,7 @@ function paletteItems() {
   for (const s of app.sessions.values()) {
     items.push({kind: "session", label: titleOf(s), detail: [stateLabels[s.state], s.name, s.mission].filter(Boolean).join(" · "),
                 run: () => openInPane(s.name)});
+    items.push({kind: "do", label: `Open ${titleOf(s)} beside`, detail: s.name, run: () => openBeside(s.name)});
   }
   return items;
 }
@@ -1017,6 +1018,8 @@ function select(selection) {
 // The main area shows the Overview (the wall) or the Workspace (the panes, with
 // their split controls); the bar's switch goes between them (multigr8-dmy.4).
 function showView(view) {
+  // The panes stay as they are while hidden, so each terminal keeps its session and
+  // where it was scrolled to (tests/workspace.mjs, multigr8-dmy.6).
   app.view = view;
   $("#wall").hidden = view !== "wall";
   $("#workspace").hidden = view !== "panes";
@@ -1420,6 +1423,7 @@ function tableRowContent(session) {
     el("span", {class: "cell updated", title: updated || ""}, updated ? ago(updated) : ""),
     // Its next action, as on a tile (multigr8-6h3), and its pin.
     el("span", {class: "cell actions"}, ...(next ? [el("button", {class: `row-action ${next.cls}`, title: next.label}, next.label)] : []),
+       el("button", {class: "open-beside icon-button", title: "Open beside the sessions you have open", "aria-label": "Open beside"}, "⧉"),
        el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★")),
   ];
 }
@@ -1700,6 +1704,7 @@ function followRail() {
     if (event.shiftKey) { toggleMark(item.dataset.name); return; }
     if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
     if (event.target.closest(".tag-edit")) { editTags(item.dataset.name); return; }
+    if (event.target.closest(".open-beside")) { openBeside(item.dataset.name); return; }
     // A row's next action, worked out again for the session as it is now (multigr8-6h3).
     if (event.target.closest(".row-action")) {
       const s = app.sessions.get(item.dataset.name);
@@ -1745,6 +1750,7 @@ function openInPane(name) {
   const pane = makePane(name);
   app.panes.splice(index, 0, pane);
   $("#panes").replaceChildren(...app.panes.map((p) => p.element));
+  placeSplitHandle();
   focusPane(index);
   renderPane(pane);
   showView("panes");
@@ -1781,6 +1787,10 @@ function makePane(name) {
     const action = event.target.closest("button")?.dataset.action;
     if (action) paneAction(pane, action);
   });
+  element.querySelector(".pane-tabs").addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-tab]")?.dataset.tab;
+    if (tab) setPaneTab(pane, tab);
+  });
   element.querySelector(".keys").addEventListener("click", (event) => {
     const key = event.target.closest("button")?.dataset.key;
     if (key) sendKey(pane, key, event.target.closest("button"));
@@ -1804,8 +1814,10 @@ function renderPane(pane) {
   }
   badge.replaceWith(stateBadge(session));
   $(".pane-title", element).textContent = titleOf(session);
-  $(".pane-meta", element).textContent = [session.workspaceState ? `workspace ${(workspaceStateLabels[session.workspaceState] || session.workspaceState).toLowerCase()}` : null,
-                                          session.agent, session.branch, session.size, session.node].filter(Boolean).join(" · ");
+  // Where it works, then what it runs and where its workspace is (multigr8-dmy.6).
+  $(".pane-meta", element).textContent = [[repoShort(session.repo), session.branch].filter(Boolean).join(" @ ") || null, session.agent,
+                                          session.workspaceState ? `workspace ${(workspaceStateLabels[session.workspaceState] || session.workspaceState).toLowerCase()}` : null,
+                                          session.node].filter(Boolean).join(" · ");
   const running = session.phase === "Running";
   $('[data-action="stop"]', element).hidden = !(running || session.state === "starting");
   $('[data-action="start"]', element).hidden = running || session.state === "starting";
@@ -1924,7 +1936,46 @@ function showMessage(pane, text) {
 
 function hideMessage(pane) {
   $(".pane-message", pane.element).hidden = true;
-  $(".terminal-host", pane.element).hidden = false;
+  $(".terminal-host", pane.element).hidden = (pane.tab || "terminal") !== "terminal";
+}
+
+// A session's tabs (multigr8-dmy.6): its Terminal, or its Changes, Activity or Network,
+// drawn in the pane by the panels the drawer used to hold.
+async function setPaneTab(pane, tab) {
+  pane.tab = tab;
+  const element = pane.element;
+  for (const button of element.querySelectorAll("[data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+  const panel = $(".pane-panel", element);
+  const terminal = tab === "terminal";
+  panel.hidden = terminal;
+  if (!$(".pane-message", element).hidden && terminal) {
+    // A starting or stopped session keeps its message in place of the terminal.
+  } else {
+    $(".terminal-host", element).hidden = !terminal;
+  }
+  element.classList.toggle("tabbed", !terminal);
+  if (terminal) { fitPane(pane); pane.term?.focus(); return; }
+  const into = {title: $(".panel-title", element), body: $(".panel-body", element), actions: $(".panel-actions", element)};
+  if (tab === "changes") await showReview(pane.name, into);
+  if (tab === "activity") await showTimeline(pane.name, false, into);
+  if (tab === "network") await showNetwork(pane.name, into);
+}
+
+// One pane filling the workspace, and back (multigr8-dmy.6).
+function maximizePane(pane) {
+  const on = !pane.element.classList.contains("maximized");
+  for (const p of app.panes) p.element.classList.toggle("maximized", on && p === pane);
+  $("#panes").classList.toggle("has-max", on);
+  $('[data-action="maximize"]', pane.element).setAttribute("aria-pressed", String(on));
+  fitAll();
+}
+
+// Open a session beside the ones open, making room when the layout is full.
+function openBeside(name) {
+  if (app.panes.some((p) => p.name === name)) { openInPane(name); return; }
+  if (app.panes.length >= app.layout && app.layout < 4) setLayout(app.layout === 1 ? 2 : 4);
+  app.focused = app.panes.length;
+  openInPane(name);
 }
 
 async function paneAction(pane, action) {
@@ -1940,9 +1991,11 @@ async function paneAction(pane, action) {
       closePane(app.panes.indexOf(pane));
       toast(`Deleted ${name}`);
     }
-    if (action === "review") await showReview(name);
-    if (action === "network") await showNetwork(name);
-    if (action === "timeline") await showTimeline(name);
+    // Changes, Activity and Network are the pane's own tabs (multigr8-dmy.6).
+    if (action === "review") await setPaneTab(pane, "changes");
+    if (action === "network") await setPaneTab(pane, "network");
+    if (action === "timeline") await setPaneTab(pane, "activity");
+    if (action === "maximize") maximizePane(pane);
   } catch (error) { toast(error.message, "error"); }
 }
 
@@ -2034,7 +2087,51 @@ function fitPane(pane) {
   try { pane.fit.fit(); } catch (_) { /* not laid out yet */ }
 }
 
-function fitAll() { requestAnimationFrame(() => app.panes.forEach(fitPane)); }
+function fitAll() {
+  requestAnimationFrame(() => {
+    // Side by side only while each pane can hold a readable terminal; else stacked.
+    const panes = $("#panes");
+    panes.classList.toggle("stacked", app.layout > 1 && panes.clientWidth > 0 && panes.clientWidth / 2 < PANE_MIN_WIDTH);
+    placeSplitHandle();
+    app.panes.forEach(fitPane);
+  });
+}
+const PANE_MIN_WIDTH = 560;   // about 70 columns of terminal text (multigr8-dmy.6)
+
+// Two panes side by side share the width as the operator drags the line between them.
+function applySplit(fraction) {
+  const panes = $("#panes");
+  app.split = Math.min(0.75, Math.max(0.25, fraction));
+  panes.style.setProperty("--split-a", `${app.split}fr`);
+  panes.style.setProperty("--split-b", `${1 - app.split}fr`);
+}
+function placeSplitHandle() {
+  const panes = $("#panes");
+  let handle = $("#split-handle");
+  const wanted = app.layout === 2 && app.panes.length === 2 && !panes.classList.contains("stacked") && !panes.classList.contains("has-max");
+  if (!wanted) { handle?.remove(); return; }
+  if (!handle) {
+    handle = el("div", {id: "split-handle", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the split",
+                        tabindex: "0", title: "Drag to share the width"});
+    handle.addEventListener("pointerdown", (event) => {
+      handle.setPointerCapture(event.pointerId);
+      const move = (e) => {
+        const box = panes.getBoundingClientRect();
+        applySplit((e.clientX - box.left) / box.width);
+        placeSplitHandle();
+      };
+      const up = () => { handle.removeEventListener("pointermove", move); remember("multigr8.split", app.split); fitAll(); };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up, {once: true});
+    });
+    handle.addEventListener("keydown", (event) => {
+      const step = {ArrowLeft: -0.05, ArrowRight: 0.05}[event.key];
+      if (step) { applySplit((app.split ?? 0.5) + step); remember("multigr8.split", app.split); fitAll(); }
+    });
+  }
+  if (handle.parentElement !== panes) panes.append(handle);
+  handle.style.left = `calc(${(app.split ?? 0.5) * 100}% - 4px)`;
+}
 
 function connect(pane) {
   ensureTerminal(pane);
@@ -2138,6 +2235,15 @@ async function showCapacity() {
         el("td", {class: "node-sessions"}, n.sessions.length ? n.sessions.map((name) => titleOf(app.sessions.get(name) || {name})).join(", ") : "none")))))]);
 }
 
+// A panel: the drawer, or a pane's Changes, Activity or Network tab when TARGET is one
+// ({title, body, actions} elements of the pane, multigr8-dmy.6).
+function openPanel(target, title, body, actions = []) {
+  if (!target) return openDrawer(title, body, actions);
+  target.title.textContent = title;
+  target.body.replaceChildren(...[body].flat());
+  target.actions.replaceChildren(...actions);
+}
+
 function openDrawer(title, body, actions = []) {
   $("#drawer-title").textContent = title;
   $("#drawer-body").replaceChildren(...[body].flat());
@@ -2158,7 +2264,8 @@ function diffView(patch) {
   return pre;
 }
 
-async function showReview(name) {
+async function showReview(name, into = null) {
+  const openDrawer = (...a) => openPanel(into, ...a);
   openDrawer(`Review · ${name}`, el("p", {}, "Reading the workspace…"));
   let review;
   try {
@@ -2217,7 +2324,8 @@ async function showReview(name) {
 
 // A session's timeline: its states, tool calls, hook reports, approvals and network
 // flows, in order, newest at the bottom (multigr8-3wz.3).
-async function showTimeline(name, all = false) {
+async function showTimeline(name, all = false, into = null) {
+  const openDrawer = (...a) => openPanel(into, ...a);
   const title = `Timeline · ${titleOf(app.sessions.get(name) || {name})}`;
   openDrawer(title, el("p", {}, "Loading…"));
   const events = await api("GET", `/api/sessions/${encodeURIComponent(name)}/timeline`);
@@ -2225,7 +2333,7 @@ async function showTimeline(name, all = false) {
   const time = (iso) => (iso || "").replace(/^\d{4}-\d\d-\d\dT/, "").replace(/(\.\d+)?Z$/, "");
   // Lifecycle, exits, tools and refusals; traffic that went through on request (multigr8-ab7).
   const routine = events.filter((e) => e.routine).length;
-  const toggle = routine ? [el("button", {class: "timeline-routine", onclick: () => showTimeline(name, !all)},
+  const toggle = routine ? [el("button", {class: "timeline-routine", onclick: () => showTimeline(name, !all, into)},
                                all ? "Hide routine network traffic" : `Show routine network traffic (${routine})`)] : [];
   openDrawer(title, el("ol", {class: "timeline"},
     ...events.filter((e) => all || !e.routine).map((e) => el("li", {class: `timeline-${e.kind}`},
@@ -2239,7 +2347,8 @@ async function showTimeline(name, all = false) {
   if (list) list.lastElementChild?.scrollIntoView({block: "end"});
 }
 
-async function showNetwork(name) {
+async function showNetwork(name, into = null) {
+  const openDrawer = (...a) => openPanel(into, ...a);
   openDrawer(`Network · ${name}`, el("p", {}, "Loading…"));
   const flows = await api("GET", `/api/sessions/${encodeURIComponent(name)}/history`);
   if (!flows.length) {
@@ -2564,6 +2673,7 @@ async function main() {
 
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("multigr8.layout") || "null"); } catch (_) { /* none */ }
+  applySplit(recall("multigr8.split", 0.5));
   const narrow = window.matchMedia("(max-width: 700px)").matches;
   setLayout(narrow ? 1 : saved?.layout || 1);
   app.selection = recall("multigr8.selection", app.selection);
