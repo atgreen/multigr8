@@ -5,7 +5,14 @@
 
 (defparameter +review-script+
   "set -e
-cd ~/work 2>/dev/null || { echo 'no work directory'; exit 0; }
+cd ~/work 2>/dev/null || { echo '@@nowork'; exit 0; }
+# A workspace without Git has no changes to show; its files, then (multigr8-4bv).
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
+  echo '@@nogit'
+  echo '@@files'
+  find . -path '*/.*' -prune -o -type f -print | sed 's|^\\./||' | sort | head -500
+  exit 0
+fi
 base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)
 if [ -n \"$base\" ]; then from=$(git merge-base \"$base\" HEAD); else from=$(git rev-list --max-parents=0 HEAD | tail -1); fi
 echo \"@@branch $(git branch --show-current)\"
@@ -49,6 +56,7 @@ branch, committed or not, in sections the GUI splits on.")
 
 (defparameter +summary-script+
   "cd ~/work 2>/dev/null || exit 0
+git rev-parse --git-dir >/dev/null 2>&1 || { echo nogit; exit 0; }
 base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)
 if [ -n \"$base\" ]; then from=$(git merge-base \"$base\" HEAD); else from=$(git rev-list --max-parents=0 HEAD | tail -1); fi
 echo \"branch $(git branch --show-current)\"
@@ -64,11 +72,12 @@ removed, untracked ones too.")
 
 (defun parse-summary (text)
   "A summary object from +SUMMARY-SCRIPT+'s TEXT."
-  (let ((branch "") (head nil) (commits 0) (unpushed nil) (files '()) (insertions 0) (deletions 0))
+  (let ((branch "") (head nil) (commits 0) (unpushed nil) (files '()) (insertions 0) (deletions 0) (git t))
     (dolist (line (split-sequence:split-sequence #\Newline text))
       ;; file ADDED<tab>REMOVED<tab>PATH, as git diff --numstat prints it after the prefix.
       (let ((fields (and (starts-with-p "file " line) (split-sequence:split-sequence #\Tab (subseq line 5)))))
-        (cond ((starts-with-p "branch " line) (setf branch (subseq line 7)))
+        (cond ((equal line "nogit") (setf git nil))
+              ((starts-with-p "branch " line) (setf branch (subseq line 7)))
               ((starts-with-p "head " line) (setf head (subseq line 5)))
               ((starts-with-p "commits " line) (setf commits (or (parse-integer line :start 8 :junk-allowed t) 0)))
               ((starts-with-p "upstream " line) (setf unpushed (parse-integer line :start 9 :junk-allowed t)))
@@ -80,7 +89,7 @@ removed, untracked ones too.")
                  (push (obj "path" (third fields) "added" (or added :null) "removed" (or removed :null)) files)))
               ((and (starts-with-p "new " line) (> (length line) 4))
                (push (obj "path" (subseq line 4) "added" :null "removed" :null "new" t) files)))))
-    (obj "branch" branch "head" (or head :null) "commits" commits
+    (obj "git" git "branch" branch "head" (or head :null) "commits" commits
          "pushed" (and unpushed t) "unpushed" (or unpushed :null)
          "insertions" insertions "deletions" deletions
          "files" (coerce (nreverse files) 'vector))))

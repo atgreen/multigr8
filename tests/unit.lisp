@@ -810,7 +810,13 @@
   ;; Never pushed: no upstream.
   (let ((summary (multigr8::parse-summary (format nil "branch b~%commits 0~%upstream none~%"))))
     (is (eq nil (multigr8::jget summary "pushed")))
-    (is (= 0 (length (multigr8::jget summary "files"))))))
+    (is (= 0 (length (multigr8::jget summary "files")))))
+  ;; A workspace without Git says so, rather than failing (multigr8-4bv).
+  (is (eq t (multigr8::jget (multigr8::parse-summary (format nil "branch b~%commits 0~%")) "git")))
+  (is (eq nil (multigr8::jget (multigr8::parse-summary (format nil "nogit~%")) "git")))
+  (let ((sections (multigr8::split-sections (format nil "@@nogit~%@@files~%life.c~%Makefile"))))
+    (is (stringp (gethash "nogit" sections)))
+    (is (string= (format nil "life.c~%Makefile") (multigr8::jget sections "files")))))
 
 (test checks
   ;; The repository's own check, from the check script's output (multigr8-5co.2).

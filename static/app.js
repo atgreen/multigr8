@@ -1751,7 +1751,29 @@ function diffView(patch) {
 
 async function showReview(name) {
   openDrawer(`Review · ${name}`, el("p", {}, "Reading the workspace…"));
-  const review = await api("GET", `/api/sessions/${encodeURIComponent(name)}/review`);
+  let review;
+  try {
+    review = await api("GET", `/api/sessions/${encodeURIComponent(name)}/review`);
+  } catch (error) {
+    // Said in the panel, with a way to try again, not left reading (multigr8-4bv).
+    openDrawer(`Review · ${name}`, [el("p", {class: "error"}, `Couldn't read the workspace: ${error.message}`)],
+               [el("button", {class: "primary", onclick: () => showReview(name)}, "Retry")]);
+    return;
+  }
+  if ("nowork" in review) {
+    openDrawer(`Review · ${name}`, el("p", {class: "muted"}, "This session has no workspace (~/work) to review."));
+    return;
+  }
+  if ("nogit" in review) {
+    const files = (review.files || "").split("\n").filter(Boolean);
+    openDrawer(`Review · ${name}`, [
+      el("p", {}, "This workspace isn't a Git repository, so Review can't show what changed or push it. " +
+                  "Its files are below; run git init in the session to track changes."),
+      el("h3", {}, `Files (${files.length}${files.length >= 500 ? "+" : ""})`),
+      files.length ? el("pre", {class: "plain"}, files.join("\n")) : el("p", {class: "muted"}, "No files yet."),
+    ]);
+    return;
+  }
   const section = (title, text) => text && text.trim()
     ? [el("h3", {}, title), el("pre", {class: "plain"}, text.trim())] : [];
   const push = el("button", {class: "primary", onclick: async () => {
