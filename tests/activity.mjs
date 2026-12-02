@@ -19,7 +19,10 @@ const hook = (name, state, body = "") => fetch(`${it.hooks}/hook/${name}?state=$
 const sessions = async () => (await (await fetch(`${it.base}/api/sessions`)).json());
 const name = (await sessions()).find((s) => s.agent === "claude").name;
 
-// Claude's screen, with its mode line, prompt box and tmux's status line last.
+// An earlier screen, then Claude's, with its mode line, prompt box and tmux's status
+// line last: the change is the work (the first screen seen is no news).
+await hook(name, "screen", "● Reading the advisories.");
+await new Promise((r) => setTimeout(r, 200));
 await hook(name, "screen", ["● All 17 published advisories are fixed in this checkout.", "",
   "✻ Churned for 12s · done 11:58 AM", "────────────", "❯ ", "────────────",
   "  ⏵⏵ auto mode on (shift+tab to cycle)", "[main] 0:bash*     \"✳ Claude Code\" 11:58"].join("\n"));

@@ -672,8 +672,10 @@ non-empty line, telling browsers when that line changed, at most once a second."
                               ;; An agent's interface redraws its hints and prompt box
                               ;; when idle: only a change in what it says is work.
                               (unless (equal content (session-content record))
-                                (setf (session-content record) content
-                                      (session-content-time record) (get-universal-time)))
+                                ;; The first screen seen, as after a restart, is no news.
+                                (when (session-content record)
+                                  (setf (session-content-time record) (get-universal-time)))
+                                (setf (session-content record) content))
                               ;; Compared as kept, so an unchanged line isn't news.
                               (unless (equal line (session-last-line record))
                                 (setf (session-last-line record) line
