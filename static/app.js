@@ -805,26 +805,13 @@ function inboxCardBody(s) {
   const button = (label, key, run, cls = "") =>
     el("button", {class: cls, title: key ? `${label} (${key})` : label, "data-act": label.toLowerCase(), onclick: run},
        key ? `${label} · ${key}` : label);
-  const approvals = s.approvals || [];
+  const a = attention(s);
   const why = [];
-  const actions = [];
-  if (approvals.length) {
-    why.push(el("p", {class: "card-why"}, `Wants to reach ${approvals.map((a) => a.host).join(", ")}`));
-    for (const [i, a] of approvals.entries()) {
-      actions.push(button(`Allow ${a.host}`, i ? "" : "a", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true}, `${a.host} allowed`), "primary"),
-                   button(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`)));
-    }
-  } else if (s.state === "needs-you") {
-    why.push(el("p", {class: "card-why"}, s.detail || "is waiting for you"));
-  } else if (s.state === "stuck") {
-    why.push(el("p", {class: "card-why"}, `No change for a while${s.lastLine ? `; last: ${s.lastLine}` : ""}`),
-             el("pre", {class: "card-screen"}, ""));
-    actions.push(button("Nudge", "n", () => act(s.name, "POST", "/input", {text: "", enter: true}, `Nudged ${titleOf(s)}`)),
-                 button("Restart", "", () => act(s.name, "POST", "/restart", null, `Restarting ${titleOf(s)}`)));
-  } else if (s.state === "failed") {
-    why.push(el("p", {class: "card-why"}, s.detail || "failed"));
-    actions.push(button("Restart", "", () => act(s.name, "POST", "/restart", null, `Restarting ${titleOf(s)}`), "primary"));
-  }
+  if (a) why.push(el("p", {class: `card-why kind-${a.kind}`}, a.kind === "stuck" ? `No change for a while${s.lastLine ? `; last: ${s.lastLine}` : ""}` : a.reason));
+  if (a?.kind === "stuck") why.push(el("pre", {class: "card-screen"}, ""));
+  // A question is answered in the reply box below: no Answer button on the card.
+  const actions = (a?.actions || []).filter((x) => !(a.kind === "question" && x.label === "Answer"))
+    .map((x) => button(x.label, x.key, x.go, x.cls));
   actions.push(button("Open", "o", () => openInPane(s.name)),
                button("Skip", "s", () => handled(s.name)),
                button("Stop", "x", () => act(s.name, "POST", "/stop", null, `Stopping ${titleOf(s)}`), "danger"));
@@ -1217,21 +1204,57 @@ const spendOf = (sessions) => sessions.reduce((sum, s) => sum + (s.spend?.usd ||
 
 // What a row that wants you says (multigr8-6h3): why, and for how long, so the
 // Wall answers which session needs you without opening each one.
-function attentionNote(s) {
+// What a session wants of you, in one place (multigr8-6h3): its kind, the reason, how
+// long, and what answers it, the first being what its row offers. The rail, the Inbox
+// and a mission's list all read it.
+const LOGIN_REFUSED = /oauth token (?:has )?(?:been )?(?:revoked|expired)|please run \/login|not logged in|invalid (?:api key|bearer token)|authentication_error/i;
+
+function attention(s) {
   const since = waited(s);
   const how = since === "just now" ? "just now" : `for ${since}`;
-  if (s.approvals?.length) return `Wants to reach ${s.approvals.map((a) => a.host).join(", ")} · ${how}`;
-  if (s.state === "needs-you") return `${s.detail || "Waiting for your answer"} · ${how}`;
-  if (s.state === "stuck") return `No change ${how}${s.lastLine ? ` · last: ${s.lastLine}` : ""}`;
+  const run = (label, key, go, cls = "") => ({label, key, go, cls});
+  const restart = run("Restart", "", () => act(s.name, "POST", "/restart", null, `Restarting ${titleOf(s)}`));
+  const said = [s.detail, s.lastLine].filter(Boolean).join(" ");
+  if (s.approvals?.length) {
+    return {kind: "permission", how, reason: `Wants to reach ${s.approvals.map((a) => a.host).join(", ")}`,
+            actions: s.approvals.flatMap((a, i) => [
+              run(`Allow ${a.host}`, i ? "" : "a", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true}, `${a.host} allowed`), "primary"),
+              run(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`))])};
+  }
+  // A refused login is no question to answer: the agent needs logging in again.
+  if (["needs-you", "stuck", "failed"].includes(s.state) && LOGIN_REFUSED.test(said) && agentNames[s.agent] !== "Bash shell") {
+    return {kind: "login", how, reason: `Its login was refused: ${(s.detail || s.lastLine || "").split("\n")[0]}`,
+            actions: [run("Log in again", "l", () => startLogin(s.agent), "primary"), restart]};
+  }
+  if (s.state === "needs-you") {
+    return {kind: "question", how, reason: s.detail || "Waiting for your answer",
+            actions: [run("Answer", "", () => openInPane(s.name), "primary")]};
+  }
+  if (s.state === "stuck") {
+    return {kind: "stuck", how, reason: `No change ${how}${s.lastLine ? ` · last: ${s.lastLine}` : ""}`, timed: true,
+            actions: [run("Nudge", "n", () => act(s.name, "POST", "/input", {text: "", enter: true}, `Nudged ${titleOf(s)}`), "primary"), restart]};
+  }
   // An exited agent leaves its Pod up: the workspace and its shell are still there (multigr8-jlb).
-  if (s.state === "failed") return `${s.detail || "Failed"} · ${how}${s.phase === "Running" ? " · workspace open" : ""}`;
-  if (s.state === "idle") return `Quiet ${how}: at its prompt, or running something silent`;
+  if (s.state === "failed") {
+    return {kind: "failed", how, reason: s.detail || "Failed", open: s.phase === "Running",
+            actions: [{...restart, cls: "primary"}]};
+  }
+  if (s.state === "idle") {
+    return {kind: "idle", how, reason: `Quiet ${how}: at its prompt, or running something silent`, timed: true, actions: []};
+  }
   // A finished turn says what came of it (multigr8-jin): the agent's last words.
   if (s.state === "finished" && agentNames[s.agent] !== "Bash shell") {
-    const said = (s.detail || "").split("\n").map((l) => l.trim()).find(Boolean);
-    return `Turn complete${said && said !== "finished its turn" ? ` · ${said.length > 140 ? `${said.slice(0, 139)}…` : said}` : ""} · ${how}`;
+    const last = (s.detail || "").split("\n").map((l) => l.trim()).find(Boolean);
+    return {kind: "finished", how,
+            reason: `Turn complete${last && last !== "finished its turn" ? ` · ${last.length > 140 ? `${last.slice(0, 139)}…` : last}` : ""}`,
+            actions: [run("Review", "", () => showReview(s.name), "primary")]};
   }
   return null;
+}
+
+function attentionNote(s) {
+  const a = attention(s);
+  return a && (a.timed ? a.reason : `${a.reason} · ${a.how}${a.open ? " · workspace open" : ""}`);
 }
 
 // The times on those rows move with the clock, not with an event.
@@ -1251,6 +1274,8 @@ function railRowContent(session) {
     el("button", {class: "tag-edit", title: "Tags", "aria-label": "Tags"}, "#"),
   ];
   const note = attentionNote(session);
+  const next = attention(session)?.actions[0];
+  if (next) children.push(el("button", {class: `row-action ${next.cls}`, title: next.label}, next.label));
   if (note) {
     children.push(el("span", {class: "session-note"}, note));
   } else if (session.detail && session.state !== "working") {
@@ -1483,6 +1508,12 @@ function followRail() {
     if (event.shiftKey) { toggleMark(item.dataset.name); return; }
     if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
     if (event.target.closest(".tag-edit")) { editTags(item.dataset.name); return; }
+    // A row's next action, worked out again for the session as it is now (multigr8-6h3).
+    if (event.target.closest(".row-action")) {
+      const s = app.sessions.get(item.dataset.name);
+      attention(s || {})?.actions[0]?.go();
+      return;
+    }
     openInPane(item.dataset.name);
     document.body.classList.remove("rail-open");
   };
