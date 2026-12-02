@@ -1046,9 +1046,10 @@ function renderNavigator() {
   const focused = document.activeElement?.closest?.("#navigator [data-nav]")?.dataset.nav;
   const counts = navigatorCounts();
   const selected = (kind, key = "") => app.selection.kind === kind && (app.selection.key || "") === key;
-  const entry = (kind, key, label, count, {top = false, title = "", attention = false} = {}) =>
+  const entry = (kind, key, label, count, {top = false, title = "", attention = false, phase = ""} = {}) =>
     el("button", {class: `nav-entry ${top ? "top" : "nested"}${selected(kind, key) ? " selected" : ""}${attention && count ? " attention" : ""}`,
                   "data-nav": `${kind}:${key}`, "data-kind": kind, "data-key": key, title, role: "treeitem"},
+       ...(phase ? [el("span", {class: `phase-dot phase-${phase.toLowerCase().replace(/ /g, "-")}`, "aria-label": phase})] : []),
        el("span", {class: "nav-label"}, label), el("span", {class: "nav-count"}, countText(count)));
   const section = (id, label, total, entries) => {
     const open = !app.collapsed.has(id);
@@ -1072,8 +1073,10 @@ function renderNavigator() {
     ...section("missions", "Missions", sum(counts.missions),
                missions.map(([name, n]) => {
                  const spend = spendOf([...app.sessions.values()].filter((s) => s.mission === name));
+                 const m = app.missions.get(name);
                  return entry("mission", name, name, n,
-                              {title: [app.missions.get(name)?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · ")});
+                              {title: [m ? missionPhase(m) : "", m?.status?.reason, m?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · "),
+                               phase: m ? missionPhase(m) : ""});
                })),
     ...section("projects", "Projects", sum(counts.projects),
                projects.map(([name, n]) => {
@@ -1285,6 +1288,7 @@ function renderMissionSummary() {
   const blocked = counts.waiting + counts.failed;
   host.replaceChildren(
     el("h3", {class: "mission-brief"}, first || mission.name),
+    missionPhaseLine(mission),
     ...(rest.join("\n").trim() ? [el("details", {}, el("summary", {}, "The whole brief"), el("pre", {class: "plain"}, mission.brief))] : []),
     el("p", {class: "muted mission-meta"}, [strategyWords[mission.strategy] || mission.strategy, mission.agent,
       mission.project, mission.maxRunning ? `at most ${mission.maxRunning} at once` : null,
@@ -1315,6 +1319,27 @@ function renderMissionSummary() {
   }
 }
 const MISSION_LIST_MAX = 8;
+
+// A mission's state and only the controls it has (docs/prd.md, Phase 12; multigr8-lck.1).
+const missionPhaseWords = {"Planning": "Planning", "Waiting for approval": "Waiting for approval", "Running": "Running",
+                           "Paused": "Paused", "Blocked": "Blocked", "Finished": "Finished", "Archived": "Archived"};
+function missionPhase(mission) { return mission.status?.phase || "Running"; }
+function missionPhaseLine(mission) {
+  const phase = missionPhase(mission);
+  const act = (verb, label, title) => el("button", {"data-mission-action": verb, title, onclick: async () => {
+    try { await api("POST", `/api/missions/${encodeURIComponent(mission.name)}/${verb}`); }
+    catch (error) { toast(error.message, "error"); }
+  }}, label);
+  const pause = act("pause", "Pause", "Start nothing new; running sessions go on");
+  const stop = act("stop", "Stop", "Stop every session, keeping their workspaces, and start no more");
+  const cont = act("continue", "Continue", mission.hold === "stop" ? "Start its stopped sessions again, as the caps allow" : "Start sessions again");
+  const controls = phase === "Paused" ? (mission.hold === "stop" ? [cont] : [cont, stop])
+                 : ["Running", "Planning", "Blocked", "Waiting for approval"].includes(phase) ? [pause, stop] : [];
+  return el("div", {class: "mission-phase"},
+    el("span", {class: `phase phase-${phase.toLowerCase().replace(/ /g, "-")}`}, missionPhaseWords[phase] || phase),
+    ...(mission.status?.reason ? [el("span", {class: "muted"}, mission.status.reason)] : []),
+    ...(controls.length ? [el("span", {class: "mission-actions"}, ...controls)] : []));
+}
 
 function renderRail() {
   renderMissionSummary();

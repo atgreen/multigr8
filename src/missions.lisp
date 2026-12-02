@@ -44,6 +44,7 @@
          "created" (or (jget object "metadata" "creationTimestamp") "")
          "spend" (mission-spend (object-name object))
          "usageCeiling" (or (jget spec "usageCeiling") :null)
+         "hold" (or (jget spec "hold") :null)
          "status" (or (jget object "status") (obj)))))
 
 (defun missions-json ()
@@ -159,6 +160,8 @@ stamp in their names and titles."
            (dolist (name (mission-session-names mission))
              (ignore-errors (delete-session name))))
           ((jget object "metadata" "deletionTimestamp"))
+          ;; Paused or stopped, it makes nothing new (multigr8-lck.1).
+          ((mission-hold object))
           (t
            (let ((made (jlist object "status" "made"))
                  (new '()))
@@ -177,6 +180,7 @@ stamp in their names and titles."
         (progn (with-state (remhash name *missions*))
                (publish "mission-removed" (obj "name" name)))
         (progn (with-state (setf (gethash name *missions*) object))
+               (mark-mission-dirty name)
                (publish "mission" (mission-json object))))
     (handler-case (reconcile-mission type object)
       (error (e) (log-warn "mission ~A: ~A" name e)))))
@@ -349,6 +353,7 @@ its sessions. Only the last 50 runs are kept on the status."
     (dolist (object (with-state (alexandria:hash-table-values *missions*)))
       (let ((run (and (plusp (length (or (jget object "spec" "schedule") "")))
                       (not (jget object "metadata" "deletionTimestamp"))
+                      (not (mission-hold object))
                       (mission-run-due object now))))
         (when run
           (let ((runs (append (jlist object "status" "runs") (list run))))
@@ -386,11 +391,84 @@ and move pipelines on."
           (handler-case (advance-backlog object)
             (error (e) (log-warn "mission ~A backlog: ~A" mission e))))
         (multiple-value-bind (counts total) (mission-counts mission)
-          (handler-case
-              (kube-merge-patch (missions-path mission "status")
-                                (obj "status" (obj "counts" counts "sessions" total
-                                                   "observedGeneration" (or (jget object "metadata" "generation") 0))))
-            (error (e) (log-warn "mission ~A status: ~A" mission e))))))))
+          ;; A merge patch only adds and changes keys: a state its sessions left goes as null.
+          (let ((patch (obj)))
+            (loop for state being the hash-keys of (or (jget object "status" "counts") (obj))
+                  do (setf (gethash state patch) :null))
+            (maphash (lambda (state n) (setf (gethash state patch) n)) counts)
+            (multiple-value-bind (phase reason)
+                (mission-phase object (alexandria:hash-table-alist counts))
+              (handler-case
+                  (kube-merge-patch (missions-path mission "status")
+                                    (obj "status" (obj "counts" patch "sessions" total
+                                                       "phase" phase "reason" (or reason :null)
+                                                       "observedGeneration" (or (jget object "metadata" "generation") 0))))
+                (error (e) (log-warn "mission ~A status: ~A" mission e))))))))))
+
+;;; A mission's state (docs/prd.md, Phase 12; multigr8-lck.1)
+
+(defparameter +mission-done-states+ '("finished" "failed")
+  "The session states in which a mission's session has nothing more to do.")
+
+(defun mission-hold (object)
+  "What OBJECT's spec.hold asks: :pause (start nothing new), :stop (stop its sessions
+too), or NIL."
+  (let ((hold (jget object "spec" "hold")))
+    (cond ((equal hold "pause") :pause)
+          ((equal hold "stop") :stop))))
+
+(defun mission-held-p (mission)
+  "True when MISSION (a name) is paused or stopped, so none of its sessions starts."
+  (and mission (plusp (length mission))
+       (mission-hold (with-state (gethash mission *missions*)))))
+
+(defun mission-phase (object counts)
+  "OBJECT's phase and why, from COUNTS, an alist of its sessions' states to how many:
+(values phase reason-or-NIL)."
+  (let* ((total (reduce #'+ counts :key #'cdr))
+         (made (jlist object "status" "made"))
+         (wanted (mapcar #'car (mission-sessions object)))
+         (all-made (every (lambda (name) (member name made :test #'equal)) wanted)))
+    (cond ((jget object "spec" "archived") (values "Archived" nil))
+          ((eq (mission-hold object) :stop) (values "Paused" "stopped: its sessions are stopped, their workspaces kept"))
+          ((eq (mission-hold object) :pause) (values "Paused" "paused: nothing new starts; running sessions go on"))
+          ((jget object "status" "refused") (values "Blocked" (jget object "status" "refused")))
+          ((and (zerop total) made all-made)
+           (values "Blocked" "its sessions are gone"))
+          ((and (equal "pipeline" (jget object "spec" "strategy")) (null (jget object "status" "plan")))
+           (values "Planning" nil))
+          ((and all-made (plusp total)
+                (every (lambda (entry) (member (car entry) +mission-done-states+ :test #'equal)) counts))
+           (values "Finished" nil))
+          (t (values "Running" nil)))))
+
+(defun mission-object-named (name)
+  (or (with-state (gethash name *missions*)) (bad-request "no mission ~A" name)))
+
+(defun hold-mission (name hold)
+  "Pause (HOLD \"pause\"), stop (\"stop\") or continue (NIL) mission NAME. Stop stops
+each session it has running or queued, recorded in status.stopped; Continue queues
+them again, so they start as the caps allow. Returns the mission's name."
+  (let* ((object (mission-object-named name))
+         (stopped (jlist object "status" "stopped")))
+    (kube-merge-patch (missions-path name) (obj "spec" (obj "hold" (or hold :null))))
+    (cond ((equal hold "stop")
+           (let ((now (loop for session in (mission-session-names name)
+                            for claim = (get-claim session)
+                            when (and claim (member (annotation claim (note "desired")) '("running" "queued")
+                                                    :test #'equal))
+                              do (stop-session session)
+                              and collect session)))
+             (kube-merge-patch (missions-path name "status")
+                               (obj "status" (obj "stopped" (coerce (remove-duplicates (append stopped now) :test #'equal)
+                                                                    'vector))))))
+          ((null hold)
+           (dolist (session stopped)
+             (when (get-claim session) (set-desired session "queued")))
+           (when stopped
+             (kube-merge-patch (missions-path name "status") (obj "status" (obj "stopped" #()))))))
+    (mark-mission-dirty name)
+    name))
 
 (defun report-missions-loop ()
   "Every second, the counts of missions whose sessions changed: within 2 s of a change."

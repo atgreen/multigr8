@@ -1612,3 +1612,27 @@
                                      "{\"name\": \"agent\", \"state\": {\"running\": {\"startedAt\": \"2026-12-01T22:51:38Z\"}}}"))))
       ;; Before the Pod: one step.
       (is (equal '(("making the Pod" "todo")) (steps nil))))))
+
+(test a-mission-has-a-phase
+  ;; docs/prd.md, Phase 12 (multigr8-lck.1).
+  (flet ((phase-of (spec status counts)
+           (multigr8::mission-phase (multigr8::parse-json (format nil "{\"metadata\": {\"name\": \"m\"}, \"spec\": ~A, \"status\": ~A}" spec status))
+                                    counts)))
+    (let ((solo "{\"brief\": \"b\"}") (made "{\"made\": [\"s-m\"]}"))
+      (is (equal "Running" (phase-of solo made '(("working" . 1)))))
+      (is (equal "Running" (phase-of solo "{}" '())))
+      (is (equal "Finished" (phase-of solo made '(("finished" . 1)))))
+      (is (equal "Running" (phase-of solo made '(("finished" . 1) ("needs-you" . 1)))))
+      (multiple-value-bind (phase reason) (phase-of solo made '())
+        (is (equal "Blocked" phase))
+        (is (search "gone" reason)))
+      (is (equal "Paused" (phase-of "{\"brief\": \"b\", \"hold\": \"pause\"}" made '(("working" . 1)))))
+      (is (search "stopped" (nth-value 1 (phase-of "{\"brief\": \"b\", \"hold\": \"stop\"}" made '(("stopped" . 1))))))
+      (is (equal "Archived" (phase-of "{\"brief\": \"b\", \"archived\": true, \"hold\": \"pause\"}" made '())))
+      ;; A pipeline plans until its plan is read; a plan with no items blocks it.
+      (is (equal "Planning" (phase-of "{\"brief\": \"b\", \"strategy\": \"pipeline\"}" "{\"made\": [\"s-m-plan\"]}" '(("working" . 1)))))
+      (is (equal "Blocked" (phase-of "{\"brief\": \"b\", \"strategy\": \"pipeline\"}" "{\"made\": [\"s-m-plan\"], \"refused\": \"no plan\"}"
+                                  '(("finished" . 1)))))
+      ;; Not finished while items are still to be made.
+      (is (equal "Running" (phase-of "{\"brief\": \"b\", \"strategy\": \"parallel\", \"items\": [\"a\", \"b\"]}"
+                                  "{\"made\": [\"s-m-1\"]}" '(("finished" . 1))))))))

@@ -73,6 +73,7 @@ spec:
         status: {}
       additionalPrinterColumns:
         - {name: Strategy, type: string, jsonPath: .spec.strategy}
+        - {name: Phase, type: string, jsonPath: .status.phase}
         - {name: Brief, type: string, jsonPath: .spec.brief}
         - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
       schema:
@@ -107,10 +108,19 @@ spec:
                 schedule: {type: string, description: "Cron, five fields in UTC: run the mission again at each"}
                 usageCeiling: {type: integer, minimum: 1, maximum: 100, description: "Its sessions wait to start while the subscription's 5-hour usage is at or above this percent"}
                 image: {type: string, description: "The image its sessions start from, else its project's default"}
+                hold:
+                  type: string
+                  enum: [pause, stop]
+                  description: "pause: start nothing new; stop: stop its sessions too, keeping their workspaces"
+                archived: {type: boolean, description: "Out of the sidebar, its record kept"}
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true
               properties:
+                phase:
+                  type: string
+                  enum: [Planning, Waiting for approval, Running, Paused, Blocked, Finished, Archived]
+                reason: {type: string, description: "Why it is in its phase, where that needs saying"}
                 counts:
                   type: object
                   additionalProperties: {type: integer}

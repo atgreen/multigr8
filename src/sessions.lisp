@@ -518,7 +518,8 @@ MISSION's spec.maxRunning when it has one (multigr8-str.2)."
        ;; Not while the subscription's 5-hour window is at its ceiling (multigr8-6lz.2).
        (not (usage-hold (mission-ceiling mission)))
        (or (null mission) (equal mission "")
-           (under-cap-p (mission-max-running mission) (running-count mission)))))
+           (and (not (mission-held-p mission))
+                (under-cap-p (mission-max-running mission) (running-count mission))))))
 
 (defun queue-order (claims priority)
   "CLAIMS in the order the queue starts them: the higher PRIORITY of their mission
