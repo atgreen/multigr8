@@ -402,7 +402,12 @@ configured one, or names the host it was sent to."
     (kube-error (e)
       (log-warn "~A ~A: ~A" (request-method request) (request-path request) e)
       (respond-error request (if (member (kube-error-status e) '(409 422)) 409 502)
-                     (kube-error-message e)))))
+                     (kube-error-message e)))
+    ;; Anything else is said as JSON too, so the page can show it: a failed session
+    ;; start read as "Unexpected token 'b'" before.
+    (error (e)
+      (log-warn "~A ~A: ~A" (request-method request) (request-path request) e)
+      (respond-error request 500 (princ-to-string e)))))
 
 ;;; Hooks
 

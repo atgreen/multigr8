@@ -132,9 +132,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   // gr8s's Gr8Run controller, as far as the GUI sees it: each credential whose
   // Secret is there gets a stand-in, minted once, in the Gr8Run's status; one whose
   // Secret isn't is refused.
+  let gr8runRefusal = null;   // a reason gr8s refuses every Gr8Run for, as a test sets it
   function reconcileGr8Run(run) {
     const kept = run.status?.credentials || [];
-    const credentials = [], refused = [];
+    const credentials = [], refused = gr8runRefusal ? [gr8runRefusal] : [];
     (run.spec.policy?.credentials || []).forEach((c, i) => {
       if (!store.secrets.has(c.secretRef?.name)) { refused.push(`credentials[${i}]: Secret ${c.secretRef?.name} is not in namespace ${namespace}`); return; }
       // A stored login: gr8s refreshes it in place, so there is no stand-in to publish.
@@ -426,6 +427,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         otherPaths: () => [...other.keys()],
         // An object put straight into a store, as one made by someone else that the
         // GUI's watch hasn't delivered yet; and what a store holds now.
+        refuseGr8Runs: (reason) => { gr8runRefusal = reason; },
         putUnseen: (resource, object) => { store[resource].set(object.metadata.name, object); },
         get: (resource, name) => store[resource].get(name),
         // A Secret in the fake namespace, its DATA as strings.

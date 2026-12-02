@@ -16,8 +16,9 @@
 
 (defparameter +gr8run-group+ "gr8.gr8s.io")
 (defparameter +gr8run-version+ "v1alpha1")
-(defparameter +stand-in-seconds+ 15
-  "How long a session's start waits for gr8s to publish its stand-ins.")
+(defparameter +stand-in-seconds+ 60
+  "How long a session's start waits for gr8s to publish its stand-ins: a busy leader,
+just after an upgrade, took 10 s.")
 
 (defvar *credentials-source* nil
   "Where the real tokens are: (namespace . secret-name), or NIL for none.")
@@ -276,6 +277,9 @@ status, and whether they are all there (with none asked for, they are)."
         (run nil))
     (loop
       (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
+      ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
+      (when (plusp (length (or (jget run "status" "refused") #())))
+        (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
       (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
         (when ready (return env)))
       (when (> (get-internal-real-time) deadline)

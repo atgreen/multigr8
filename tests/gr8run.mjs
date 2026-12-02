@@ -89,6 +89,18 @@ check(secrets.includes("multigr8-credentials"), "but not the real tokens' own Se
 await call("POST", `/api/sessions/${name}/start`);
 check(await until(async () => !!(await get(api(`pods/${name}`))) && !!(await get(runs(name))), 20), "start declares it again");
 
+// A Gr8Run gr8s refuses fails the start at once, saying why, as JSON the page can show.
+it.fake.refuseGr8Runs("credentials[0]: no room for it");
+const began = Date.now();
+const refusedStart = await fetch(it.base + "/api/sessions", {method: "POST", body: JSON.stringify({agent: "claude", repo: ""}),
+  headers: {Origin: it.base, "Content-Type": "application/json"}});
+const text = await refusedStart.text();
+let said = null;
+try { said = JSON.parse(text).error; } catch {}
+check(refusedStart.status === 500 && /refused .*no room for it/.test(said || ""), `a refused Gr8Run is said as JSON (${refusedStart.status} ${text.slice(0, 120)})`);
+check(Date.now() - began < 10000, `without waiting for stand-ins that won't come (${Date.now() - began} ms)`);
+it.fake.refuseGr8Runs(null);
+
 it.stop();
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);
