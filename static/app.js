@@ -72,7 +72,23 @@ function el(tag, attributes = {}, ...children) {
   return element;
 }
 
-function titleOf(session) { return session.title || session.branch || session.name; }
+// A session's name for people (multigr8-a6s): its title, else what it was asked
+// to do, its branch, its agent and project, or when it started; the generated
+// name only when nothing else is known.
+const agentNames = {claude: "Claude", codex: "Codex", bash: "Bash shell"};
+function titleOf(session) {
+  if (session.title || session.brief || session.branch) return session.title || session.brief || session.branch;
+  const agent = agentNames[session.agent] || session.agent;
+  if (agent && (session.projectName || session.project)) return `${agent} in ${session.projectName || session.project}`;
+  const started = session.created ? new Date(session.created) : null;
+  if (agent && started && !isNaN(started)) {
+    const today = started.toDateString() === new Date().toDateString();
+    const when = started.toLocaleString([], today ? {hour: "2-digit", minute: "2-digit"}
+                                                  : {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+    return `${agent}, started ${when}`;
+  }
+  return session.name;
+}
 
 // ---------------------------------------------------------------- the rail
 
@@ -1207,7 +1223,7 @@ function railRowContent(session) {
   const children = [
     el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
     el("span", {class: "session-title"}, titleOf(session)),
-    el("span", {class: "session-meta"}, [session.agent, session.mission || session.branch,
+    el("span", {class: "session-meta"}, [session.title ? null : session.name, session.agent, session.mission || session.branch,
                                          session.spend ? dollars(session.spend.usd) : null,
                                          ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · ")),
     el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),

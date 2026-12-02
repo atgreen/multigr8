@@ -251,12 +251,24 @@ when given."
           (hold (hold-words hold ceiling))
           (t "waiting for a free slot"))))
 
+(defun prompt-brief (prompt &optional (limit 80))
+  "PROMPT's first non-blank line, cut at LIMIT characters with an ellipsis, or NIL."
+  (let ((line (find-if (lambda (l) (plusp (length (string-trim '(#\Space #\Tab #\Return) l))))
+                       (split-sequence:split-sequence #\Newline (or prompt "")))))
+    (when line
+      (let ((line (string-trim '(#\Space #\Tab #\Return) line)))
+        (if (> (length line) limit)
+            (concatenate 'string (string-right-trim " " (subseq line 0 (1- limit))) "…")
+            line)))))
+
 (defun session-json (record)
   (let* ((claim (session-claim record))
          (pod (session-pod record))
          (spec (if claim (claim-spec claim) (obj))))
     (obj "name" (session-name record)
          "title" (jget spec "title") "repo" (jget spec "repo") "branch" (jget spec "branch")
+         ;; The prompt's first line, for a title when it has none (multigr8-a6s).
+         "brief" (or (prompt-brief (and claim (annotation claim (note "prompt")))) :null)
          "agent" (jget spec "agent") "created" (jget spec "created")
          "size" (jget spec "size") "startAt" (jget spec "startAt")
          "agentSession" (jget spec "agentSession")

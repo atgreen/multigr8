@@ -1272,6 +1272,14 @@
         (is (multigr8::es256-verify (subseq a-point 1 33) (subseq a-point 33) message (multigr8::raw-signature-der raw)))
         (is (not (multigr8::es256-verify (subseq b-point 1 33) (subseq b-point 33) message (multigr8::raw-signature-der raw))))))))
 
+(test prompt-briefs
+  ;; A title for a session that has none: its prompt's first line (multigr8-a6s).
+  (is (string= "Fix the flaky raft test" (multigr8::prompt-brief (format nil "~%  Fix the flaky raft test  ~%and more"))))
+  (is (null (multigr8::prompt-brief "")))
+  (is (null (multigr8::prompt-brief nil)))
+  (is (= 10 (length (multigr8::prompt-brief "abcdefghijklmnop" 10))))
+  (is (string= "abcdefghi…" (multigr8::prompt-brief "abcdefghijklmnop" 10))))
+
 (test session-states
   (is (string= "starting" (multigr8::session-state (record :phase nil))))
   (is (string= "stopped" (multigr8::session-state (record :phase nil :desired "stopped"))))
