@@ -137,6 +137,9 @@
            (clone (multigr8::jget pod "spec" "initContainers" 0)))
       (is (eq nil (multigr8::jget pod "spec" "automountServiceAccountToken")))
       (is (eq t (multigr8::jget pod "spec" "securityContext" "runAsNonRoot")))
+      ;; A dotted name is looked up as written first: the node's search domains don't
+      ;; turn github.com into github.com.<the laptop's network> (multigr8-dmy.20).
+      (is (equal "1" (multigr8::jget (find-named "ndots" (multigr8::jget pod "spec" "dnsConfig" "options")) "value")))
       (is (equal "RuntimeDefault" (multigr8::jget pod "spec" "securityContext" "seccompProfile" "type")))
       (is (equal "img" (multigr8::jget agent "image")))
       (is (equalp #("multigr8-session" "claude") (multigr8::jget agent "command")))

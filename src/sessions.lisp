@@ -394,6 +394,10 @@ file with placeholders for the session to start with (logins.lisp)."
               "nodeSelector" (or (and size (size-node-selector size)) :omit)
               "automountServiceAccountToken" nil
               "enableServiceLinks" nil
+              ;; github.com is github.com: with Kubernetes' ndots 5 it was tried with the
+              ;; node's search domains first, and a network that answers every name
+              ;; under its own sent the clone elsewhere (multigr8-dmy.20).
+              "dnsConfig" (obj "options" (arr (obj "name" "ndots" "value" "1")))
               "terminationGracePeriodSeconds" 10
               "readinessGates" (if fenced (arr (obj "conditionType" "gr8s.io/NetworkReady")) :omit)
               "securityContext" (obj "runAsNonRoot" t "runAsUser" 1000 "runAsGroup" 1000
