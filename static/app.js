@@ -1365,6 +1365,7 @@ function renderMissionSummary() {
   const notMade = total - sessions.length;
   const [first, ...rest] = (mission.brief || "").split("\n");
   const blocked = counts.waiting + counts.failed;
+  const planning = missionPhase(mission) === "Planning";
   host.replaceChildren(
     el("h3", {class: "mission-brief"}, first || mission.name),
     missionPhaseLine(mission),
@@ -1378,14 +1379,19 @@ function renderMissionSummary() {
     el("p", {class: "muted mission-name"}, "Name ", el("code", {}, mission.name),
        el("button", {class: "copy-name", title: "Copy the mission's name", onclick: () =>
          navigator.clipboard?.writeText(mission.name).then(() => toast("Copied")).catch(() => {})}, "Copy")),
-    el("div", {class: "mission-progress", role: "img",
-               "aria-label": `${counts.done} of ${total} done`},
-       ...missionGroups.filter(([g]) => counts[g]).map(([g]) =>
-         el("span", {class: `segment ${g}`, style: `flex: ${counts[g]}`})),
-       ...(notMade > 0 ? [el("span", {class: "segment unmade", style: `flex: ${notMade}`})] : [])),
-    el("p", {class: "mission-counts"}, [`${counts.done} of ${total} done`,
-      ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`),
-      ...(notMade > 0 ? [`${notMade} not started`] : [])].join(" · ")),
+    // The bar fills with done work only; the rest is said beside it. A mission still
+    // planning its items has nothing to count yet (multigr8-dmy.3).
+    ...(planning
+      ? [el("div", {class: "mission-progress planning", role: "progressbar", "aria-label": "Planning its items",
+                    "aria-busy": "true"}),
+         el("p", {class: "mission-counts"}, ["Planning its items",
+           ...missionGroups.filter(([g]) => counts[g]).map(([g, words]) => `plan session ${words}`)].join(" · "))]
+      : [el("div", {class: "mission-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total),
+                    "aria-valuenow": String(counts.done), "aria-label": `${counts.done} of ${total} done`},
+            el("span", {class: "fill", style: `width: ${total ? (100 * counts.done / total).toFixed(1) : 0}%`})),
+         el("p", {class: "mission-counts"}, [`${counts.done} of ${total} done`,
+           ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`),
+           ...(notMade > 0 ? [`${notMade} not started`] : [])].join(" · "))]),
     // Its sessions are the tiles below, each once, blocked work first (multigr8-dmy.2).
     ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: first below`)] : []));
 }

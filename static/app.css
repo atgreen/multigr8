@@ -356,12 +356,15 @@ details.advanced[open] > summary { margin-bottom: 8px; }
 .mission-summary { padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .mission-brief { margin: 0 0 4px; font-size: 16px; }
 .mission-meta { margin: 2px 0 8px; }
-.mission-progress { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
-.mission-progress .segment.done { background: var(--finished); }
-.mission-progress .segment.working { background: var(--working); }
-.mission-progress .segment.waiting { background: var(--needs); }
-.mission-progress .segment.failed { background: var(--failed); }
-.mission-progress .segment.queued, .mission-progress .segment.unmade { background: var(--muted); opacity: .4; }
+.mission-progress { height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.mission-progress .fill { display: block; height: 100%; background: var(--finished); transition: width .3s; }
+/* Planning: nothing to count yet, so a quiet moving stripe (multigr8-dmy.3). */
+.mission-progress.planning {
+  background: repeating-linear-gradient(-45deg, var(--line) 0 8px, color-mix(in srgb, var(--working) 25%, var(--line)) 8px 16px);
+  background-size: 200% 100%; animation: planning 3s linear infinite;
+}
+@keyframes planning { to { background-position: -45px 0; } }
+@media (prefers-reduced-motion: reduce) { .mission-progress.planning { animation: none; } }
 /* A mission's state (multigr8-lck.1). */
 .mission-phase { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0 6px; }
 .mission-actions { display: inline-flex; gap: 6px; margin-left: auto; }

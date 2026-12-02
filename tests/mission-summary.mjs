@@ -39,6 +39,11 @@ check(meta.includes("One session per item") && meta.includes("at most 3 at once"
 check(await text(".mission-counts") === "1 of 5 done · 1 waiting on you · 1 failed · 1 working · 1 not started",
       `progress by state: ${await text(".mission-counts")}`);
 check(await text(".mission-blocked") === "2 blocked: first below", "blocked work is called out");
+// The bar fills with done work only (multigr8-dmy.3): one of five done is a fifth.
+const fill = () => evaluate(`document.querySelector("#mission-summary .mission-progress .fill")?.style.width ?? null`);
+check(parseFloat(await fill()) === 20, `one of five done fills a fifth (${await fill()})`);
+check(await evaluate(`document.querySelector("#mission-summary .mission-progress").getAttribute("aria-valuenow")`) === "1",
+      "and says so to a screen reader");
 // Each session once (multigr8-dmy.2): the tiles are the list, blocked work first; the
 // summary doesn't list them again.
 check(await evaluate(`document.querySelectorAll("#mission-summary li").length`) === 0, "the summary lists no sessions itself");
@@ -53,6 +58,20 @@ await evaluate(`(() => { for (let i = 5; i <= 40; i++) app.sessions.set("s-flaky
 const big = await evaluate(`railOrder().map((n) => app.sessions.get(n).title)`);
 check(big.length === 40 && new Set(big).size === 40, `forty tiles, each once (${big.length})`);
 check(JSON.stringify(big.slice(0, 2).sort()) === JSON.stringify(["dns-test", "watch-test"]), "blocked first among them");
+
+// One session waiting on you, none done: an empty bar, not a full orange one.
+await evaluate(`(() => { app.missions.set("solo", {name: "solo", brief: "One thing", strategy: "solo", items: 0, agent: "claude"});
+  app.sessions.set("s-solo", {name: "s-solo", title: "One thing", state: "needs-you", mission: "solo", agent: "claude", since: "${since}"});
+  select({kind: "mission", key: "solo"}); })()`);
+await until(async () => (await text(".mission-counts"))?.startsWith("0 of 1 done"), 5);
+check(parseFloat(await fill()) === 0, `0 of 1 done fills nothing (${await fill()})`);
+check((await text(".mission-counts")) === "0 of 1 done · 1 waiting on you", `the rest said beside it (${await text(".mission-counts")})`);
+// Still planning its items: a planning bar, and no count of items it hasn't got.
+await evaluate(`(() => { const m = app.missions.get("solo"); app.missions.set("solo", {...m, strategy: "pipeline", status: {phase: "Planning"}});
+  missionView.key = null; renderRail(); })()`);
+check(await evaluate(`!!document.querySelector("#mission-summary .mission-progress.planning") && !document.querySelector("#mission-summary .fill")`),
+      "a planning mission shows it is planning");
+check((await text(".mission-counts")).startsWith("Planning its items"), `and says so (${await text(".mission-counts")})`);
 
 await evaluate(`app.selection = {kind: "view", key: "all"}; renderRail(); true`);
 check(await evaluate(`$("#mission-summary").hidden`), "and it goes when the mission isn't selected");
