@@ -1267,7 +1267,20 @@
   (is (string= "finished" (multigr8::session-state (record :hook "finished"))))
   (is (string= "needs-you" (multigr8::session-state (record :hook "working" :approvals '(("x.org" . 0))))))
   (is (string= "working" (multigr8::session-state (record :agent "bash" :activity (get-universal-time)))))
-  (is (string= "needs-you" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
+  ;; A quiet shell is idle, not waiting on a decision (multigr8-6h3).
+  (is (string= "idle" (multigr8::session-state (record :agent "bash" :activity (- (get-universal-time) 600))))))
+
+(test a-reported-turn-outlasts-a-looping-screen
+  ;; A turn the agent reported finished, or a question it asked, stays so while its
+  ;; screen alternates, a cursor or a clock; only a working agent's loop is stuck
+  ;; (multigr8-5p7).
+  (flet ((looping (record)
+           (setf (multigr8::session-screen-history record)
+                 (loop for i below 8 collect (cons (if (evenp i) "a" "b") (get-universal-time))))
+           record))
+    (is (string= "finished" (multigr8::session-state (looping (record :hook "finished")))))
+    (is (string= "needs-you" (multigr8::session-state (looping (record :hook "needs-input")))))
+    (is (string= "stuck" (multigr8::session-state (looping (record :hook "working")))))))
 
 (test silence-is-published
   ;; A state the clock changes, not an event, still reaches browsers, once
@@ -1283,7 +1296,7 @@
              (setf (multigr8::session-activity record) (- (get-universal-time) 600))
              (multigr8::publish-clock-changes)
              (let ((messages (loop for m = (multigr8::next-message subscriber 0) while m collect m)))
-               (is (some (lambda (m) (and (search "event: session" m) (search "needs-you" m))) messages))
+               (is (some (lambda (m) (and (search "event: session" m) (search "\"idle\"" m))) messages))
                (is (some (lambda (m) (search "event: notify" m)) messages)))
              (multigr8::publish-clock-changes)
              (is (null (multigr8::next-message subscriber 0))))
@@ -1316,7 +1329,7 @@
     (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
       (setf (gethash "s-x" multigr8::*sessions*)
             (record :agent "bash" :activity (- (get-universal-time) 600)))
-      (is (string= "needs-you" (multigr8::session-state (gethash "s-x" multigr8::*sessions*))))
+      (is (string= "idle" (multigr8::session-state (gethash "s-x" multigr8::*sessions*))))
       (multigr8::record-activity "s-x")
       (let ((record (gethash "s-x" multigr8::*sessions*)))
         (is (<= (- (get-universal-time) (multigr8::session-activity record)) 1))

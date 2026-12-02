@@ -103,6 +103,7 @@ button.danger { color: var(--danger); }
 .session:hover, .session:focus { border-color: var(--muted); outline: none; }
 .session.state-starting, .session.state-queued { border-left-color: var(--muted); }
 .session.state-working { border-left-color: var(--working); }
+.session.state-idle { border-left-color: var(--muted); }
 .session.state-needs-you { border-left-color: var(--needs); }
 .session.state-stuck { border-left-color: var(--failed); border-left-style: dashed; }
 .session.state-finished { border-left-color: var(--finished); }
@@ -173,6 +174,7 @@ button.danger { color: var(--danger); }
 .badge.starting, .badge.queued { color: var(--muted); }
 .badge.queued { border-style: dashed; }
 .badge.working { color: var(--working); }
+.badge.idle { color: var(--muted); }
 .badge.needs-you { color: var(--needs); background: color-mix(in srgb, var(--needs) 15%, transparent); }
 .badge.finished { color: var(--finished); }
 .badge.stopped { color: var(--stopped); }

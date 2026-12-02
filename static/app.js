@@ -6,7 +6,7 @@
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const stateLabels = {
-  queued: "Queued", starting: "Starting", working: "Working", "needs-you": "Needs you",
+  queued: "Queued", starting: "Starting", working: "Working", idle: "Idle", "needs-you": "Needs you",
   finished: "Finished", stopped: "Stopped", failed: "Failed", stuck: "Stuck",
 };
 
@@ -882,7 +882,7 @@ function inboxKeys(event) {
 // list below shows. Counts are taken in one pass over the sessions, once a frame.
 const VIEWS = [
   {key: "all", label: "All", test: () => true},
-  {key: "running", label: "Running", test: (s) => ["starting", "working", "needs-you", "stuck"].includes(s.state)},
+  {key: "running", label: "Running", test: (s) => ["starting", "working", "idle", "needs-you", "stuck"].includes(s.state)},
   {key: "stuck", label: "Stuck", test: (s) => s.state === "stuck"},
   {key: "queued", label: "Queued", test: (s) => s.state === "queued"},
   {key: "finished", label: "Finished", test: (s) => s.state === "finished"},
@@ -1168,6 +1168,25 @@ setInterval(renderUsage, 60000);
 const dollars = (usd) => `≈$${usd < 10 ? usd.toFixed(2) : Math.round(usd)}`;
 const spendOf = (sessions) => sessions.reduce((sum, s) => sum + (s.spend?.usd || 0), 0);
 
+// What a row that wants you says (multigr8-6h3): why, and for how long, so the
+// Wall answers which session needs you without opening each one.
+function attentionNote(s) {
+  const since = waited(s);
+  const how = since === "just now" ? "just now" : `for ${since}`;
+  if (s.approvals?.length) return `Wants to reach ${s.approvals.map((a) => a.host).join(", ")} · ${how}`;
+  if (s.state === "needs-you") return `${s.detail || "Waiting for your answer"} · ${how}`;
+  if (s.state === "stuck") return `No change ${how}${s.lastLine ? ` · last: ${s.lastLine}` : ""}`;
+  if (s.state === "failed") return `${s.detail || "Failed"} · ${how}`;
+  if (s.state === "idle") return `Quiet ${how}: at its prompt, or running something silent`;
+  return null;
+}
+
+// The times on those rows move with the clock, not with an event.
+setInterval(() => {
+  for (const row of rail.rows.values()) if (row.session && attentionNote(row.session)) row.session = null;
+  scheduleRail();
+}, 60000);
+
 function railRowContent(session) {
   const children = [
     el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
@@ -1178,8 +1197,9 @@ function railRowContent(session) {
     el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),
     el("button", {class: "tag-edit", title: "Tags", "aria-label": "Tags"}, "#"),
   ];
-  if (session.approvals && session.approvals.length) {
-    children.push(el("span", {class: "session-note"}, `wants ${session.approvals.map((a) => a.host).join(", ")}`));
+  const note = attentionNote(session);
+  if (note) {
+    children.push(el("span", {class: "session-note"}, note));
   } else if (session.detail && session.state !== "working") {
     children.push(el("span", {class: "session-note"}, session.detail));
   } else if ((session.doing || session.lastLine) && session.state === "working") {

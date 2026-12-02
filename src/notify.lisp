@@ -9,14 +9,20 @@
 (defun notification-text (session)
   (let ((title (let ((title (jget session "title")))
                  (if (and title (plusp (length title))) title (jget session "name")))))
-    (if (equal (jget session "state") "finished")
+    (cond
+      ((equal (jget session "state") "finished")
         (values (format nil "~A finished" title)
-                (or (jget session "detail") "The agent finished its turn."))
+                (or (jget session "detail") "The agent finished its turn.")))
+      ;; A shell gone quiet: its command may have finished (multigr8-6h3).
+      ((equal (jget session "state") "idle")
+        (values (format nil "~A went quiet" title)
+                "No output for a while: at its prompt, or running something silent."))
+      (t
         (values (format nil "~A needs you" title)
                 (let ((approvals (jlist session "approvals")))
                   (if approvals
                       (format nil "Wants to reach ~{~A~^, ~}" (mapcar (lambda (a) (jget a "host")) approvals))
-                      (or (jget session "detail") "The agent is waiting for you.")))))))
+                      (or (jget session "detail") "The agent is waiting for you."))))))))
 
 (defun notify-session (session)
   "Announce SESSION (its JSON) to tabs and to the configured webhook."

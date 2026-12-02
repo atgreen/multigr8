@@ -187,7 +187,7 @@ the last), failed when it can't start or exits badly."
                       (container-step pod "agent" (format nil "starting ~A" agent)))))))
 
 (defun session-state (record)
-  "One of starting, working, needs-you, finished, stopped, failed."
+  "One of queued, starting, working, idle, needs-you, stuck, finished, stopped, failed."
   (let* ((claim (session-claim record))
          (pod (session-pod record))
          (phase (and pod (jget pod "status" "phase")))
@@ -207,14 +207,19 @@ the last), failed when it can't start or exits badly."
           ((equal (session-hook-state record) "failed") "failed")
           ((and (not (agent-has-hooks-p agent)) (equal (session-hook-state record) "finished"))
            "finished")
-          ((session-looping-p record) "stuck")
           ((not (agent-has-hooks-p agent))
            (let ((activity (session-activity record)))
-             (if (and activity (> (- (get-universal-time) activity) +silence-seconds+))
-                 "needs-you"
-                 "working")))
+             (cond ((session-looping-p record) "stuck")
+                   ;; A quiet shell may be at its prompt or running something
+                   ;; silent; nothing waits on a decision (multigr8-6h3).
+                   ((and activity (> (- (get-universal-time) activity) +silence-seconds+))
+                    (if (equal agent "bash") "idle" "needs-you"))
+                   (t "working"))))
+          ;; What the agent reported outlasts a screen that alternates, a cursor
+          ;; or a clock (multigr8-5p7).
           ((equal (session-hook-state record) "needs-input") "needs-you")
           ((equal (session-hook-state record) "finished") "finished")
+          ((session-looping-p record) "stuck")
           ((session-stuck-p record) "stuck")
           (t "working"))))
 
@@ -226,7 +231,7 @@ when given."
           for claim = (session-claim record)
           ;; A Pod still up holds its slot, whatever its agent did.
           count (and (or (null mission) (and claim (equal mission (annotation claim (note "mission")))))
-                     (or (member (session-state record) '("starting" "working" "needs-you" "finished")
+                     (or (member (session-state record) '("starting" "working" "idle" "needs-you" "finished")
                             :test #'equal)
                          (equal "Running" (jget (session-pod record) "status" "phase")))))))
 
@@ -380,7 +385,7 @@ the history store, each as {time, kind, text}."
     (let ((state (jget json "state")))
       (setf (session-published record) state)
       (when (and previous-state (not (equal state previous-state))
-                 (member state '("needs-you" "finished" "failed") :test #'equal))
+                 (member state '("needs-you" "idle" "finished" "failed") :test #'equal))
         (notify-session json)))))
 
 (defmacro updating ((record name &key create) &body body)
