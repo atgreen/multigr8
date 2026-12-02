@@ -38,18 +38,21 @@ check(meta.includes("One session per item") && meta.includes("at most 3 at once"
       `the strategy, in words, and its limits: ${meta}`);
 check(await text(".mission-counts") === "1 of 5 done · 1 waiting on you · 1 failed · 1 working · 1 not started",
       `progress by state: ${await text(".mission-counts")}`);
-check(await text(".mission-blocked") === "2 blocked: listed first", "blocked work is called out");
-const items = await evaluate(`[...document.querySelectorAll(".mission-items li .item-title")].map((e) => e.textContent)`);
-check(JSON.stringify(items) === JSON.stringify(["watch-test", "dns-test", "lease-test", "raft-test"]), `blocked first: ${items}`);
-check((await text(".mission-items li")).includes("Shall I skip it?"), "each says why");
+check(await text(".mission-blocked") === "2 blocked: first below", "blocked work is called out");
+// Each session once (multigr8-dmy.2): the tiles are the list, blocked work first; the
+// summary doesn't list them again.
+check(await evaluate(`document.querySelectorAll("#mission-summary li").length`) === 0, "the summary lists no sessions itself");
+const order = await evaluate(`railOrder().map((n) => app.sessions.get(n).title)`);
+check(JSON.stringify(order.slice(0, 2).sort()) === JSON.stringify(["dns-test", "watch-test"]) && order.at(-1) === "raft-test",
+      `the tiles put blocked work first and done last: ${order}`);
 
-// A big mission: its blocked items, and every item behind a click.
+// A big mission: still one list, the tiles, blocked first.
 await evaluate(`(() => { for (let i = 5; i <= 40; i++) app.sessions.set("s-flaky-" + i,
   {name: "s-flaky-" + i, title: "t" + i, state: "working", mission: "flaky", agent: "claude", since: "${since}"});
   rail.order = null; renderRail(); })()`);
-const shown = await evaluate(`[...document.querySelectorAll("#mission-summary > .mission-items li")].length`);
-check(shown === 2, `a big mission lists only its blocked items up front: ${shown}`);
-check(await text(".mission-all summary") === "Every item (40)", "and every item behind a click");
+const big = await evaluate(`railOrder().map((n) => app.sessions.get(n).title)`);
+check(big.length === 40 && new Set(big).size === 40, `forty tiles, each once (${big.length})`);
+check(JSON.stringify(big.slice(0, 2).sort()) === JSON.stringify(["dns-test", "watch-test"]), "blocked first among them");
 
 await evaluate(`app.selection = {kind: "view", key: "all"}; renderRail(); true`);
 check(await evaluate(`$("#mission-summary").hidden`), "and it goes when the mission isn't selected");

@@ -17,7 +17,7 @@
   (doing nil) (doing-published 0) (doing-time nil)
   ;; The screen its own process last pushed, when, and its last line: the live line
   ;; of an agent without tool hooks (multigr8-3wz.2).
-  (screen nil) (screen-time nil) (last-line nil)
+  (screen nil) (screen-time nil) (last-line nil) (last-line-time nil)
   ;; Its recent screens, as (hash . time), newest first: a loop shows as the same few.
   (screen-history '())
   ;; What happened, as (time kind text), newest first (multigr8-3wz.3).
@@ -253,7 +253,9 @@ gr8s's approvals and the terminal's own output count: nothing is guessed
   (when (equal (workspace-state record) "online")
     (let* ((agent (let ((claim (session-claim record))) (and claim (annotation claim (note "agent")))))
            (hook (session-hook-state record))
-           (activity (session-activity record))
+           ;; Output, as tmux saw it or as the session's own pushed screen changed.
+           (activity (let ((times (remove nil (list (session-activity record) (session-screen-time record)))))
+                       (and times (reduce #'max times))))
            (recent (and activity (<= (- now activity) +recent-output-seconds+))))
       (cond ((session-approvals record) "awaiting")
             ((equal hook "failed") "exited")
@@ -333,6 +335,7 @@ when given."
          "tags" (or (jget spec "tags") #())
          "doing" (or (session-doing record) :null)
          "lastLine" (or (session-last-line record) :null)
+         "lastLineAt" (let ((time (session-last-line-time record))) (if time (iso-time time) :null))
          "since" (if (session-since record) (iso-time (session-since record)) :null)
          "spend" (or (session-spend-of record) :null)
          "discarded" (or (and claim (let ((at (annotation claim (note "discarded")))) (and at (plusp (length at)) at))) :null)
@@ -603,13 +606,41 @@ written to the cluster."
                                      (subseq line 0 (min (length line) +screen-columns+))))
                     lines))))
 
+(defun screen-chrome-p (line)
+  "True when LINE (trimmed) is an agent screen's own furniture, not what the agent is
+doing: Claude Code's mode line and hints, a prompt or the box round it, tmux's status
+line, a turn's spinner or tally (multigr8-dmy.2)."
+  (let ((lower (string-downcase line)))
+    (flet ((all-of (chars) (every (lambda (c) (find c chars)) line))
+           (starts (prefix) (alexandria:starts-with-subseq prefix lower)))
+      (or (some (lambda (hint) (search hint lower))
+                '("shift+tab to cycle" "? for shortcuts" "esc to interrupt"))
+          (and (search "ctrl+" lower) (search " to " lower))
+          (let ((words (string-left-trim "⏵▶►»>· " lower)))
+            (some (lambda (mode) (alexandria:starts-with-subseq mode words))
+                  '("auto mode" "plan mode" "accept edits" "bypass permissions" "manual mode")))
+          (all-of " >❯›│")
+          (starts "❯ ") (starts "› ")
+          (all-of " ─━│┃╭╮╰╯┌┐└┘├┤═║╔╗╚╝")
+          ;; tmux: [session] 0:window*
+          (let ((close (and (starts "[") (search "] " lower))))
+            (and close (< (+ close 2) (length lower)) (digit-char-p (char lower (+ close 2)))))
+          (and (> (length line) 1) (find (char line 0) "✻✶✳✢✽·") (char= (char line 1) #\Space))))))
+
+(defun meaningful-screen-line (screen)
+  "The last line of SCREEN that says something: not empty and not SCREEN-CHROME-P."
+  (find-if (lambda (line)
+             (let ((trimmed (string-trim '(#\Space #\Tab) line)))
+               (and (plusp (length trimmed)) (not (screen-chrome-p trimmed)))))
+           (reverse (split-lines screen))))
+
 (defun record-screen (name text)
   "Session NAME's own process pushed its screen, TEXT: keep it, capped, and its last
 non-empty line, telling browsers when that line changed, at most once a second."
   (let ((record (session-record name)))
     (when record
       (let* ((screen (cap-screen (or text "")))
-             (line (find-if (lambda (l) (plusp (length (string-trim " " l)))) (reverse (split-lines screen)))))
+             (line (meaningful-screen-line screen)))
         (let ((changed-line (with-state
                               ;; Only a change is progress, and goes in the history.
                               (unless (equal screen (session-screen record))
@@ -620,7 +651,8 @@ non-empty line, telling browsers when that line changed, at most once a second."
                                         (subseq (cons (cons (sxhash screen) now) (session-screen-history record))
                                                 0 (min 8 (1+ (length (session-screen-history record))))))))
                               (unless (equal line (session-last-line record))
-                                (setf (session-last-line record) (and line (truncate-string (string-trim " " line) 80)))
+                                (setf (session-last-line record) (and line (truncate-string (string-trim " " line) 80))
+                                      (session-last-line-time record) (get-universal-time))
                                 t))))
           (when changed-line (publish-soon record)))))))
 

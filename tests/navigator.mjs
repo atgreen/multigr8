@@ -69,7 +69,7 @@ await evaluate(`document.querySelector('#navigator [data-nav="mission:mission-2"
 await sleep(200);
 const listed = await evaluate(`[...document.querySelectorAll("#session-list li")].map((li) => app.sessions.get(li.dataset.name).mission)`);
 check(listed.length > 0 && listed.every((m) => m === "mission-2"), `choosing a mission lists its sessions alone (${listed.length} rows shown)`);
-check((await evaluate(`document.querySelector("#list-head").textContent`)).startsWith("Mission: mission-2 · 200"),
+check((await evaluate(`document.querySelector("#list-head").textContent`)).startsWith(`Mission: ${await evaluate(`missionTitle("mission-2")`)} · 200`),
       "the list says what it shows, and how many");
 
 // A collapsed section and the choice outlast a reload.

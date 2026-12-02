@@ -127,9 +127,12 @@ const rail = {order: null, rows: new Map(), frame: 0};
 
 function railOrder() {
   const test = selectionTest(app.selection);
+  // In a mission, its tiles are its one list of items, blocked work first
+  // (multigr8-dmy.2); the order is taken when the view is, so tiles don't jump.
+  const rank = app.selection.kind === "mission" ? (s) => missionGroupOrder.indexOf(missionGroupOf(s)) : () => 0;
   rail.order ||= [...app.sessions.values()]
     .filter(test)
-    .sort((a, b) => (b.created || "").localeCompare(a.created || ""))
+    .sort((a, b) => rank(a) - rank(b) || (b.created || "").localeCompare(a.created || ""))
     .map((session) => session.name);
   return rail.order;
 }
@@ -989,7 +992,7 @@ function selectionLabel(selection) {
     case "saved": return `${selection.key} (${savedView(selection.key)?.query || ""})`;
     case "inbox": return "Inbox";
     case "review": return "Review";
-    case "mission": return `Mission: ${selection.key}`;
+    case "mission": return `Mission: ${missionTitle(selection.key)}`;
     case "project": return `Project: ${app.projects.get(selection.key)?.title || selection.key}`;
     case "pinned": return "Pinned";
     default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).label;
@@ -1094,8 +1097,8 @@ function renderNavigator() {
                missions.map(([name, n]) => {
                  const spend = spendOf([...app.sessions.values()].filter((s) => s.mission === name));
                  const m = app.missions.get(name);
-                 return entry("mission", name, name, n,
-                              {title: [m ? missionPhase(m) : "", m?.status?.reason, m?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · "),
+                 return entry("mission", name, missionTitle(name), n,
+                              {title: [m ? missionPhase(m) : "", m?.status?.reason, name, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · "),
                                phase: m ? missionPhase(m) : ""});
                }).concat(archivedCount ? [el("button", {class: "nav-entry nested nav-add", "data-nav": "archived:", "data-show-archived": "1"},
                                                el("span", {class: "nav-label"}, app.showArchived ? `Hide archived (${archivedCount})` : `Archived (${archivedCount})`))] : [])),
@@ -1284,7 +1287,7 @@ function attentionNote(s) {
 
 // The times on those rows move with the clock, not with an event.
 setInterval(() => {
-  for (const row of rail.rows.values()) if (row.session && attentionNote(row.session)) row.session = null;
+  for (const row of rail.rows.values()) if (row.session && (attentionNote(row.session) || row.session.lastLineAt)) row.session = null;
   scheduleRail();
 }, 60000);
 
@@ -1292,7 +1295,9 @@ function railRowContent(session) {
   const children = [
     stateBadge(session),
     el("span", {class: "session-title"}, titleOf(session)),
-    el("span", {class: "session-meta"}, [session.title ? null : session.name, session.agent, session.mission || session.branch,
+    el("span", {class: "session-meta"}, [session.title ? null : session.name, session.agent,
+                                         // Its mission by title, unless that is the session's own.
+                                         session.mission ? (missionTitle(session.mission) === titleOf(session) ? null : missionTitle(session.mission)) : session.branch,
                                          session.spend ? dollars(session.spend.usd) : null,
                                          ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · ")),
     el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★"),
@@ -1305,10 +1310,28 @@ function railRowContent(session) {
     children.push(el("span", {class: "session-note"}, note));
   } else if (session.detail && session.state !== "working") {
     children.push(el("span", {class: "session-note"}, session.detail));
-  } else if ((session.doing || session.lastLine) && session.state === "working") {
-    children.push(el("span", {class: "session-note doing"}, session.doing || session.lastLine));
+  } else if (session.doing || session.lastLine) {
+    // Its last meaningful event, and how old it is (multigr8-dmy.2).
+    // A working agent's line is live; an older one says how old.
+    const live = session.agentState ? session.agentState === "working" : session.state === "working";
+    const when = session.lastLineAt && !session.doing && !live ? ` · ${ago(session.lastLineAt)}` : "";
+    children.push(el("span", {class: "session-note doing"}, (session.doing || session.lastLine) + when));
   }
   return children;
+}
+
+// How long ago ISO was, in words.
+function ago(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago`
+       : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
+}
+
+// A mission's short title: its brief's first line; its name when it has none (multigr8-dmy.2).
+function missionTitle(name) {
+  const brief = app.missions.get(name)?.brief || "";
+  const first = brief.split("\n").map((l) => l.trim()).find(Boolean);
+  return first ? (first.length > 80 ? `${first.slice(0, 79)}…` : first) : name;
 }
 
 // A mission's own summary (multigr8-35l): its brief and strategy, how far it has
@@ -1336,15 +1359,11 @@ function renderMissionSummary() {
   const key = JSON.stringify([mission, sessions.map((s) => [s.name, s.state, s.since, s.detail, s.title])]);
   if (missionView.key === key) return;
   missionView.key = key;
-  const groupOf = (s) => missionGroups.find(([, , test]) => test(s))?.[0] || "working";
   const counts = Object.fromEntries(missionGroups.map(([g]) => [g, 0]));
-  for (const s of sessions) counts[groupOf(s)]++;
+  for (const s of sessions) counts[missionGroupOf(s)]++;
   const total = Math.max(sessions.length, mission.items || 0, mission.strategy === "bestOf" ? mission.n || 0 : 0);
   const notMade = total - sessions.length;
   const [first, ...rest] = (mission.brief || "").split("\n");
-  const order = ["waiting", "failed", "working", "queued", "done"];
-  const rows = [...sessions].sort((a, b) => order.indexOf(groupOf(a)) - order.indexOf(groupOf(b)) ||
-                                            (a.title || "").localeCompare(b.title || "", undefined, {numeric: true}));
   const blocked = counts.waiting + counts.failed;
   host.replaceChildren(
     el("h3", {class: "mission-brief"}, first || mission.name),
@@ -1355,6 +1374,10 @@ function renderMissionSummary() {
       mission.spend?.usd ? `${dollars(mission.spend.usd)} so far` : null,
       mission.usageCeiling ? `stops at ${mission.usageCeiling}% of the subscription's usage` : null]
       .filter(Boolean).join(" · ")),
+    // Its name, for kubectl and the palette: copyable, not its heading (multigr8-dmy.2).
+    el("p", {class: "muted mission-name"}, "Name ", el("code", {}, mission.name),
+       el("button", {class: "copy-name", title: "Copy the mission's name", onclick: () =>
+         navigator.clipboard?.writeText(mission.name).then(() => toast("Copied")).catch(() => {})}, "Copy")),
     el("div", {class: "mission-progress", role: "img",
                "aria-label": `${counts.done} of ${total} done`},
        ...missionGroups.filter(([g]) => counts[g]).map(([g]) =>
@@ -1363,22 +1386,12 @@ function renderMissionSummary() {
     el("p", {class: "mission-counts"}, [`${counts.done} of ${total} done`,
       ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`),
       ...(notMade > 0 ? [`${notMade} not started`] : [])].join(" · ")),
-    ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: listed first`)] : []),
-    // A big mission keeps its sessions in view: its blocked items, and every item a
-    // click away.
-    ...(rows.length <= MISSION_LIST_MAX ? [itemList(rows)] : [
-      ...(blocked ? [itemList(rows.slice(0, Math.min(blocked, MISSION_LIST_MAX)))] : []),
-      ...(blocked > MISSION_LIST_MAX ? [el("p", {class: "muted"}, `…and ${blocked - MISSION_LIST_MAX} more blocked`)] : []),
-      el("details", {class: "mission-all"}, el("summary", {}, `Every item (${rows.length})`), itemList(rows))]));
-  function itemList(sessions) {
-    return el("ol", {class: "mission-items"}, ...sessions.map((s) => el("li", {"data-item": s.name, class: `item ${groupOf(s)}`,
-                                                                       onclick: () => openInPane(s.name)},
-      stateBadge(s),
-      el("span", {class: "item-title"}, titleOf(s)),
-      el("span", {class: "muted item-note"}, attentionNote(s) || s.doing || s.lastLine || ""))));
-  }
+    // Its sessions are the tiles below, each once, blocked work first (multigr8-dmy.2).
+    ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: first below`)] : []));
 }
-const MISSION_LIST_MAX = 8;
+
+const missionGroupOrder = ["waiting", "failed", "working", "queued", "done"];
+function missionGroupOf(s) { return missionGroups.find(([, , test]) => test(s))?.[0] || "working"; }
 
 // A mission's state and only the controls it has (docs/prd.md, Phase 12; multigr8-lck.1).
 const missionPhaseWords = {"Planning": "Planning", "Waiting for approval": "Waiting for approval", "Running": "Running",

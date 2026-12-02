@@ -1676,4 +1676,26 @@
       (is (equal "idle" (ag :agent "bash" :activity (- now 600))))
       (is (equal "working" (ag :agent "bash" :activity (- now 2))))
       (is (equal "unknown" (ag :agent "bash")))
-      (is (equal "exited" (ag :agent "bash" :hook "finished"))))))
+      (is (equal "exited" (ag :agent "bash" :hook "finished")))
+      ;; A screen the session pushed just now is output too.
+      (let ((r (record :agent "bash")))
+        (setf (multigr8::session-screen-time r) (- now 3))
+        (is (equal "working" (multigr8::agent-state r :now now)))))))
+
+(test a-sessions-activity-line-skips-the-agents-furniture
+  ;; multigr8-dmy.2: cards showed "⏵⏵ auto mode on (shift+tab to cycle)".
+  (flet ((line (&rest lines) (multigr8::meaningful-screen-line (format nil "~{~A~^~%~}" lines))))
+    (is (equal "● The earlier result still stands: all 17 published advisories are fixed."
+               (line "● The earlier result still stands: all 17 published advisories are fixed."
+                     ""
+                     "✻ Churned for 12s · done 11:58 AM"
+                     "────────────────────────────────"
+                     "❯ "
+                     "────────────────────────────────"
+                     "  ⏵⏵ auto mode on (shift+tab to cycle)"
+                     "[main] 0:bash*                \"✳ Claude Code\" 11:58 02-Dec-26")))
+    (is (equal "  Bash(make check)" (line "  Bash(make check)" "✶ Compiling… (esc to interrupt)" "  ? for shortcuts")))
+    (is (equal "$ make test" (line "$ make test" "")))
+    ;; Typing at the prompt is not what the agent does.
+    (is (equal "Done." (line "Done." "❯ fix the tests please")))
+    (is (null (line "" "❯ " "  ⏵⏵ accept edits on (shift+tab to cycle)")))))

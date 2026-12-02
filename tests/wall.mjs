@@ -28,7 +28,7 @@ check(tiles.length > 0 && tiles.length < 100, `only the tiles in view are in the
 check(new Set(tiles.map((t) => t.left)).size > 1, `in several columns (${new Set(tiles.map((t) => t.left)).size})`);
 check(await evaluate(`!document.querySelector("#wall").hidden && document.querySelector("#panes").hidden`),
       "the wall shows and the panes don't");
-check(await evaluate(`document.querySelector("#list-head").textContent.startsWith("Mission: mission-0 · 100")`),
+check(await evaluate(`document.querySelector("#list-head").textContent.startsWith("Mission: " + missionTitle("mission-0") + " · 100")`),
       "the wall says what it shows");
 
 // A state change recolours its tile.
