@@ -29,8 +29,8 @@
       <button id="notify-toggle" title="Browser notifications">🔔</button>
       <button id="health" title="The GUI's own health: watches, sockets, memory, refused hooks">Health</button>
       <button id="capacity" title="Nodes, what is free on them, and the sessions on each">Capacity</button>
-      <button id="new-mission">New mission</button>
-      <button id="new-session" class="primary">New session</button>
+      <button id="new-mission" title="Many sessions working one brief, an item each">New mission</button>
+      <button id="new-session" class="primary" title="One agent on one task, in its own workspace">New session</button>
       <button id="settings" class="icon-button" title="Settings: credentials, logins, passkeys" aria-label="Settings">⚙</button>
       <form method="post" action="/logout" class="logout"><button type="submit" title="Log out">⎋</button></form>
     </div>
@@ -98,6 +98,7 @@
   <dialog id="mission-dialog">
     <form id="mission-form" method="dialog">
       <h2>New mission</h2>
+      <p class="dialog-lede">One brief, many sessions: each takes an item (an issue, a file, a test) and works it in parallel.</p>
       <label>Brief <textarea name="brief" rows="4" placeholder="What should the sessions do? Each is told this, and its item."></textarea></label>
       <div class="row">
         <label>Strategy
@@ -142,25 +143,30 @@
   <dialog id="new-dialog">
     <form id="new-form" method="dialog">
       <h2>New session</h2>
+      <p class="dialog-lede">One agent on one task, in its own fenced workspace with a clone of the repository.</p>
       <label>Agent <select name="agent" id="agent-select"></select></label>
-      <div class="row">
-        <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
-        <label title="The project the session works in: its namespace, its default image, and kubectl there">Project
-          <select name="project" id="project-select"></select></label>
-      </div>
-      <div class="row">
-        <label>New branch <input name="branch" placeholder="multigr8/fix-flaky-test" autocomplete="off"></label>
-        <label>From <input name="base" placeholder="default branch" autocomplete="off"></label>
-      </div>
-      <label>Title <input name="title" placeholder="Fix the flaky raft test" autocomplete="off"></label>
-      <div class="row">
-        <label>Size <select name="size" id="size-select"></select></label>
-        <label title="The image the session starts from; empty, its project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
-        <label>Start at <input name="startAt" id="start-at" type="datetime-local"></label>
-      </div>
+      <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
       <label>First prompt <textarea name="prompt" rows="5" placeholder="What should the agent do?"></textarea></label>
-      <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off">
-        <small id="hosts-help"></small></label>
+      <!-- The rest has defaults, said in the summary (multigr8-5l4). -->
+      <details class="advanced" id="new-advanced">
+        <summary>Advanced <span class="advanced-summary" id="advanced-summary"></span></summary>
+        <div class="row">
+          <label title="The project the session works in: its namespace, its default image, and kubectl there">Project
+            <select name="project" id="project-select"></select></label>
+          <label>Title <input name="title" placeholder="Fix the flaky raft test" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <label>New branch <input name="branch" placeholder="multigr8/fix-flaky-test" autocomplete="off"></label>
+          <label>From <input name="base" placeholder="default branch" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <label>Size <select name="size" id="size-select"></select></label>
+          <label title="The image the session starts from; empty, its project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
+          <label>Start at <input name="startAt" id="start-at" type="datetime-local"></label>
+        </div>
+        <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off">
+          <small id="hosts-help"></small></label>
+      </details>
       <p class="form-error" id="new-error" role="alert"></p>
       <div class="dialog-actions">
         <button value="cancel" formnovalidate>Cancel</button>

@@ -336,3 +336,10 @@ body.login { display: grid; place-items: center; }
   .boot-cursor, .boot-line.typing .boot-text, .pane-message.boot.leaving .boot-log, .terminal-host.arriving { animation: none; }
   .boot-line.typing .boot-text { width: auto; }
 }
+
+/* New session: the essentials, then Advanced with its defaults said (multigr8-5l4). */
+.dialog-lede { margin: -4px 0 12px; color: var(--muted); }
+details.advanced { margin: 4px 0 8px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+details.advanced > summary { cursor: pointer; font-weight: 600; }
+details.advanced[open] > summary { margin-bottom: 8px; }
+.advanced-summary { font-weight: 400; color: var(--muted); }

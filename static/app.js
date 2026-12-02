@@ -1901,9 +1901,30 @@ async function showNetwork(name) {
 function openNewDialog() {
   $("#new-error").textContent = "";
   $("#new-form").reset();
+  $("#new-advanced").open = false;
   fillProjectSelect();
   $("#new-dialog").showModal();
   updateHostsHelp();
+  updateAdvancedSummary();
+}
+
+// What the Advanced settings will be, said while they are closed (multigr8-5l4).
+function updateAdvancedSummary() {
+  const f = $("#new-form").elements;
+  const project = f.project.value;
+  const at = f.startAt.value ? new Date(f.startAt.value) : null;
+  const hosts = f.hosts.value.split(/[\s,]+/).filter(Boolean).length;
+  const parts = [
+    project ? `in ${project}` : "the repository's project",
+    // With no new branch, the session works on the one it cloned (multigr8-clone).
+    f.branch.value ? `new branch ${f.branch.value} from ${f.base.value || "the default branch"}`
+                   : `on ${f.base.value || "the default branch"}`,
+    `${f.size.value || "standard"} size`,
+    f.image.value ? `image ${f.image.value}` : "default image",
+    at && !isNaN(at) ? `starts ${at.toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}` : "starts now",
+    ...(hosts ? [`${hosts} extra host${hosts === 1 ? "" : "s"}`] : []),
+  ];
+  $("#advanced-summary").textContent = `· ${parts.join(", ")}`;
 }
 
 // Projects (multigr8-kdw.1): a session works in the one chosen, else its repository's.
@@ -1945,6 +1966,8 @@ async function createSession(form) {
     openInPane(name);
   } catch (error) {
     $("#new-error").textContent = error.message;
+    // An error about a setting under Advanced must be seen beside it.
+    if (/branch|image|size|project|host|start/i.test(error.message)) $("#new-advanced").open = true;
   } finally {
     $("#create-button").disabled = false;
   }
@@ -2150,6 +2173,8 @@ async function main() {
   }
   $("#new-session").addEventListener("click", openNewDialog);
   $("#project-select").addEventListener("change", fillRepoFromProject);
+  $("#new-form").addEventListener("input", updateAdvancedSummary);
+  $("#new-form").addEventListener("change", updateAdvancedSummary);
   $("#new-form").addEventListener("submit", (event) => {
     if (event.submitter?.value === "create") { event.preventDefault(); createSession(event.target); }
   });
