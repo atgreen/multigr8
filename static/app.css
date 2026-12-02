@@ -108,6 +108,8 @@ button.danger { color: var(--danger); }
 .session.state-stuck { border-left-color: var(--failed); border-left-style: dashed; }
 .session.state-finished { border-left-color: var(--finished); }
 .session.state-failed { border-left-color: var(--failed); }
+.session.state-unknown, .session.state-stopping { border-left-color: var(--muted); border-left-style: dotted; }
+.session.state-online { border-left-color: var(--finished); }
 .session.open { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .session .badge { grid-row: span 2; align-self: start; }
 .session-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -184,6 +186,8 @@ button.danger { color: var(--danger); }
 .badge.stopped { color: var(--stopped); }
 .badge.failed { color: var(--failed); }
 .badge.stuck { color: var(--failed); border-style: dashed; }
+.badge.unknown, .badge.stopping { color: var(--muted); border-style: dotted; }
+.badge.online { color: var(--finished); }
 
 .panes { flex: 1; display: grid; gap: 8px; padding: 8px; min-width: 0; min-height: 0; }
 .panes[data-layout="1"] { grid-template-columns: 1fr; }

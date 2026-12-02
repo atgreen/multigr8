@@ -10,6 +10,31 @@ const stateLabels = {
   finished: "Finished", stopped: "Stopped", failed: "Failed", stuck: "Stuck",
 };
 
+// A session's workspace and its agent, told apart (multigr8-dmy.1): while the workspace
+// is online the badge says what the agent is doing, else where the workspace is.
+const agentStateLabels = {working: "Working", idle: "Idle", awaiting: "Awaiting you", blocked: "Blocked",
+                          exited: "Exited", unknown: "Unknown"};
+const agentStateWhy = {
+  working: "it reported working, or its terminal just had output", idle: "its turn is done, or its shell is at its prompt",
+  awaiting: "it waits on your approval or answer", blocked: "its screen has stopped changing, or loops",
+  exited: "the agent exited; the workspace is still open", unknown: "it has reported nothing, and its terminal is quiet",
+};
+const workspaceStateLabels = {queued: "Queued", starting: "Starting", online: "Online", stopping: "Stopping",
+                              stopped: "Stopped", failed: "Failed"};
+const agentStateClass = {working: "working", idle: "idle", awaiting: "needs-you", blocked: "stuck",
+                         exited: "failed", unknown: "unknown"};
+function stateBadge(s) {
+  if (!s.workspaceState) return el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state);
+  const workspace = workspaceStateLabels[s.workspaceState] || s.workspaceState;
+  if (s.agentState) {
+    return el("span", {class: `badge ${agentStateClass[s.agentState] || s.agentState}`, "data-agent-state": s.agentState,
+                       title: `Workspace ${workspace.toLowerCase()} · agent ${agentStateLabels[s.agentState].toLowerCase()}: ${agentStateWhy[s.agentState]}`},
+              agentStateLabels[s.agentState] || s.agentState);
+  }
+  return el("span", {class: `badge ${s.workspaceState}`, "data-workspace-state": s.workspaceState, title: `Workspace ${workspace.toLowerCase()}`},
+            workspace);
+}
+
 const app = {
   sessions: new Map(),   // name -> session JSON
   missions: new Map(),   // name -> mission JSON
@@ -593,7 +618,7 @@ async function showCompare(mission) {
     el("thead", {}, el("tr", {}, ...["Take", "State", "Files", "Lines", "Checks", "Age", ""].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...rows.map(({s, summary, checks}) => el("tr", {"data-name": s.name},
       el("td", {}, titleOf(s)),
-      el("td", {}, el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state)),
+      el("td", {}, stateBadge(s)),
       el("td", {}, summary ? String(summary.files.length) : "?"),
       el("td", {}, summary ? `+${summary.insertions} −${summary.deletions}` : "?"),
       el("td", {}, checks ? `own ${checks.local.status} · GitHub ${checks.github.status}` : "?"),
@@ -735,7 +760,7 @@ function renderReview() {
     let card = review.cards.get(s.name);
     if (!card) { card = reviewCard(s); review.cards.set(s.name, card); }
     $(".card-head", card.element).replaceChildren(
-      el("span", {class: `badge ${s.state}`}, stateLabels[s.state]),
+      stateBadge(s),
       el("span", {class: "card-title"}, titleOf(s)),
       el("span", {class: "card-meta"}, [s.mission, s.project, `finished ${waited(s)} ago`].filter(Boolean).join(" · ")),
       ...(s.pr ? [el("a", {class: "card-pr", href: s.pr, target: "_blank", rel: "noopener"}, "pull request")] : []));
@@ -854,7 +879,7 @@ function renderInbox() {
       card.key = key;
       const {why, actions} = inboxCardBody(s);
       $(".card-head", card.element).replaceChildren(
-        el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state),
+        stateBadge(s),
         el("span", {class: "card-title"}, titleOf(s)),
         el("span", {class: "card-meta"}, [s.mission, s.project, `waiting ${waited(s)}`].filter(Boolean).join(" · ")));
       $(".card-info", card.element).replaceChildren(...why);
@@ -1265,7 +1290,7 @@ setInterval(() => {
 
 function railRowContent(session) {
   const children = [
-    el("span", {class: `badge ${session.state}`}, stateLabels[session.state] || session.state),
+    stateBadge(session),
     el("span", {class: "session-title"}, titleOf(session)),
     el("span", {class: "session-meta"}, [session.title ? null : session.name, session.agent, session.mission || session.branch,
                                          session.spend ? dollars(session.spend.usd) : null,
@@ -1348,7 +1373,7 @@ function renderMissionSummary() {
   function itemList(sessions) {
     return el("ol", {class: "mission-items"}, ...sessions.map((s) => el("li", {"data-item": s.name, class: `item ${groupOf(s)}`,
                                                                        onclick: () => openInPane(s.name)},
-      el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state),
+      stateBadge(s),
       el("span", {class: "item-title"}, titleOf(s)),
       el("span", {class: "muted item-note"}, attentionNote(s) || s.doing || s.lastLine || ""))));
   }
@@ -1458,7 +1483,9 @@ function renderRail() {
     const marked = app.marked.has(session.name);
     if (row.session !== session || row.open !== open || row.marked !== marked) {
       row.marked = marked;
-      row.element.className = `session state-${session.state}${open ? " open" : ""}${marked ? " marked" : ""}`;
+      // The edge follows the badge: the agent's state while its workspace is online (multigr8-dmy.1).
+      const edge = session.agentState ? agentStateClass[session.agentState] || session.state : session.workspaceState || session.state;
+      row.element.className = `session state-${edge}${open ? " open" : ""}${marked ? " marked" : ""}`;
       row.element.replaceChildren(...railRowContent(session));
       row.session = session;
       row.open = open;
@@ -1610,10 +1637,10 @@ function renderPane(pane) {
     disconnect(pane);
     return;
   }
-  badge.className = `badge ${session.state}`;
-  badge.textContent = stateLabels[session.state] || session.state;
+  badge.replaceWith(stateBadge(session));
   $(".pane-title", element).textContent = titleOf(session);
-  $(".pane-meta", element).textContent = [session.agent, session.branch, session.size, session.node].filter(Boolean).join(" · ");
+  $(".pane-meta", element).textContent = [session.workspaceState ? `workspace ${(workspaceStateLabels[session.workspaceState] || session.workspaceState).toLowerCase()}` : null,
+                                          session.agent, session.branch, session.size, session.node].filter(Boolean).join(" · ");
   const running = session.phase === "Running";
   $('[data-action="stop"]', element).hidden = !(running || session.state === "starting");
   $('[data-action="start"]', element).hidden = running || session.state === "starting";

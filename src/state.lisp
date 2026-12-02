@@ -223,6 +223,52 @@ the last), failed when it can't start or exits badly."
           ((session-stuck-p record) "stuck")
           (t "working"))))
 
+(defparameter +recent-output-seconds+ 20
+  "How recently a terminal must have had output for its agent to be taken as working
+when the agent has reported nothing itself.")
+
+(defun workspace-state (record)
+  "Where session RECORD's workspace is: queued, starting, online, stopping, stopped or
+failed (docs/prd.md; multigr8-dmy.1). The agent's own state is AGENT-STATE."
+  (let* ((claim (session-claim record))
+         (pod (session-pod record))
+         (phase (and pod (jget pod "status" "phase"))))
+    (cond ((null pod)
+           (let ((desired (and claim (annotation claim (note "desired")))))
+             (cond ((equal desired "running") "starting")
+                   ((equal desired "queued") "queued")
+                   (t "stopped"))))
+          ((jget pod "metadata" "deletionTimestamp") "stopping")
+          ((equal phase "Failed") "failed")
+          ((equal phase "Succeeded") "stopped")
+          ((not (equal phase "Running")) "starting")
+          (t "online"))))
+
+(defun agent-state (record &key (now (get-universal-time)))
+  "What session RECORD's agent is doing, while its workspace is online: working, idle,
+awaiting (you: an approval or a question), blocked (no progress), exited, or unknown
+when nothing says; NIL while the workspace isn't online. Only what the agent reported,
+gr8s's approvals and the terminal's own output count: nothing is guessed
+(multigr8-dmy.1)."
+  (when (equal (workspace-state record) "online")
+    (let* ((agent (let ((claim (session-claim record))) (and claim (annotation claim (note "agent")))))
+           (hook (session-hook-state record))
+           (activity (session-activity record))
+           (recent (and activity (<= (- now activity) +recent-output-seconds+))))
+      (cond ((session-approvals record) "awaiting")
+            ((equal hook "failed") "exited")
+            ((and hook (not (agent-has-hooks-p agent)))
+             ;; Without hooks, a report means only that the agent exited.
+             (if (equal hook "finished") "exited" "unknown"))
+            ((equal hook "needs-input") "awaiting")
+            ((equal hook "finished") "idle")
+            ((or (session-looping-p record) (session-stuck-p record)) "blocked")
+            ((equal hook "working") "working")
+            (recent "working")
+            ;; A quiet shell is at its prompt or running something silent.
+            ((and (equal agent "bash") activity) "idle")
+            (t "unknown")))))
+
 (defun running-count (&optional mission)
   "How many sessions run or are starting, queued ones not counted; only MISSION's
 when given."
@@ -272,6 +318,9 @@ when given."
          "agent" (jget spec "agent") "created" (jget spec "created")
          "size" (jget spec "size") "startAt" (jget spec "startAt")
          "agentSession" (jget spec "agentSession")
+         ;; Its workspace and its agent, told apart (multigr8-dmy.1).
+         "workspaceState" (workspace-state record)
+         "agentState" (or (agent-state record) :null)
          "mission" (let ((mission (jget spec "mission"))) (if (plusp (length mission)) mission :null))
          ;; What it starts from, and what it ran by digest (multigr8-kdw.4).
          "image" (session-image spec)

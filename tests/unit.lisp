@@ -1646,3 +1646,34 @@
     (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"archived\": true}"))
     (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"hold\": \"pause\"}"))
     (is-false (on "{\"brief\": \"b\", \"schedule\": \"0 2 * * *\", \"hold\": \"stop\"}"))))
+
+(test workspace-and-agent-state-are-told-apart
+  ;; multigr8-dmy.1: a workspace can be online while its agent idles, works, waits on
+  ;; you or is blocked; with no signal, the agent's state is unknown, not working.
+  (let ((now (get-universal-time)))
+    (flet ((ws (&rest keys) (multigr8::workspace-state (apply #'record keys)))
+           (ag (&rest keys) (multigr8::agent-state (apply #'record keys) :now now)))
+      (is (equal "queued" (ws :phase nil :desired "queued")))
+      (is (equal "starting" (ws :phase nil)))
+      (is (equal "starting" (ws :phase "Pending")))
+      (is (equal "stopped" (ws :phase nil :desired "stopped")))
+      (is (equal "failed" (ws :phase "Failed")))
+      (is (equal "online" (ws)))
+      ;; Not online: no agent state.
+      (is (null (ag :phase nil :desired "queued")))
+      ;; A Claude session that has reported nothing, and is quiet: unknown.
+      (is (equal "unknown" (ag)))
+      (is (equal "unknown" (ag :activity (- now 600))))
+      ;; Its terminal just had output: working.
+      (is (equal "working" (ag :activity (- now 5))))
+      ;; What it reported.
+      (is (equal "working" (ag :hook "working")))
+      (is (equal "idle" (ag :hook "finished")))
+      (is (equal "awaiting" (ag :hook "needs-input")))
+      (is (equal "exited" (ag :hook "failed")))
+      (is (equal "awaiting" (ag :hook "working" :approvals (list (cons "pypi.org" now)))))
+      ;; A shell: quiet is idle; an exit is an exit.
+      (is (equal "idle" (ag :agent "bash" :activity (- now 600))))
+      (is (equal "working" (ag :agent "bash" :activity (- now 2))))
+      (is (equal "unknown" (ag :agent "bash")))
+      (is (equal "exited" (ag :agent "bash" :hook "finished"))))))
