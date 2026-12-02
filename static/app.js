@@ -19,6 +19,7 @@ const app = {
   savedViews: [],        // [{name, query}] (this browser's); see viewTest
   marked: new Set(),     // sessions marked for a bulk action
   collapsed: new Set(),  // collapsed navigator sections (this browser's)
+  showArchived: false,   // archived missions listed in the navigator
   panes: [],             // [{name, element, term, fit, socket, ...}] in pane order
   focused: 0,
   layout: 1,
@@ -397,7 +398,10 @@ function paletteItems() {
   ];
   for (const v of VIEWS) items.push({kind: "view", label: v.label, run: () => select({kind: "view", key: v.key})});
   for (const v of app.savedViews) items.push({kind: "view", label: v.name, detail: v.query, run: () => select({kind: "saved", key: v.name})});
-  for (const m of app.missions.values()) items.push({kind: "mission", label: m.name, detail: m.brief, run: () => select({kind: "mission", key: m.name})});
+  for (const m of app.missions.values()) {
+    items.push({kind: "mission", label: m.name, detail: m.brief, run: () => select({kind: "mission", key: m.name})});
+    items.push({kind: "do", label: `Delete mission ${m.name}…`, detail: m.brief, run: () => deleteMission(m)});
+  }
   const projects = new Set([...app.projects.keys(), ...[...app.sessions.values()].map((s) => s.projectName).filter(Boolean)]);
   for (const p of projects) items.push({kind: "project", label: app.projects.get(p)?.title || p, run: () => select({kind: "project", key: p})});
   for (const s of app.sessions.values()) {
@@ -1060,7 +1064,11 @@ function renderNavigator() {
   };
   const sum = (map) => [...map.values()].reduce((a, b) => a + b, 0);
   const byName = ([a], [b]) => a.localeCompare(b, undefined, {numeric: true});
-  const missions = [...counts.missions.entries()].sort(byName);
+  // Archived missions sit behind one entry, opened on request (multigr8-lck.6).
+  const archived = (name) => missionPhase(app.missions.get(name) || {}) === "Archived";
+  const allMissions = [...counts.missions.entries()].sort(byName);
+  const archivedCount = allMissions.filter(([name]) => archived(name)).length;
+  const missions = allMissions.filter(([name]) => app.showArchived || !archived(name) || selected("mission", name));
   const projects = [...counts.projects.entries()].sort(byName);
   host.replaceChildren(
     entry("inbox", "", "Inbox", counts.inbox, {top: true, attention: true}),
@@ -1077,7 +1085,8 @@ function renderNavigator() {
                  return entry("mission", name, name, n,
                               {title: [m ? missionPhase(m) : "", m?.status?.reason, m?.brief, spend ? `${dollars(spend)} so far` : ""].filter(Boolean).join(" · "),
                                phase: m ? missionPhase(m) : ""});
-               })),
+               }).concat(archivedCount ? [el("button", {class: "nav-entry nested nav-add", "data-nav": "archived:", "data-show-archived": "1"},
+                                               el("span", {class: "nav-label"}, app.showArchived ? `Hide archived (${archivedCount})` : `Archived (${archivedCount})`))] : [])),
     ...section("projects", "Projects", sum(counts.projects),
                projects.map(([name, n]) => {
                  const p = app.projects.get(name);
@@ -1111,6 +1120,7 @@ function followNavigator() {
       return;
     }
     if (event.target.closest("[data-add-view]")) { addView(); return; }
+    if (event.target.closest("[data-show-archived]")) { app.showArchived = !app.showArchived; scheduleRail(); return; }
     const item = event.target.closest(".nav-entry");
     if (item && event.altKey && item.dataset.kind === "saved") { removeView(item.dataset.key); return; }
     if (item) {
@@ -1323,6 +1333,42 @@ const MISSION_LIST_MAX = 8;
 // A mission's state and only the controls it has (docs/prd.md, Phase 12; multigr8-lck.1).
 const missionPhaseWords = {"Planning": "Planning", "Waiting for approval": "Waiting for approval", "Running": "Running",
                            "Paused": "Paused", "Blocked": "Blocked", "Finished": "Finished", "Archived": "Archived"};
+async function archiveMission(mission, archived) {
+  try {
+    await api("POST", `/api/missions/${encodeURIComponent(mission.name)}/archive`, {archived});
+    toast(archived ? `Archived ${mission.name}` : `${mission.name} is back`);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+// Delete says what goes, and may keep the sessions as plain ones (multigr8-lck.6).
+function deleteMission(mission) {
+  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission.name);
+  const running = sessions.filter((s) => !["stopped", "finished", "failed", "queued"].includes(s.state)).length;
+  const dialog = el("dialog", {class: "confirm-dialog", id: "delete-mission"});
+  const go = async (keepSessions) => {
+    dialog.close();
+    try {
+      await api("POST", `/api/missions/${encodeURIComponent(mission.name)}/delete`, {keepSessions});
+      toast(keepSessions ? `Deleted ${mission.name}; its sessions are plain sessions now` : `Deleted ${mission.name} and its sessions`);
+      if (app.selection.kind === "mission" && app.selection.key === mission.name) select({kind: "view", key: "all"});
+    } catch (error) { toast(error.message, "error"); }
+  };
+  const [first] = (mission.brief || mission.name).split("\n");
+  dialog.append(
+    el("h2", {}, `Delete mission “${first}”?`),
+    el("p", {}, sessions.length
+      ? `It has ${sessions.length} session${sessions.length === 1 ? "" : "s"}${running ? `, ${running} running` : ""}.`
+      : "It has no sessions left."),
+    el("div", {class: "dialog-actions"},
+      el("button", {onclick: () => dialog.close()}, "Cancel"),
+      ...(sessions.length ? [el("button", {"data-choice": "keep", onclick: () => go(true)}, "Delete, keep the sessions")] : []),
+      el("button", {"data-choice": "all", class: "danger", onclick: () => go(false)},
+         sessions.length ? `Delete it and ${sessions.length === 1 ? "its session" : `its ${sessions.length} sessions`}` : "Delete it")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function missionPhase(mission) { return mission.status?.phase || "Running"; }
 function missionPhaseLine(mission) {
   const phase = missionPhase(mission);
@@ -1333,8 +1379,15 @@ function missionPhaseLine(mission) {
   const pause = act("pause", "Pause", "Start nothing new; running sessions go on");
   const stop = act("stop", "Stop", "Stop every session, keeping their workspaces, and start no more");
   const cont = act("continue", "Continue", mission.hold === "stop" ? "Start its stopped sessions again, as the caps allow" : "Start sessions again");
-  const controls = phase === "Paused" ? (mission.hold === "stop" ? [cont] : [cont, stop])
-                 : ["Running", "Planning", "Blocked", "Waiting for approval"].includes(phase) ? [pause, stop] : [];
+  const archive = el("button", {"data-mission-action": "archive", title: "Out of the sidebar, its record kept",
+                                onclick: () => archiveMission(mission, true)}, "Archive");
+  const unarchive = el("button", {"data-mission-action": "unarchive", onclick: () => archiveMission(mission, false)}, "Unarchive");
+  const remove = el("button", {"data-mission-action": "delete", class: "danger", title: "Delete the mission, and its sessions or not",
+                               onclick: () => deleteMission(mission)}, "Delete…");
+  const controls = [...(phase === "Paused" ? (mission.hold === "stop" ? [cont] : [cont, stop])
+                       : ["Running", "Planning", "Blocked", "Waiting for approval"].includes(phase) ? [pause, stop] : []),
+                    ...(phase === "Archived" ? [unarchive] : ["Paused", "Blocked", "Finished"].includes(phase) ? [archive] : []),
+                    remove];
   return el("div", {class: "mission-phase"},
     el("span", {class: `phase phase-${phase.toLowerCase().replace(/ /g, "-")}`}, missionPhaseWords[phase] || phase),
     ...(mission.status?.reason ? [el("span", {class: "muted"}, mission.status.reason)] : []),

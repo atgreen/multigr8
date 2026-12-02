@@ -40,13 +40,13 @@ const click = (verb) => evaluate(`document.querySelector('#mission-summary [data
 const dot = () => evaluate(`document.querySelector('[data-nav="mission:${name}"] .phase-dot')?.getAttribute("aria-label") ?? null`);
 
 check(await until(async () => (await phase()) === "Running", 10), "the summary says Running");
-check(await buttons() === "Pause,Stop", `with Pause and Stop (${await buttons()})`);
+check(await buttons() === "Pause,Stop,Delete…", `with Pause, Stop and Delete (${await buttons()})`);
 check(await dot() === "Running", `and the sidebar marks it (${await dot()})`);
 
 // Paused: the running one goes on, nothing new starts.
 await click("pause");
 check(await until(async () => (await phase()) === "Paused", 10), "Pause: Paused");
-check(await buttons() === "Continue,Stop", `then Continue and Stop (${await buttons()})`);
+check(await buttons() === "Continue,Stop,Archive,Delete…", `then Continue, Stop, Archive and Delete (${await buttons()})`);
 check((await mission(name)).status?.reason?.includes("nothing new starts"), "and says what pausing does");
 // Its running session stops, so its cap has room: still nothing starts.
 const running = (await sessionsOf(name)).find((s) => s.state === "working");
@@ -61,7 +61,7 @@ check(await until(async () => (await states(name)) === "queued,queued,working", 
 await click("stop");
 check(await until(async () => (await sessionsOf(name)).every((s) => s.state === "stopped"), 15),
       `Stop stops every session (${await states(name)})`);
-check(await until(async () => (await buttons()) === "Continue", 10), `then only Continue (${await buttons()})`);
+check(await until(async () => (await buttons()) === "Continue,Archive,Delete…", 10), `then Continue, Archive and Delete, not Pause or Stop (${await buttons()})`);
 await click("continue");
 check(await until(async () => (await phase()) === "Running", 10), "Continue: Running again");
 check(await until(async () => (await sessionsOf(name)).filter((s) => !["queued", "stopped"].includes(s.state)).length === 1, 15),
@@ -72,6 +72,44 @@ check(await until(async () => {
   const counts = (await mission(name))?.status?.counts || {};
   return !("stopped" in counts) && Object.values(counts).reduce((a, b) => a + b, 0) === 3;
 }, 15), `status.counts drops states left (${JSON.stringify((await mission(name))?.status?.counts)})`);
+
+// Archive (multigr8-lck.6): only once it isn't working; then out of the sidebar.
+check((await call("POST", `/api/missions/${name}/archive`, {archived: true})).status === 400, "a running mission can't be archived");
+await click("stop");
+check(await until(async () => (await buttons()) === "Continue,Archive,Delete…", 10), `stopped: Continue, Archive, Delete (${await buttons()})`);
+await click("archive");
+check(await until(async () => (await phase()) === "Archived", 10), "Archive: Archived");
+await evaluate(`select({kind: "view", key: "all"})`);
+check(await until(async () => (await dot()) === null, 10), "out of the sidebar");
+check(await evaluate(`!!document.querySelector("[data-show-archived]")?.textContent.includes("Archived (1)")`), "behind Archived (1)");
+await evaluate(`document.querySelector("[data-show-archived]").click()`);
+check(await until(async () => (await dot()) === "Archived", 10), "which lists it again");
+check((await sessionsOf(name)).length === 3, "its sessions stay");
+
+// Delete, keeping the sessions as plain ones.
+await evaluate(`select({kind: "mission", key: ${JSON.stringify(name)}})`);
+await until(async () => (await buttons()).includes("Delete"), 10);
+await click("delete");
+const dialog = () => evaluate(`document.querySelector("#delete-mission")?.textContent ?? null`);
+check(await until(async () => (await dialog())?.includes("It has 3 sessions"), 10), `Delete says what goes (${await dialog()})`);
+await evaluate(`document.querySelector('#delete-mission [data-choice="keep"]').click()`);
+check(await until(async () => !(await mission(name)), 15), "the mission goes");
+const names = (await (await fetch(`${it.base}/api/sessions`)).json()).filter((s) => s.name.startsWith(`s-${name}`));
+await sleep(2000);
+const after = (await (await fetch(`${it.base}/api/sessions`)).json()).filter((s) => s.name.startsWith(`s-${name}`));
+check(after.length === 3 && after.every((s) => !s.mission), `its sessions stay, as plain sessions (${after.length}, ${after.map((s) => s.mission)})`);
+
+// Delete with its sessions.
+const other = (await call("POST", "/api/missions", {brief: "Do one thing.", strategy: "solo", agent: "bash", repo: ""})).data?.name;
+check(await until(async () => (await sessionsOf(other)).length === 1, 15), "another mission, with a session");
+await evaluate(`select({kind: "mission", key: ${JSON.stringify(other)}})`);
+await until(async () => (await buttons()).includes("Delete"), 10);
+await click("delete");
+await until(async () => (await dialog())?.includes("It has 1 session"), 10);
+await evaluate(`document.querySelector('#delete-mission [data-choice="all"]').click()`);
+check(await until(async () => !(await mission(other)), 15), "goes");
+check(await until(async () => !(await (await fetch(`${it.base}/api/sessions`)).json()).some((s) => s.name.startsWith(`s-${other}`)), 15),
+      "and its session with it");
 
 it.stop();
 console.log(failures ? `${failures} failed` : "all passed");

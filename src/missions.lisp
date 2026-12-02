@@ -157,11 +157,15 @@ stamp in their names and titles."
   "Make the sessions OBJECT asks for that were never made; delete them with it."
   (let ((mission (object-name object)))
     (cond ((string= type "DELETED")
+           ;; Only those its claim still names: one kept as a plain session was let go
+           ;; before (multigr8-lck.6), which the cache may not have seen yet.
            (dolist (name (mission-session-names mission))
-             (ignore-errors (delete-session name))))
+             (let ((claim (get-claim name)))
+               (when (and claim (equal mission (annotation claim (note "mission"))))
+                 (ignore-errors (delete-session name))))))
           ((jget object "metadata" "deletionTimestamp"))
-          ;; Paused or stopped, it makes nothing new (multigr8-lck.1).
-          ((mission-hold object))
+          ;; Paused, stopped or archived, it makes nothing new (multigr8-lck.1).
+          ((or (mission-hold object) (jget object "spec" "archived")))
           (t
            (let ((made (jlist object "status" "made"))
                  (new '()))
@@ -654,3 +658,35 @@ the credentials Secret has one (git-github.com)."
       (declare (ignore headers))
       (unless (= status 200) (bad-request "GitHub answered ~D for ~A" status repo))
       (github-issue-items (parse-json (from-utf8 body))))))
+
+;;; Archive and Delete (docs/prd.md, Phase 12; multigr8-lck.6)
+
+(defun archive-mission (name archived)
+  "Move mission NAME out of the sidebar (ARCHIVED true) or back. A mission still
+working is stopped or paused first."
+  (let ((object (mission-object-named name)))
+    (when (and archived (member (jget object "status" "phase") '("Running" "Planning" "Waiting for approval")
+                                :test #'equal))
+      (bad-request "mission ~A is still working: pause or stop it first" name))
+    (kube-merge-patch (missions-path name) (obj "spec" (obj "archived" (if archived t :null))))
+    (mark-mission-dirty name)
+    (obj "name" name "archived" (and archived t))))
+
+(defun release-mission-session (name)
+  "Make session NAME a plain session: no mission names it, and none owns its claim."
+  (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                    (obj "metadata" (obj "labels" (obj +label-mission+ :null)
+                                         "annotations" (obj (note "mission") "")
+                                         "ownerReferences" :null))))
+
+(defun delete-mission (name &key keep-sessions)
+  "Delete mission NAME and, unless KEEP-SESSIONS, its sessions and their workspaces;
+kept, they stay as plain sessions. Returns what went."
+  (mission-object-named name)
+  (let ((sessions (mission-session-names name)))
+    (when keep-sessions
+      (dolist (session sessions) (release-mission-session session)))
+    (kube-request "DELETE" (missions-path name) :not-found nil)
+    (obj "name" name
+         (if keep-sessions "kept" "deleted") (coerce sessions 'vector))))
+
