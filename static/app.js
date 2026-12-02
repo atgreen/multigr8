@@ -2335,11 +2335,26 @@ async function showTimeline(name, all = false, into = null) {
   const routine = events.filter((e) => e.routine).length;
   const toggle = routine ? [el("button", {class: "timeline-routine", onclick: () => showTimeline(name, !all, into)},
                                all ? "Hide routine network traffic" : `Show routine network traffic (${routine})`)] : [];
+  // A network event says the decision and the outcome apart, and repeats in a row are
+  // one line, their events on expansion (multigr8-dmy.7).
+  const shown = [];
+  for (const e of events.filter((e) => all || !e.routine)) {
+    const key = e.kind === "network" && e.flow ? [flowWhere(e.flow), flowDecision(e.flow).key, flowOutcome(e.flow).key, e.flow.status || ""].join("|") : null;
+    const last = shown.at(-1);
+    if (key && last?.key === key) last.flows.push(e.flow); else shown.push({...e, key, flows: e.flow ? [e.flow] : []});
+  }
   openDrawer(title, el("ol", {class: "timeline"},
-    ...events.filter((e) => all || !e.routine).map((e) => el("li", {class: `timeline-${e.kind}`},
+    ...shown.map((e) => el("li", {class: `timeline-${e.kind}${e.flow ? ` decision-${flowDecision(e.flow).key}` : ""}`},
       el("time", {datetime: e.time}, time(e.time)),
       el("span", {class: "timeline-kind"}, e.kind),
-      el("span", {class: "timeline-text"}, e.text),
+      ...(e.flow
+        ? [el("span", {class: "timeline-text"}, `${flowWhere(e.flow)}: `,
+              el("span", {class: "flow-decision"}, flowDecision(e.flow).text), " · ",
+              el("span", {class: "flow-outcome"}, flowOutcome(e.flow).text),
+              e.flows.length > 1 ? el("span", {class: "flow-count"}, ` ×${e.flows.length}`) : ""),
+           ...(e.flows.length > 1 ? [el("details", {class: "timeline-raw"}, el("summary", {}, `${e.flows.length} events, ${time(e.flows[0].time)} to ${time(e.flows.at(-1).time)}`),
+                                       el("ol", {class: "flow-events"}, ...e.flows.map(rawFlow)))] : [])]
+        : [el("span", {class: "timeline-text"}, e.text)]),
       // A finished turn's snapshot: start a new session from there (multigr8-uuz.6).
       ...(e.kind === "snapshot" ? [el("button", {class: "rewind", "data-snapshot": e.text,
                                                   onclick: () => rewindSession(name, e.text)}, "Rewind here")] : [])))), toggle);
@@ -2347,35 +2362,77 @@ async function showTimeline(name, all = false, into = null) {
   if (list) list.lastElementChild?.scrollIntoView({block: "end"});
 }
 
+// What gr8s decided about a flow, and what came of it, told apart (multigr8-dmy.7): a
+// policy denial is not an authentication failure.
+function flowDecision(f) {
+  const verdict = (f.verdict || "").toUpperCase();
+  if (["FORWARDED", "ALLOWED", "AUDIT"].includes(verdict)) return {key: "allowed", text: verdict === "AUDIT" ? "allowed (audit only)" : "allowed"};
+  if (["DROPPED", "DENIED", "REFUSED"].includes(verdict)) return {key: "denied", text: f.reason ? `denied: ${f.reason}` : "denied by policy"};
+  if (verdict === "PENDING") return {key: "held", text: "held for your approval"};
+  return {key: "unknown", text: verdict ? verdict.toLowerCase() : "not recorded"};
+}
+const httpWords = {200: "OK", 201: "Created", 204: "No Content", 301: "Moved", 302: "Found", 304: "Not Modified",
+                   400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict",
+                   429: "Too Many Requests", 500: "Server Error", 502: "Bad Gateway", 503: "Unavailable", 504: "Gateway Timeout"};
+function flowOutcome(f) {
+  if (flowDecision(f).key === "denied") return {key: "not-sent", text: "not sent"};
+  if (f.status) {
+    const words = `${f.status}${httpWords[f.status] ? ` ${httpWords[f.status]}` : ""}`;
+    if (f.status === 401) return {key: "auth", text: `${words}: authentication failed`};
+    if (f.status === 403) return {key: "forbidden", text: `${words}: the server refused it`};
+    if (f.status >= 400) return {key: "error", text: words};
+    return {key: "ok", text: words};
+  }
+  if (f.type || f.protocol) return {key: "packet", text: [f.direction, f.protocol || f.type].filter(Boolean).join(" ") || "a packet"};
+  return {key: "unknown", text: "no answer recorded"};
+}
+function flowWhere(f) {
+  return f.host || (f.address ? `${f.address.includes(":") ? `[${f.address}]` : f.address}${f.port ? `:${f.port}` : ""}` : "an unnamed peer");
+}
+// Repeats grouped by where, decision and outcome, the latest first.
+function flowGroups(flows) {
+  const groups = new Map();
+  for (const f of flows) {
+    const key = [flowWhere(f), flowDecision(f).key, flowOutcome(f).key, f.status || ""].join("|");
+    const g = groups.get(key) || {where: flowWhere(f), decision: flowDecision(f), outcome: flowOutcome(f), flows: []};
+    g.flows.push(f);
+    groups.set(key, g);
+  }
+  for (const g of groups.values()) g.flows.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+  return [...groups.values()].sort((a, b) => (b.flows.at(-1).time || "").localeCompare(a.flows.at(-1).time || ""));
+}
+const clockTime = (iso) => (iso || "").replace(/^\d{4}-\d\d-\d\dT/, "").replace(/(\.\d+)?Z$/, "");
+function rawFlow(f) {
+  return el("li", {}, el("time", {datetime: f.time}, clockTime(f.time)), " ",
+            [f.verdict, f.method, f.path, f.status, f.address && `${f.address}${f.port ? `:${f.port}` : ""}`, f.protocol, f.direction, f.program, f.reason]
+              .filter((x) => x !== null && x !== undefined && x !== "").join(" · "));
+}
+
 async function showNetwork(name, into = null) {
   const openDrawer = (...a) => openPanel(into, ...a);
-  openDrawer(`Network · ${name}`, el("p", {}, "Loading…"));
+  const title = `Network · ${titleOf(app.sessions.get(name) || {name})}`;
+  openDrawer(title, el("p", {}, "Loading…"));
   const flows = await api("GET", `/api/sessions/${encodeURIComponent(name)}/history`);
   if (!flows.length) {
-    openDrawer(`Network · ${name}`, el("p", {class: "muted"},
+    openDrawer(title, el("p", {class: "muted"},
       app.config?.egress === "gr8s" ? "No network activity recorded yet." :
         "multigr8 records network history when it fences sessions with gr8s (MULTIGR8_EGRESS=gr8s)."));
     return;
   }
-  // What a record lacks is said, not left blank (multigr8-dvt): a packet has a peer
-  // and a protocol, not a host or a request.
-  const missing = () => el("span", {class: "muted", title: "gr8s did not record this for the flow"}, "not recorded");
-  const peer = (f) => f.address ? `${f.address.includes(":") ? `[${f.address}]` : f.address}${f.port ? `:${f.port}` : ""}` : null;
-  const request = (f) => {
-    const http = [f.method, f.path, f.status].filter((x) => x !== null && x !== undefined).join(" ");
-    if (http) return http;
-    const packet = [f.direction, f.protocol || f.type, !f.address && f.port ? `port ${f.port}` : null].filter(Boolean).join(" ");
-    return packet || null;
-  };
-  const rows = flows.map((f) => el("tr", {class: (f.verdict || "").toLowerCase()},
-    el("td", {}, (f.time || "").replace("T", " ").replace("Z", "")),
-    el("td", {}, f.verdict || ""),
-    el("td", {}, f.host || peer(f) || missing()),
-    el("td", {}, request(f) || missing()),
-    el("td", {}, f.program || f.reason || (f.verdict === "FORWARDED" ? "allowed" : missing()))));
-  openDrawer(`Network · ${name}`, el("table", {class: "flows"},
-    el("thead", {}, el("tr", {}, ...["Time", "Verdict", "Host", "Request", "Program / reason"].map((h) => el("th", {}, h)))),
-    el("tbody", {}, ...rows)));
+  // One row per where, decision and outcome; its events on expansion (multigr8-dmy.7).
+  const groups = flowGroups(flows);
+  openDrawer(title, el("table", {class: "flows grouped"},
+    el("thead", {}, el("tr", {}, ...["Where", "Decision", "Outcome", "Times", "Last"].map((h) => el("th", {}, h)))),
+    ...groups.map((g) => el("tbody", {class: `flow-group decision-${g.decision.key} outcome-${g.outcome.key}`},
+      el("tr", {},
+        el("td", {}, g.where),
+        el("td", {class: "flow-decision"}, g.decision.text),
+        el("td", {class: "flow-outcome"}, g.outcome.text),
+        el("td", {class: "flow-count"}, String(g.flows.length)),
+        el("td", {}, clockTime(g.flows.at(-1).time))),
+      el("tr", {class: "flow-raw"}, el("td", {colspan: "5"},
+        el("details", {}, el("summary", {}, g.flows.length === 1 ? "The event" : `The ${g.flows.length} events, ${clockTime(g.flows[0].time)} to ${clockTime(g.flows.at(-1).time)}`),
+          el("ol", {class: "flow-events"}, ...g.flows.map(rawFlow)))))))));
 }
 
 // ---------------------------------------------------------------- new session

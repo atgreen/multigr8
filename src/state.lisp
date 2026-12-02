@@ -417,7 +417,10 @@ the history store, each as {time, kind, text}."
                                   ;; Traffic that went through is shown on request; a
                                   ;; held or refused connection always (multigr8-ab7).
                                   "routine" (not (member (jget flow "verdict") '("PENDING" "DROPPED" "DENIED" "REFUSED")
-                                                         :test #'equal))))
+                                                         :test #'equal))
+                                  ;; The flow itself, so the decision and the outcome can be
+                                  ;; told apart and repeats grouped (multigr8-dmy.7).
+                                  "flow" flow))
                      (session-history name))))
     (coerce (stable-sort (append own (reverse flows)) #'string< :key (lambda (e) (jget e "time"))) 'vector)))
 
