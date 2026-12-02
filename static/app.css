@@ -285,7 +285,7 @@ body.login { display: grid; place-items: center; }
   .keys { display: flex; }
   .row { grid-template-columns: 1fr; }
   /* A phone opens on the Inbox, the wall a tap away (multigr8-eco.5). */
-  #new-mission, #notify-toggle, #select-all, .logout { display: none; }
+  #new-mission, #select-all { display: none; }
   .bar h1 { font-size: 16px; }
   .wall { padding: 8px; }
   .quick-tabs { display: flex; }
@@ -313,7 +313,7 @@ body.login { display: grid; place-items: center; }
 .settings-section h3 { margin: 0 0 4px; font-size: 15px; }
 .settings-actions, .settings-login { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .settings-login span { flex: 1 1 auto; }
-@media (max-width: 640px) { #palette-button, #health, #capacity { display: none; } }
+@media (max-width: 640px) { #palette-button { display: none; } }
 
 /* The boot log (a starting session's steps), in the terminal's own type. */
 .pane-message.boot { place-items: start stretch; text-align: left; background: #0f1115; overflow: hidden; }
@@ -386,3 +386,45 @@ details.advanced[open] > summary { margin-bottom: 8px; }
 .mission-items li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
 .mission-items li:hover .item-title { text-decoration: underline; }
 .mission-items .item-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+
+/* The main navigation, the Overview/Workspace switch and menus (multigr8-dmy.4). */
+.main-nav { display: flex; gap: 2px; }
+.main-nav button { border: 0; background: transparent; padding: 6px 10px; border-radius: 6px; color: var(--muted); font-weight: 600; }
+.main-nav button:hover { color: var(--text); background: color-mix(in srgb, var(--line) 50%, transparent); }
+.main-nav button[aria-current="page"] { color: var(--text); background: var(--line); }
+.nav-badge { font-variant-numeric: tabular-nums; font-weight: 600; margin-left: 2px; color: var(--muted); }
+.nav-badge.attention { color: var(--needs); }
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+.view-switch button { border: 0; background: transparent; padding: 3px 10px; border-radius: 6px; font-size: 13px; }
+.view-switch button[aria-pressed="true"] { background: var(--line); font-weight: 600; }
+details.menu { position: relative; }
+details.menu > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+details.menu > summary::-webkit-details-marker { display: none; }
+.menu-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px;
+              display: flex; flex-direction: column; padding: 4px; background: var(--panel);
+              border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .15); }
+.menu-items button, .menu-items form button { width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 6px; }
+.menu-items button:hover { background: var(--line); }
+.menu-items .logout { margin: 0; }
+.workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.workspace[hidden] { display: none; }
+.workspace-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; font-size: 13px; color: var(--muted); }
+.workspace-bar .layout { margin-left: auto; }
+.pane-actions .primary-quiet { font-weight: 600; border-color: var(--accent); color: var(--accent); }
+.pane-menu .menu-items { min-width: 220px; }
+.missions-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 900px; }
+.missions-list li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; padding: 12px 14px;
+                    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.missions-list li:hover, .missions-list li:focus { border-color: var(--muted); outline: none; }
+.missions-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.missions-meta, .missions-counts, .missions-list .mission-progress { grid-column: 2; }
+.missions-counts { font-size: 13px; font-variant-numeric: tabular-nums; }
+.mission-progress.small { height: 5px; display: block; }
+@media (max-width: 700px) {
+  .bar { flex-wrap: wrap; }
+  .main-nav { order: 10; flex-basis: 100%; overflow-x: auto; }
+  .view-switch { display: none; }
+  #palette-button { display: none; }
+  .quick-tabs { display: none; }
+  .workspace-bar { display: none; }
+}

@@ -26,7 +26,7 @@ const tiles = await evaluate(`[...document.querySelectorAll("#session-list li")]
   name: li.dataset.name, left: li.style.left, className: li.className}))`);
 check(tiles.length > 0 && tiles.length < 100, `only the tiles in view are in the page (${tiles.length} of 100)`);
 check(new Set(tiles.map((t) => t.left)).size > 1, `in several columns (${new Set(tiles.map((t) => t.left)).size})`);
-check(await evaluate(`!document.querySelector("#wall").hidden && document.querySelector("#panes").hidden`),
+check(await evaluate(`!document.querySelector("#wall").hidden && document.querySelector("#workspace").hidden`),
       "the wall shows and the panes don't");
 check(await evaluate(`document.querySelector("#list-head").textContent.startsWith("Mission: " + missionTitle("mission-0") + " · 100")`),
       "the wall says what it shows");
@@ -54,13 +54,15 @@ for (const type of ["mousePressed", "mouseReleased"]) {
 }
 await sleep(400);
 check(await evaluate(`app.view === "panes" && app.panes[0]?.name === "${target}"`), "clicking a tile opens its terminal");
-check(await evaluate(`document.querySelector("#wall").hidden && !document.querySelector("#panes").hidden`),
+check(await evaluate(`document.querySelector("#wall").hidden && !document.querySelector("#workspace").hidden`),
       "and the panes show in place of the wall");
-check(await evaluate(`document.querySelector("#view-toggle").textContent === "Wall"`), "the bar offers the wall");
-await evaluate(`document.querySelector("#view-toggle").click(); true`);
+// The bar's switch: Overview and Workspace (multigr8-dmy.4).
+check(await evaluate(`$("#view-toggle").getAttribute("aria-pressed") === "true" && $("#view-toggle").textContent === "Workspace · 1"`),
+      "the switch shows the Workspace, with one session open");
+await evaluate(`document.querySelector("#show-overview").click(); true`);
 await sleep(200);
-check(await evaluate(`app.view === "wall" && document.querySelector("#view-toggle").textContent === "Panes · 1"`),
-      "and back: the wall, with the panes one click away");
+check(await evaluate(`app.view === "wall" && $("#show-overview").getAttribute("aria-pressed") === "true" && $("#view-toggle").textContent === "Workspace · 1"`),
+      "and back: the Overview, with the Workspace one click away");
 
 chrome.close();
 console.log(failures ? `\n${failures} failed` : "\nall passed");

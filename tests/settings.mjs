@@ -14,7 +14,10 @@ const {cdp, evaluate} = chrome;
 await cdp("Page.navigate", {url: it.base + "/"});
 await until(async () => (await evaluate("app.sessions.size")) === 2, 30);
 
-check(await evaluate(`!!$("#settings") && $("#settings").getBoundingClientRect().width > 0`), "the header has a gear");
+// Settings is in the header's More menu (multigr8-dmy.4).
+check(await evaluate(`$("#more").getBoundingClientRect().width > 0`), "the header has a More menu");
+await evaluate(`$("#more").click(); true`);
+check(await until(async () => await evaluate(`$("#settings").getBoundingClientRect().width > 0`), 3), "with Settings in it");
 await evaluate(`$("#settings").click(); true`);
 check(await until(async () => (await evaluate(`$("#drawer").open && $("#drawer-title").textContent`)) === "Settings", 5), "which opens Settings");
 const text = await evaluate(`$("#drawer-body").textContent`);
@@ -29,7 +32,7 @@ await evaluate(`$("#palette").close(); true`);
 await cdp("Emulation.setDeviceMetricsOverride", {width: 390, height: 800, deviceScaleFactor: 2, mobile: true});
 await new Promise((r) => setTimeout(r, 300));
 check(await evaluate(`document.documentElement.scrollWidth <= 390`), `no sideways scroll on a phone (${await evaluate("document.documentElement.scrollWidth")})`);
-check(await evaluate(`$("#settings").getBoundingClientRect().right <= 390`), "and the gear is on screen");
+check(await evaluate(`$("#more").getBoundingClientRect().right <= 390`), "and the More menu is on screen");
 
 it.stop();
 console.log(failures ? `\n${failures} failed` : "\nall passed");

@@ -636,7 +636,7 @@ function renderBulk() {
   // Marks on sessions since gone don't count.
   for (const name of app.marked) if (!app.sessions.has(name)) app.marked.delete(name);
   bar.hidden = app.marked.size === 0;
-  $("#select-all").hidden = app.selection.kind === "inbox" || app.marked.size > 0;
+  $("#select-all").hidden = ["inbox", "review", "missions"].includes(app.selection.kind) || app.marked.size > 0;
   $("#compare").hidden = !(app.selection.kind === "mission" && app.missions.get(app.selection.key)?.strategy === "bestOf");
   if (bar.hidden) return;
   bar.replaceChildren(el("span", {class: "bulk-count"}, `${app.marked.size} marked`),
@@ -981,6 +981,7 @@ function selectionTest(selection) {
     case "inbox": return needsYou;
     case "review": return (s) => s.state === "finished";
     case "mission": return (s) => s.mission === selection.key;
+    case "missions": return () => false;
     case "project": return (s) => s.projectName === selection.key || s.project === selection.key;
     case "pinned": return (s) => app.pins.has(s.name);
     default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).test;
@@ -993,6 +994,7 @@ function selectionLabel(selection) {
     case "inbox": return "Inbox";
     case "review": return "Review";
     case "mission": return `Mission: ${missionTitle(selection.key)}`;
+    case "missions": return "Missions";
     case "project": return `Project: ${app.projects.get(selection.key)?.title || selection.key}`;
     case "pinned": return "Pinned";
     default: return (VIEWS.find((v) => v.key === selection.key) || VIEWS[0]).label;
@@ -1007,21 +1009,54 @@ function select(selection) {
   showView("wall");
 }
 
-// The main area shows the wall or the panes; the bar's button goes between them.
+// The main area shows the Overview (the wall) or the Workspace (the panes, with
+// their split controls); the bar's switch goes between them (multigr8-dmy.4).
 function showView(view) {
   app.view = view;
   $("#wall").hidden = view !== "wall";
-  $("#panes").hidden = view !== "panes";
-  $(".layout").hidden = view !== "panes";
+  $("#workspace").hidden = view !== "panes";
   updateViewToggle();
   if (view === "panes") fitAll();
   scheduleRail();
 }
 
 function updateViewToggle() {
-  const button = $("#view-toggle");
-  button.hidden = app.view === "wall" && app.panes.length === 0;
-  button.textContent = app.view === "panes" ? "Wall" : `Panes · ${app.panes.length}`;
+  const workspace = $("#view-toggle");
+  workspace.textContent = app.panes.length ? `Workspace · ${app.panes.length}` : "Workspace";
+  workspace.disabled = app.panes.length === 0;
+  workspace.title = app.panes.length ? "The sessions you have open, side by side" : "Open a session to work in it here";
+  workspace.setAttribute("aria-pressed", String(app.view === "panes"));
+  $("#show-overview").setAttribute("aria-pressed", String(app.view === "wall"));
+  $("#workspace-head").textContent = app.panes.length === 1 ? "1 session open" : `${app.panes.length} sessions open`;
+}
+
+// The main navigation: Sessions, Missions, Inbox, Review (multigr8-dmy.4).
+const mainOf = (selection) => ({inbox: "inbox", review: "review", mission: "missions", missions: "missions"})[selection.kind] || "sessions";
+function goMain(where) {
+  select(where === "missions" ? {kind: "missions"} : where === "inbox" ? {kind: "inbox"}
+       : where === "review" ? {kind: "review"} : {kind: "view", key: "all"});
+}
+function renderMainNav(counts) {
+  for (const button of document.querySelectorAll("[data-main]")) {
+    if (mainOf(app.selection) === button.dataset.main) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  $("#main-inbox-count").textContent = counts.inbox ? String(counts.inbox) : "";
+  $("#main-inbox-count").classList.toggle("attention", counts.inbox > 0);
+  $("#main-review-count").textContent = counts.review ? String(counts.review) : "";
+}
+
+// A menu (<details class="menu">) closes when something in it is chosen, on a click
+// elsewhere, and on Escape.
+function followMenus() {
+  document.addEventListener("click", (event) => {
+    for (const menu of document.querySelectorAll("details.menu[open]")) {
+      if (!menu.contains(event.target) || event.target.closest(".menu-items button")) menu.open = false;
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") for (const menu of document.querySelectorAll("details.menu[open]")) menu.open = false;
+  });
 }
 
 function remember(key, value) {
@@ -1064,6 +1099,7 @@ function renderNavigator() {
   const host = $("#navigator");
   const focused = document.activeElement?.closest?.("#navigator [data-nav]")?.dataset.nav;
   const counts = navigatorCounts();
+  renderMainNav(counts);
   const selected = (kind, key = "") => app.selection.kind === kind && (app.selection.key || "") === key;
   const entry = (kind, key, label, count, {top = false, title = "", attention = false, phase = ""} = {}) =>
     el("button", {class: `nav-entry ${top ? "top" : "nested"}${selected(kind, key) ? " selected" : ""}${attention && count ? " attention" : ""}`,
@@ -1086,8 +1122,6 @@ function renderNavigator() {
   const missions = allMissions.filter(([name]) => app.showArchived || !archived(name) || selected("mission", name));
   const projects = [...counts.projects.entries()].sort(byName);
   host.replaceChildren(
-    entry("inbox", "", "Inbox", counts.inbox, {top: true, attention: true}),
-    entry("review", "", "Review", counts.review, {top: true}),
     ...section("views", "Views", app.sessions.size,
                [...VIEWS.map((v) => entry("view", v.key, v.label, counts.views.get(v.key))),
                 ...app.savedViews.map((v) => entry("saved", v.name, v.name, counts.saved.get(v.name), {title: `${v.query} · Alt-click removes it`})),
@@ -1119,7 +1153,9 @@ function renderNavigator() {
   }
   const shown = railOrder();
   const spend = spendOf(shown.map((name) => app.sessions.get(name)));
-  $("#list-head").textContent = [selectionLabel(app.selection), shown.length, spend ? `${dollars(spend)} (estimated)` : ""]
+  // The Missions page counts missions, not sessions (multigr8-dmy.4).
+  const many = app.selection.kind === "missions" ? app.missions.size : shown.length;
+  $("#list-head").textContent = [selectionLabel(app.selection), many, spend ? `${dollars(spend)} (estimated)` : ""]
     .filter((part) => part !== "").join(" · ");
 }
 
@@ -1396,6 +1432,36 @@ function renderMissionSummary() {
     ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: first below`)] : []));
 }
 
+// The Missions page (multigr8-dmy.4): every mission, its state and how far it has got.
+function missionProgress(mission) {
+  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission.name);
+  const counts = Object.fromEntries(missionGroups.map(([g]) => [g, 0]));
+  for (const s of sessions) counts[missionGroupOf(s)]++;
+  const total = Math.max(sessions.length, mission.items || 0, mission.strategy === "bestOf" ? mission.n || 0 : 0);
+  return {counts, total, notMade: total - sessions.length};
+}
+function renderMissionsIndex() {
+  const host = $("#missions-index");
+  host.hidden = app.selection.kind !== "missions";
+  if (host.hidden) return;
+  const missions = [...app.missions.values()].filter((m) => missionPhase(m) !== "Archived" || app.showArchived)
+    .sort((a, b) => (b.created || "").localeCompare(a.created || ""));
+  host.replaceChildren(missions.length ? el("ol", {class: "missions-list"}, ...missions.map((m) => {
+    const {counts, total} = missionProgress(m);
+    const phase = missionPhase(m);
+    return el("li", {"data-mission": m.name, tabindex: "0", onclick: () => select({kind: "mission", key: m.name}),
+                     onkeydown: (event) => { if (event.key === "Enter") select({kind: "mission", key: m.name}); }},
+      el("span", {class: `phase phase-${phase.toLowerCase().replace(/ /g, "-")}`}, phase),
+      el("span", {class: "missions-title"}, missionTitle(m.name)),
+      el("span", {class: "muted missions-meta"}, [strategyWords[m.strategy] || m.strategy, m.project].filter(Boolean).join(" · ")),
+      el("span", {class: "mission-progress small", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total),
+                  "aria-valuenow": String(counts.done)},
+         el("span", {class: "fill", style: `width: ${total ? (100 * counts.done / total).toFixed(1) : 0}%`})),
+      el("span", {class: "missions-counts"}, [`${counts.done} of ${total} done`,
+        ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`)].join(" · ")));
+  })) : el("p", {class: "muted"}, "No missions yet. New mission sets many sessions to work on one brief, an item each."));
+}
+
 const missionGroupOrder = ["waiting", "failed", "working", "queued", "done"];
 function missionGroupOf(s) { return missionGroups.find(([, , test]) => test(s))?.[0] || "working"; }
 
@@ -1465,17 +1531,20 @@ function missionPhaseLine(mission) {
 
 function renderRail() {
   renderMissionSummary();
+  renderMissionsIndex();
   const list = $("#session-list");
   const scroller = list.parentElement;
   const inbox = app.selection.kind === "inbox";
   const review = app.selection.kind === "review";
   $("#inbox").hidden = !inbox;
   $("#review").hidden = !review;
-  list.hidden = inbox || review;
+  const missions = app.selection.kind === "missions";
+  list.hidden = inbox || review || missions;
+  $("#select-all").hidden = inbox || review || missions;
   if (inbox) renderInbox();
   if (review) renderReview();
-  const order = inbox || review ? [] : railOrder();
-  $("#rail-empty").hidden = inbox || review || (app.loaded && order.length > 0);
+  const order = inbox || review || missions ? [] : railOrder();
+  $("#rail-empty").hidden = inbox || review || missions || (app.loaded && order.length > 0);
   $("#rail-empty").textContent = railEmptyText();
   const width = list.clientWidth;
   const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
@@ -2448,7 +2517,10 @@ async function main() {
       scheduleRail();
     }
   });
-  $("#view-toggle").addEventListener("click", () => showView(app.view === "wall" ? "panes" : "wall"));
+  $("#view-toggle").addEventListener("click", () => showView("panes"));
+  $("#show-overview").addEventListener("click", () => showView("wall"));
+  for (const button of document.querySelectorAll("[data-main]")) button.addEventListener("click", () => goMain(button.dataset.main));
+  followMenus();
   showView("wall");
   followEvents();
   const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);

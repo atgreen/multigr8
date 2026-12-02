@@ -33,13 +33,15 @@ check(await evaluate(`document.querySelectorAll("#inbox .card").length`) === 3, 
 check(await evaluate(`[...document.querySelectorAll("#inbox .card")].every((c) => c.getBoundingClientRect().right <= 390)`),
       "each card fits the width");
 check(await evaluate(`document.documentElement.scrollWidth <= 390`), "and nothing scrolls sideways");
-check(await evaluate(`getComputedStyle(document.querySelector(".quick-tabs")).display !== "none"`), "the Inbox / All tabs show");
-check((await evaluate(`document.querySelector('[data-quick="inbox"]').textContent`)) === "Inbox · 3", "the tab says how many need you");
+// The main navigation, on its own row (multigr8-dmy.4).
+check(await evaluate(`[...document.querySelectorAll("[data-main]")].every((b) => b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= 390)`),
+      "the main navigation shows, on screen");
+check((await evaluate(`$("#main-inbox-count").textContent`)) === "3", "Inbox says how many need you");
 
-await evaluate(`document.querySelector('[data-quick="all"]').click(); true`);
+await evaluate(`document.querySelector('[data-main="sessions"]').click(); true`);
 await sleep(300);
 check(await evaluate(`app.selection.kind === "view" && document.querySelectorAll("#session-list li").length > 0`),
-      "one tap on All shows the wall");
+      "one tap on Sessions shows the wall");
 check(await evaluate(`new Set([...document.querySelectorAll("#session-list li")].map((li) => li.style.left)).size === 1`),
       "in one column");
 

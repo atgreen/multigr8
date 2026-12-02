@@ -32,10 +32,11 @@ check(await state() === "working", "a session that just moved is working");
 const t0 = Date.now();
 check(await until(async () => (await evaluate(`app.sessions.get("${name}").state`)) === "stuck", 15, 200),
       `quiet past the threshold, it turns stuck on the page (${((Date.now() - t0) / 1000).toFixed(1)} s; threshold 5 s)`);
-const count = (key) => evaluate(`Number(document.querySelector('#navigator [data-nav="${key}"] .nav-count')?.textContent)`);
+const count = (key) => key === "inbox:" ? evaluate(`Number($("#main-inbox-count").textContent || 0)`)
+  : evaluate(`Number(document.querySelector('#navigator [data-nav="${key}"] .nav-count')?.textContent)`);
 check(await count("view:stuck") === 1, "the Stuck view counts it");
 check(await count("inbox:") >= 1, "and so does the Inbox");
-check((await evaluate(`document.querySelector('li[data-name="${name}"] .badge')?.textContent`)) === "Stuck", "its tile says Stuck");
+check((await evaluate(`document.querySelector('li[data-name="${name}"] .badge')?.textContent`)) === "Blocked", "its tile says its agent is Blocked");
 
 await hook(name, "screen", "running the suite... 40 passed");
 check(await until(async () => (await evaluate(`app.sessions.get("${name}").state`)) === "working", 5, 100),

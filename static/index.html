@@ -17,22 +17,32 @@
   <header class="bar">
     <button class="icon-button rail-toggle" id="rail-toggle" aria-label="Sessions" title="Sessions">☰</button>
     <h1>multigr8</h1>
+    <!-- Where to go, and how to look at it (multigr8-dmy.4). -->
+    <nav class="main-nav" aria-label="Main">
+      <button data-main="sessions" title="Every session">Sessions</button>
+      <button data-main="missions" title="Every mission, and how it is going">Missions</button>
+      <button data-main="inbox" title="What needs you">Inbox <span class="nav-badge" id="main-inbox-count"></span></button>
+      <button data-main="review" title="Finished work to look at">Review <span class="nav-badge" id="main-review-count"></span></button>
+    </nav>
+    <div class="view-switch" role="group" aria-label="Show">
+      <button id="show-overview" data-show="wall" aria-pressed="true" title="Every session at a glance">Overview</button>
+      <button id="view-toggle" data-show="panes" title="The sessions you have open, side by side">Workspace</button>
+    </div>
     <div class="usage" id="usage" title="The subscription's 5-hour and 7-day usage, as the agents report it" hidden></div>
     <div class="bar-actions">
-      <button id="view-toggle" title="Switch between the wall and the panes" hidden></button>
-      <div class="layout" role="group" aria-label="Panes">
-        <button data-layout="1" aria-pressed="true" title="One pane">1</button>
-        <button data-layout="2" title="Two panes">2</button>
-        <button data-layout="4" title="Four panes">4</button>
-      </div>
       <button id="palette-button" title="Go to or do anything (Ctrl+K)">⌘K</button>
-      <button id="notify-toggle" title="Browser notifications">🔔</button>
-      <button id="health" title="The GUI's own health: watches, sockets, memory, refused hooks">Health</button>
-      <button id="capacity" title="Nodes, what is free on them, and the sessions on each">Capacity</button>
       <button id="new-mission" title="Many sessions working one brief, an item each">New mission</button>
       <button id="new-session" class="primary" title="One agent on one task, in its own workspace">New session</button>
-      <button id="settings" class="icon-button" title="Settings: credentials, logins, passkeys" aria-label="Settings">⚙</button>
-      <form method="post" action="/logout" class="logout"><button type="submit" title="Log out">⎋</button></form>
+      <details class="menu" id="more-menu">
+        <summary class="icon-button" id="more" aria-label="More" title="Notifications, health, capacity, settings">⋯</summary>
+        <div class="menu-items" role="menu">
+          <button id="notify-toggle" role="menuitem" title="Browser notifications">🔔 Notifications</button>
+          <button id="health" role="menuitem" title="The GUI's own health: watches, sockets, memory, refused hooks">Health</button>
+          <button id="capacity" role="menuitem" title="Nodes, what is free on them, and the sessions on each">Capacity</button>
+          <button id="settings" role="menuitem" title="Settings: credentials, logins, passkeys" aria-label="Settings">Settings</button>
+          <form method="post" action="/logout" class="logout"><button type="submit" role="menuitem" title="Log out">Log out</button></form>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -53,12 +63,23 @@
         <div class="bulk" id="bulk" hidden></div>
       </div>
       <section class="mission-summary" id="mission-summary" aria-label="Mission" hidden></section>
+      <section class="missions-index" id="missions-index" aria-label="Missions" hidden></section>
       <div class="rail-empty" id="rail-empty">No sessions here.</div>
       <div class="inbox" id="inbox" hidden></div>
       <div class="inbox" id="review" hidden></div>
       <ul id="session-list"></ul>
     </section>
-    <section class="panes" id="panes" data-layout="1" hidden></section>
+    <section class="workspace" id="workspace" hidden>
+      <div class="workspace-bar">
+        <span class="workspace-head" id="workspace-head"></span>
+        <div class="layout" role="group" aria-label="Panes">
+          <button data-layout="1" aria-pressed="true" title="One pane">1</button>
+          <button data-layout="2" title="Two panes side by side">2</button>
+          <button data-layout="4" title="Four panes">4</button>
+        </div>
+      </div>
+      <section class="panes" id="panes" data-layout="1"></section>
+    </section>
   </main>
 
   <template id="pane-template">
@@ -68,12 +89,17 @@
         <span class="pane-title"></span>
         <span class="pane-meta"></span>
         <span class="pane-actions">
-          <button data-action="review" title="Review the changes">Review</button>
+          <button data-action="review" class="primary-quiet" title="Review the changes">Review</button>
           <button data-action="timeline" title="What happened, in order">Timeline</button>
           <button data-action="network" title="Network history">Network</button>
-          <button data-action="stop" title="Stop: delete the Pod, keep the workspace">Stop</button>
-          <button data-action="start" title="Start again on the same workspace">Start</button>
-          <button data-action="delete" class="danger" title="Delete the session and its workspace">Delete</button>
+          <details class="menu pane-menu">
+            <summary class="icon-button" aria-label="Session" title="Stop, start or delete this session">⋯</summary>
+            <div class="menu-items" role="menu">
+              <button data-action="stop" role="menuitem" title="Stop: delete the Pod, keep the workspace">Stop (keep the workspace)</button>
+              <button data-action="start" role="menuitem" title="Start again on the same workspace">Start</button>
+              <button data-action="delete" role="menuitem" class="danger" title="Delete the session and its workspace">Delete…</button>
+            </div>
+          </details>
           <button data-action="close" class="icon-button" title="Close this pane">✕</button>
         </span>
       </header>
