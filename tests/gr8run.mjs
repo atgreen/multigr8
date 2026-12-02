@@ -56,7 +56,7 @@ const pod = await get(api(`pods/${name}`));
 const agent = pod.spec.containers.find((c) => c.name === "agent");
 const env = Object.fromEntries(agent.env.map((e) => [e.name, e.value]));
 const published = Object.fromEntries(run.status.credentials.map((c) => [c.env, c.standIn]));
-check(env.CLAUDE_CODE_OAUTH_TOKEN === published.CLAUDE_CODE_OAUTH_TOKEN && env.CLAUDE_CODE_OAUTH_TOKEN.startsWith("sk-ant-oat01-gr8_"),
+check(env.CLAUDE_CODE_OAUTH_TOKEN === published.CLAUDE_CODE_OAUTH_TOKEN && env.CLAUDE_CODE_OAUTH_TOKEN.startsWith("gr8_"),
       "the Pod holds the Claude stand-in gr8s published");
 check(env.GIT_TOKEN === published.GIT_TOKEN && env.GH_TOKEN === env.GIT_TOKEN, "and git's, for gh too");
 check(!JSON.stringify(pod).includes("REAL"), "and no real token");

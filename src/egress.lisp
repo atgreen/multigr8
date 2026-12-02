@@ -32,7 +32,7 @@
 (defparameter *credential-kinds*
   (list (make-credential-kind :key "claude-oauth-token" :env "CLAUDE_CODE_OAUTH_TOKEN"
                               :hosts '("api.anthropic.com") :header "authorization"
-                              :template "Bearer {{ .Token }}" :prefix "sk-ant-oat01-"
+                              :template "Bearer {{ .Token }}" :prefix ""
                               :agents '("claude")))
   "Model-provider credentials: subscriptions only, never an API key (multigr8-qkz).
 A git token is keyed git-HOST; see GIT-CREDENTIAL.")

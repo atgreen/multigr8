@@ -282,6 +282,15 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         for (const key of Object.keys(sent.spec || {})) if (!missionSchema.fields.has(key)) delete sent.spec[key];
         body = JSON.stringify(sent);
       }
+      if (resource === "gr8runs" && ["POST", "PATCH"].includes(request.method)) {
+        // As gr8s's Gr8Run validation has it (src/resources/gr8run-validation.lisp).
+        const credentials = JSON.parse(body || "{}").spec?.policy?.credentials || [];
+        const bad = credentials.findIndex((c) => c.prefix !== undefined && !/^[A-Za-z0-9_]{0,16}$/.test(c.prefix));
+        if (bad >= 0) {
+          return send(response, 422, {kind: "Status", code: 422, reason: "Invalid",
+            message: `Gr8Run spec.policy.credentials[${bad}].prefix must be up to 16 letters, digits or _`});
+        }
+      }
       if (request.method === "PATCH") {
         count(`patch ${resource}`);
         const patch = JSON.parse(body || "{}");
