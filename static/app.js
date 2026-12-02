@@ -1245,7 +1245,76 @@ function railRowContent(session) {
   return children;
 }
 
+// A mission's own summary (multigr8-35l): its brief and strategy, how far it has
+// got, item by item, and what is blocked, above its sessions.
+const strategyWords = {
+  parallel: "One session per item", backlog: "Items a few at a time, retried once on failure",
+  bestOf: "Best of N on the brief: keep one take", pipeline: "A plan first, then one session per step",
+  solo: "One session",
+};
+const missionGroups = [
+  ["done", "done", (s) => s.state === "finished" || s.state === "stopped"],
+  ["waiting", "waiting on you", (s) => s.state === "needs-you" || s.state === "stuck"],
+  ["failed", "failed", (s) => s.state === "failed"],
+  ["working", "working", (s) => ["starting", "working", "idle"].includes(s.state)],
+  ["queued", "queued", (s) => s.state === "queued"],
+];
+const missionView = {key: null};
+
+function renderMissionSummary() {
+  const host = $("#mission-summary");
+  const mission = app.selection.kind === "mission" ? app.missions.get(app.selection.key) : null;
+  host.hidden = !mission;
+  if (!mission) { missionView.key = null; return; }
+  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission.name);
+  const key = JSON.stringify([mission, sessions.map((s) => [s.name, s.state, s.since, s.detail, s.title])]);
+  if (missionView.key === key) return;
+  missionView.key = key;
+  const groupOf = (s) => missionGroups.find(([, , test]) => test(s))?.[0] || "working";
+  const counts = Object.fromEntries(missionGroups.map(([g]) => [g, 0]));
+  for (const s of sessions) counts[groupOf(s)]++;
+  const total = Math.max(sessions.length, mission.items || 0, mission.strategy === "bestOf" ? mission.n || 0 : 0);
+  const notMade = total - sessions.length;
+  const [first, ...rest] = (mission.brief || "").split("\n");
+  const order = ["waiting", "failed", "working", "queued", "done"];
+  const rows = [...sessions].sort((a, b) => order.indexOf(groupOf(a)) - order.indexOf(groupOf(b)) ||
+                                            (a.title || "").localeCompare(b.title || "", undefined, {numeric: true}));
+  const blocked = counts.waiting + counts.failed;
+  host.replaceChildren(
+    el("h3", {class: "mission-brief"}, first || mission.name),
+    ...(rest.join("\n").trim() ? [el("details", {}, el("summary", {}, "The whole brief"), el("pre", {class: "plain"}, mission.brief))] : []),
+    el("p", {class: "muted mission-meta"}, [strategyWords[mission.strategy] || mission.strategy, mission.agent,
+      mission.project, mission.maxRunning ? `at most ${mission.maxRunning} at once` : null,
+      mission.spend?.usd ? `${dollars(mission.spend.usd)} so far` : null,
+      mission.usageCeiling ? `stops at ${mission.usageCeiling}% of the subscription's usage` : null]
+      .filter(Boolean).join(" · ")),
+    el("div", {class: "mission-progress", role: "img",
+               "aria-label": `${counts.done} of ${total} done`},
+       ...missionGroups.filter(([g]) => counts[g]).map(([g]) =>
+         el("span", {class: `segment ${g}`, style: `flex: ${counts[g]}`})),
+       ...(notMade > 0 ? [el("span", {class: "segment unmade", style: `flex: ${notMade}`})] : [])),
+    el("p", {class: "mission-counts"}, [`${counts.done} of ${total} done`,
+      ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`),
+      ...(notMade > 0 ? [`${notMade} not started`] : [])].join(" · ")),
+    ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: listed first`)] : []),
+    // A big mission keeps its sessions in view: its blocked items, and every item a
+    // click away.
+    ...(rows.length <= MISSION_LIST_MAX ? [itemList(rows)] : [
+      ...(blocked ? [itemList(rows.slice(0, Math.min(blocked, MISSION_LIST_MAX)))] : []),
+      ...(blocked > MISSION_LIST_MAX ? [el("p", {class: "muted"}, `…and ${blocked - MISSION_LIST_MAX} more blocked`)] : []),
+      el("details", {class: "mission-all"}, el("summary", {}, `Every item (${rows.length})`), itemList(rows))]));
+  function itemList(sessions) {
+    return el("ol", {class: "mission-items"}, ...sessions.map((s) => el("li", {"data-item": s.name, class: `item ${groupOf(s)}`,
+                                                                       onclick: () => openInPane(s.name)},
+      el("span", {class: `badge ${s.state}`}, stateLabels[s.state] || s.state),
+      el("span", {class: "item-title"}, titleOf(s)),
+      el("span", {class: "muted item-note"}, attentionNote(s) || s.doing || s.lastLine || ""))));
+  }
+}
+const MISSION_LIST_MAX = 8;
+
 function renderRail() {
+  renderMissionSummary();
   const list = $("#session-list");
   const scroller = list.parentElement;
   const inbox = app.selection.kind === "inbox";

@@ -343,3 +343,21 @@ details.advanced { margin: 4px 0 8px; border: 1px solid var(--line); border-radi
 details.advanced > summary { cursor: pointer; font-weight: 600; }
 details.advanced[open] > summary { margin-bottom: 8px; }
 .advanced-summary { font-weight: 400; color: var(--muted); }
+
+/* A mission's summary above its sessions (multigr8-35l). */
+.mission-summary { padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.mission-brief { margin: 0 0 4px; font-size: 16px; }
+.mission-meta { margin: 2px 0 8px; }
+.mission-progress { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.mission-progress .segment.done { background: var(--finished); }
+.mission-progress .segment.working { background: var(--working); }
+.mission-progress .segment.waiting { background: var(--needs); }
+.mission-progress .segment.failed { background: var(--failed); }
+.mission-progress .segment.queued, .mission-progress .segment.unmade { background: var(--muted); opacity: .4; }
+.mission-counts { margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+.mission-blocked { margin: 2px 0; color: var(--needs); }
+.mission-items { list-style: none; margin: 6px 0 0; padding: 0; }
+.mission-all .mission-items { max-height: 40vh; overflow: auto; }
+.mission-items li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
+.mission-items li:hover .item-title { text-decoration: underline; }
+.mission-items .item-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }

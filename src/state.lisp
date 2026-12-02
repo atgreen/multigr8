@@ -959,7 +959,7 @@ what it spent since its last report to today's (multigr8-666.5)."
 
 (defun publish-clock-changes ()
   "Tell browsers of states the clock changed, not an event: a session without hooks
-that has been quiet too long now needs you (multigr8-20k.7)."
+that has been quiet too long is now idle, or needs you (multigr8-20k.7)."
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((published (session-published record)))
       (when (and published (session-claim record)
