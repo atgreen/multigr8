@@ -50,12 +50,6 @@ button.danger { color: var(--danger); }
   padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: 10px;
 }
 .bar h1 { font-size: 17px; margin: 0; letter-spacing: -.01em; }
-.usage { display: flex; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap;
-  min-width: 0; overflow: hidden; }
-.usage .window b { color: var(--text); font-weight: 600; }
-.usage .window.high b { color: var(--needs); }
-.usage .window.full b { color: var(--failed); }
-@media (max-width: 640px) { .usage .reset, .usage [data-window="sevenDay"] { display: none; } }
 .bar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .layout { display: inline-flex; }
 .layout button { border-radius: 0; margin-left: -1px; min-width: 32px; }
@@ -183,7 +177,25 @@ button.danger { color: var(--danger); }
 .peek[hidden] { display: none; }
 .peek pre { margin: 0; font: 11px/1.35 ui-monospace, monospace; white-space: pre; }
 .session-note.doing { color: var(--text); font-family: var(--mono); font-size: 12px; }
-.connection { margin-top: auto; padding: 8px 16px; font-size: 12px; color: var(--muted); }
+/* The sidebar's foot: the live light, and each agent's usage beside it (multigr8-dmy.15). */
+.rail-foot { margin-top: auto; padding: 8px 16px 10px; display: flex; flex-direction: column; gap: 6px;
+             font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.connection { white-space: nowrap; }
+/* One row per agent, a column per window, so each window lines up across agents. */
+.usage { display: grid; grid-template-columns: auto auto auto; justify-content: start; gap: 4px 14px;
+         font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-agent { display: contents; }
+.usage-name { grid-column: 1; color: var(--text); font-weight: 600; }
+.usage .window { display: inline-flex; align-items: center; gap: 5px; }
+.usage .window[data-window="fiveHour"] { grid-column: 2; }
+.usage .window[data-window="sevenDay"] { grid-column: 3; }
+.usage .window b { color: var(--text); font-weight: 600; min-width: 2.4em; }
+.usage .meter { width: 28px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.usage .meter-fill { display: block; height: 100%; background: var(--accent); }
+.usage .window.high b { color: var(--needs); }
+.usage .window.high .meter-fill { background: var(--needs); }
+.usage .window.full b { color: var(--failed); }
+.usage .window.full .meter-fill { background: var(--failed); }
 .connection.live::before { content: "● "; color: var(--finished); }
 
 .badge {

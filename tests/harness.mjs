@@ -32,8 +32,8 @@ export async function until(test, seconds, every = 250) {
     with its hook port given to sessions as an install does. Resolves once the GUI
     lists every session. stop() ends both and removes their files. */
 export async function startGuiOnFake({sessions, running = sessions, missions = 0, nodes = null, repos = 17, password = null, env = {},
-                                      missionsInstalled = true}) {
-  const fake = await startFakeKube({sessions, running, missions, nodes, repos, missionsInstalled});
+                                      missionsInstalled = true, codex = []}) {
+  const fake = await startFakeKube({sessions, running, missions, nodes, repos, missionsInstalled, codex});
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "multigr8-test-"));
   const kubeconfig = path.join(work, "kubeconfig");
   fs.writeFileSync(kubeconfig, JSON.stringify({

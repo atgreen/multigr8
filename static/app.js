@@ -1246,8 +1246,9 @@ function scheduleRail() {
   rail.frame ||= requestAnimationFrame(() => { rail.frame = 0; renderRail(); });
 }
 
-// The subscription's usage (multigr8-6lz.1): the account's 5-hour and 7-day
-// windows, as its sessions report them; amber from 80%, red from 90%.
+// The subscription's usage (multigr8-6lz.1, multigr8-dmy.15): each agent's account's
+// 5-hour and 7-day windows, as its sessions report them, at the sidebar's foot;
+// amber from 80%, red from 90%.
 app.usage = {};
 const usageTone = (percent) => (percent >= 90 ? "full" : percent >= 80 ? "high" : "");
 function resetWords(iso) {
@@ -1258,22 +1259,23 @@ function resetWords(iso) {
 function renderUsage() {
   const box = $("#usage");
   const now = Date.now();
-  const windows = [["fiveHour", "5h"], ["sevenDay", "7d"]]
-    .filter(([key]) => app.usage[key] && Date.parse(app.usage[key].resetsAt) > now);
-  box.hidden = windows.length === 0;
-  box.replaceChildren(...windows.map(([key, label]) => {
-    const {percent, resetsAt} = app.usage[key];
-    const span = document.createElement("span");
-    span.className = `window ${usageTone(percent)}`.trim();
-    span.dataset.window = key;
-    const figure = document.createElement("b");
-    figure.textContent = `${percent}%`;
-    const reset = document.createElement("span");
-    reset.className = "reset";
-    reset.textContent = ` · resets ${resetWords(resetsAt)}`;
-    span.append(`${label} `, figure, reset);
-    return span;
-  }));
+  const lines = Object.entries(app.usage).map(([agent, windows]) => {
+    const live = [["fiveHour", "5h", "5-hour"], ["sevenDay", "7d", "7-day"]]
+      .filter(([key]) => windows?.[key] && Date.parse(windows[key].resetsAt) > now);
+    if (live.length === 0) return null;
+    return el("div", {class: "usage-agent", "data-agent": agent},
+      el("span", {class: "usage-name"}, agentNames[agent] || agent),
+      ...live.map(([key, label, words]) => {
+        const {percent, resetsAt} = windows[key];
+        return el("span", {class: `window ${usageTone(percent)}`.trim(), "data-window": key,
+                           title: `${agentNames[agent] || agent}: ${percent}% of the ${words} window used; resets ${resetWords(resetsAt)}`},
+          `${label} `,
+          el("span", {class: "meter", "aria-hidden": "true"}, el("span", {class: "meter-fill", style: `width: ${Math.min(100, percent)}%`})),
+          el("b", {}, `${percent}%`));
+      }));
+  }).filter(Boolean);
+  box.hidden = lines.length === 0;
+  box.replaceChildren(...lines);
 }
 setInterval(renderUsage, 60000);
 

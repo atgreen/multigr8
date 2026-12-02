@@ -28,7 +28,6 @@
       <button id="show-overview" data-show="wall" aria-pressed="true" title="Every session at a glance">Overview</button>
       <button id="view-toggle" data-show="panes" title="The sessions you have open, side by side">Workspace</button>
     </div>
-    <div class="usage" id="usage" title="The subscription's 5-hour and 7-day usage, as the agents report it" hidden></div>
     <div class="bar-actions">
       <button id="palette-button" title="Go to or do anything (Ctrl+K)">⌘K</button>
       <button id="new-mission" title="Many sessions working one brief, an item each">New mission</button>
@@ -49,7 +48,10 @@
   <main class="app">
     <nav class="rail" id="rail" aria-label="Sessions">
       <div class="navigator" id="navigator" role="tree" aria-label="Navigator"></div>
-      <div class="connection" id="connection">connecting…</div>
+      <div class="rail-foot">
+        <div class="connection" id="connection">connecting…</div>
+        <div class="usage" id="usage" title="Each agent's subscription: how much of its 5-hour and 7-day windows is used, as its sessions report it" hidden></div>
+      </div>
     </nav>
     <section class="wall" id="wall" aria-label="Sessions">
       <div class="wall-head">

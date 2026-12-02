@@ -334,8 +334,8 @@
          (now (+ epoch 1800000000 -3600))
          (reset 1800000000))
     (is (multigr8::record-usage (usage-report 40 reset 10 (+ reset 86400)) now))
-    (is (equal 40 (multigr8::jget (multigr8::usage-json now) "fiveHour" "percent")))
-    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "sevenDay" "percent")))
+    (is (equal 40 (multigr8::jget (multigr8::usage-json now) "claude" "fiveHour" "percent")))
+    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "claude" "sevenDay" "percent")))
     ;; The same reading from another session changes nothing.
     (is (not (multigr8::record-usage (usage-report 40.2 reset) now)))
     ;; An idle session's older snapshot, lower in the same window, is stale.
@@ -343,16 +343,65 @@
     ;; One from a window that ended long ago, too.
     (is (not (multigr8::record-usage (usage-report 90 (- reset 18000)) now)))
     (is (multigr8::record-usage (usage-report 55 (+ reset 30)) now))
-    (is (equal 55 (multigr8::jget (multigr8::usage-json now) "fiveHour" "percent")))
+    (is (equal 55 (multigr8::jget (multigr8::usage-json now) "claude" "fiveHour" "percent")))
     ;; A report leaving out a window keeps the last one.
-    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "sevenDay" "percent")))
+    (is (equal 10 (multigr8::jget (multigr8::usage-json now) "claude" "sevenDay" "percent")))
     ;; Past its reset a window is gone, and the next one starts low.
     (let ((later (+ epoch reset 60)))
-      (is (null (multigr8::jget (multigr8::usage-json later) "fiveHour")))
+      (is (null (multigr8::jget (multigr8::usage-json later) "claude" "fiveHour")))
       (is (multigr8::record-usage (usage-report 3 (+ reset 18000)) later))
-      (is (equal 3 (multigr8::jget (multigr8::usage-json later) "fiveHour" "percent")))
+      (is (equal 3 (multigr8::jget (multigr8::usage-json later) "claude" "fiveHour" "percent")))
       (is (equal (multigr8::iso-time (+ epoch reset 18000))
-                 (multigr8::jget (multigr8::usage-json later) "fiveHour" "resetsAt"))))))
+                 (multigr8::jget (multigr8::usage-json later) "claude" "fiveHour" "resetsAt"))))))
+
+;; Codex's usage (multigr8-dmy.15): the rate limits of its rollout's token_count
+;; event, each window named by its length; kept apart from Claude's.
+(defun codex-usage-event (&rest windows)
+  (multigr8::to-json
+   (multigr8::obj "type" "event_msg"
+                  "payload" (multigr8::obj "type" "token_count"
+                                           "rate_limits" (multigr8::obj "limit_id" "codex"
+                                                                        "primary" (or (first windows) :null)
+                                                                        "secondary" (or (second windows) :null))))))
+
+(test codex-usage-reports
+  (let* ((epoch (encode-universal-time 0 0 0 1 1 1970 0))
+         (now (+ epoch 1800000000 -3600)))
+    (is (equal (list (list "sevenDay" 14 (+ epoch 1800000000)))
+               (multigr8::parse-usage-report
+                (codex-usage-event (multigr8::obj "used_percent" 14.0 "window_minutes" 10080 "resets_at" 1800000000))
+                "codex" now)))
+    ;; Both windows, the five-hour one by its length; an older Codex gives seconds to go.
+    (is (equal (list (list "fiveHour" 61 (+ now 600)) (list "sevenDay" 20 (+ epoch 1800000000)))
+               (multigr8::parse-usage-report
+                (codex-usage-event (multigr8::obj "used_percent" 61 "window_minutes" 300 "resets_in_seconds" 600)
+                                   (multigr8::obj "used_percent" 20 "window_minutes" 10080 "resets_at" 1800000000))
+                "codex" now)))
+    ;; A window of another length isn't one the GUI shows.
+    (is (null (multigr8::parse-usage-report
+               (codex-usage-event (multigr8::obj "used_percent" 5 "window_minutes" 60 "resets_at" 1800000000))
+               "codex" now)))
+    (is (null (multigr8::parse-usage-report "{\"type\":\"event_msg\"}" "codex" now)))
+    (is (null (multigr8::parse-usage-report "not json" "codex" now)))))
+
+(test usage-is-each-agents-own
+  (let* ((multigr8::*usage* (make-hash-table :test 'equal))
+         (epoch (encode-universal-time 0 0 0 1 1 1970 0))
+         (reset 1800000000)
+         (now (+ epoch reset -3600)))
+    (is (multigr8::record-usage (usage-report 40 reset) now "claude"))
+    (is (multigr8::record-usage
+         (codex-usage-event (multigr8::obj "used_percent" 14 "window_minutes" 10080 "resets_at" (+ reset 86400)))
+         now "codex"))
+    (let ((json (multigr8::usage-json now)))
+      (is (equal 40 (multigr8::jget json "claude" "fiveHour" "percent")))
+      (is (equal 14 (multigr8::jget json "codex" "sevenDay" "percent")))
+      (is (null (multigr8::jget json "codex" "fiveHour")) "Codex has no five-hour reading")
+      (is (null (multigr8::jget json "bash")) "an agent that reported nothing isn't listed"))
+    ;; Codex's reading doesn't hold Claude's queue, nor the reverse.
+    (multigr8::record-usage
+     (codex-usage-event (multigr8::obj "used_percent" 99 "window_minutes" 300 "resets_at" reset)) now "codex")
+    (is (null (multigr8::usage-hold 90 now)) "Codex at 99% holds no Claude session")))
 
 ;; The Mission CRD declares every field the GUI writes (multigr8-rst): a real API
 ;; server drops or refuses the rest, as the fake one doesn't.

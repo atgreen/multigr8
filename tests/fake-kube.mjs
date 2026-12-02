@@ -28,7 +28,7 @@ export const missionSpecFields = missionSchema.fields;
 const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17,
-                               missionsInstalled = true} = {}) {
+                               missionsInstalled = true, codex = []} = {}) {
   let version = 1;
   // Whether the Mission resource is installed: a test can install it later.
   let missionsRoute = missionsInstalled;
@@ -49,8 +49,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   });
 
   // Every tenth session runs bash, an agent without hooks, as the GUI's
-  // silence fallback is for.
-  const agentOf = (i) => (i % 10 === 9 ? "bash" : "claude");
+  // silence fallback is for; those a test names in CODEX run Codex.
+  const agentOf = (i) => (codex.includes(i) ? "codex" : i % 10 === 9 ? "bash" : "claude");
 
   function claim(name, i, desired) {
     const agent = agentOf(i);

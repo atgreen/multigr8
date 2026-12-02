@@ -5,7 +5,8 @@
 # an error (multigr8-session); doing, before a tool call (PreToolUse); screen, the
 # screen as text on stdin (multigr8-session); or activity: the terminal had
 # output, for an agent without hooks (multigr8-session); or spend, Claude Code's
-# status line input, with its cost (multigr8-statusline). An agent's hook may pipe its event
+# status line input, with its cost (multigr8-statusline); or usage, Codex's last
+# token_count event, sent with its finished turn. An agent's hook may pipe its event
 # (JSON) on stdin; it goes to the GUI as the body, for the notification's text.
 # Codex's notify passes its event as an argument instead, after STATE. The token
 # is this session's own, so a session can report only for itself.
@@ -67,4 +68,14 @@ case $state in
   doing|activity|screen|spend) post & ;;
   *) post ;;
 esac
+# Codex's notify (a finished turn, its event an argument): its account's usage too,
+# the rate limits of the newest rollout's last token_count event (multigr8-dmy.15).
+if [ "$state" = finished ] && [ -n "${2:-}" ]; then
+  rollout=$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | tail -1)
+  if [ -n "$rollout" ]; then
+    body=$(grep '"token_count"' "$rollout" | tail -1 | head -c 16384)
+    state=usage
+    [ -n "$body" ] && post
+  fi
+fi
 exit 0
