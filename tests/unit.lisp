@@ -1320,7 +1320,14 @@
     (is (string= "failed" exit)))
   (is (string= "finished" (nth-value 1 (multigr8::parse-tmux-report "1764550000 0"))))
   (is (null (nth-value 1 (multigr8::parse-tmux-report "1764550000 "))))
-  (is (null (multigr8::parse-tmux-report ""))))
+  (is (null (multigr8::parse-tmux-report "")))
+  ;; What the exit says, and out of memory only on the cgroup's evidence (multigr8-jlb).
+  (is (string= "Agent exited · 137" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 0"))))
+  (is (search "out of memory" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 1"))))
+  (is (string= "Agent exited · 137" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 "))))
+  (is (string= "Agent exited · 137" (multigr8::hook-detail "failed" "{\"exit\":137,\"oomKill\":false}")))
+  (is (search "out of memory" (multigr8::hook-detail "failed" "{\"exit\":137,\"oomKill\":true}")))
+  (is (string= "finished its turn" (multigr8::hook-detail "finished" ""))))
 
 (test activity-reports
   ;; A session's own report of output, for agents without hooks (multigr8-20k.3):

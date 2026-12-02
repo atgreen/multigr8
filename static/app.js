@@ -1176,7 +1176,8 @@ function attentionNote(s) {
   if (s.approvals?.length) return `Wants to reach ${s.approvals.map((a) => a.host).join(", ")} · ${how}`;
   if (s.state === "needs-you") return `${s.detail || "Waiting for your answer"} · ${how}`;
   if (s.state === "stuck") return `No change ${how}${s.lastLine ? ` · last: ${s.lastLine}` : ""}`;
-  if (s.state === "failed") return `${s.detail || "Failed"} · ${how}`;
+  // An exited agent leaves its Pod up: the workspace and its shell are still there (multigr8-jlb).
+  if (s.state === "failed") return `${s.detail || "Failed"} · ${how}${s.phase === "Running" ? " · workspace open" : ""}`;
   if (s.state === "idle") return `Quiet ${how}: at its prompt, or running something silent`;
   return null;
 }

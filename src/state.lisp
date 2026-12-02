@@ -567,10 +567,19 @@ non-empty line, telling browsers when that line changed, at most once a second."
         (setf (session-doing-published record) (get-universal-time))
         (changed record)))))
 
+(defun exit-detail (status oom)
+  "What an agent's exit with STATUS says; OOM only when the container's cgroup
+counted an out-of-memory kill while it ran, since 137 alone is any SIGKILL
+(multigr8-jlb)."
+  (format nil "Agent exited · ~D~:[~; · out of memory: the kernel killed it at the container's limit~]"
+          status oom))
+
 (defun hook-detail (state body)
   "A line for the notification, from an agent hook's event JSON."
   (let ((event (ignore-errors (parse-json body))))
-    (or (and (hash-table-p event)
+    (or (and (hash-table-p event) (integerp (jget event "exit"))
+             (exit-detail (jget event "exit") (eq (jget event "oomKill") t)))
+        (and (hash-table-p event)
              (or (jget event "message")
                  (jget event "last-assistant-message")
                  (jget event "last_assistant_message")))
@@ -733,21 +742,24 @@ descriptor was reused, reading another connection's bytes."
 ;;; The housekeeping loop
 
 (defun parse-tmux-report (text)
-  "From tmux's \"#{window_activity} #{@multigr8-exit}\": when the window last had
-output (universal time), and finished or failed once the agent has exited, by
-the exit status multigr8-session set. NIL for what isn't there."
+  "From tmux's \"#{window_activity} #{@multigr8-exit} #{@multigr8-oom}\": when the
+window last had output (universal time); finished or failed once the agent has
+exited, by the exit status multigr8-exited set; and what that exit says. NIL for
+what isn't there."
   (let* ((fields (uiop:split-string (string-trim '(#\Space #\Newline) (or text "")) :separator " "))
          (seconds (ignore-errors (parse-integer (first fields))))
-         (status (ignore-errors (parse-integer (second fields)))))
+         (status (ignore-errors (parse-integer (second fields))))
+         (oom (equal (third fields) "1")))
     (values (and seconds (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))
-            (and status (if (zerop status) "finished" "failed")))))
+            (and status (if (zerop status) "finished" "failed"))
+            (and status (exit-detail status oom)))))
 
 (defun tmux-report (name)
   "Ask session NAME's tmux what PARSE-TMUX-REPORT reads."
   (parse-tmux-report
    (ignore-errors
     (exec-run (sessions-namespace) name "agent"
-              (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit}"))))))
+              (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit} #{@multigr8-oom}"))))))
 
 (defun run-queue ()
   "Start the queued sessions there is room for, on the nodes as they are now."
@@ -786,14 +798,16 @@ the exit status multigr8-session set. NIL for what isn't there."
                          (exec-run (sessions-namespace) name "agent"
                                    (append (session-tmux) '("capture-pane" "-p" "-t" "main"))))))
             (when screen (record-screen name screen)))
-          (multiple-value-bind (activity exit) (tmux-report name)
+          (multiple-value-bind (activity exit detail) (tmux-report name)
+            (when (and exit (not (equal exit (session-hook-state record))))
+              (timeline-add record "hook" (format nil "~A: ~A" exit detail)))
             (when (or (and activity (not (agent-has-hooks-p (annotation claim (note "agent")))))
                       (and exit (not (equal exit (session-hook-state record)))))
               (updating (r name)
                 (when activity (setf (session-activity r) activity))
                 (when exit
                   (setf (session-hook-state r) exit
-                        (session-hook-detail r) "the agent exited"))))))
+                        (session-hook-detail r) detail))))))
         (let ((cutoff (- (get-universal-time) +approval-seconds+)))
           (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))
             (updating (r name)

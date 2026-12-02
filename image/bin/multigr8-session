@@ -6,7 +6,7 @@
 # outlives every terminal that views it. When the agent exits, its window
 # drops to a shell, so its last screen stays readable; the session ends when
 # that shell does. The agent's exit status is posted (finished or failed) and
-# kept as tmux option @multigr8-exit for a GUI the session can't reach.
+# kept as tmux options for a GUI the session can't reach (multigr8-exited).
 #
 # Environment (all optional):
 #   MULTIGR8_PROMPT   first prompt, given to the agent on its first start only
@@ -127,10 +127,11 @@ if [ -d "$state/toolkit" ] && ! command -v "$agent" >/dev/null 2>&1; then
 fi
 
 cd "$workdir"
+# The cgroup's out-of-memory kills so far: one more after the agent exits is
+# the evidence that it was killed for memory (multigr8-exited).
+oom_before=$(sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events 2>/dev/null || true)
 tmux -S "$socket" -f /dev/null new-session -d -s main -x 200 -y 50 \
-  "$command; status=\$?; tmux set-option -g @multigr8-exit \$status; \
-   if [ \$status = 0 ]; then multigr8-hook finished; else multigr8-hook failed; fi </dev/null; \
-   echo; echo \"multigr8: $agent exited (\$status). This shell ends the session.\"; exec bash -l"
+  "$command; multigr8-exited $agent \$? '$oom_before' </dev/null; exec bash -l"
 tmux -S "$socket" set-option -g history-limit 50000 >/dev/null
 tmux -S "$socket" set-option -g mouse on >/dev/null
 chmod 600 "$socket"

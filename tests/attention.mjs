@@ -26,6 +26,10 @@ check((await note({state: "needs-you", approvals: [{host: "ghcr.io"}], since: ag
 check((await note({state: "stuck", lastLine: "npm test", since: ago(12)})) === "No change for 12 min · last: npm test",
       "stuck says since when and the last line");
 check((await note({state: "idle", since: ago(2)})).startsWith("Quiet for 2 min"), "a quiet shell is quiet, not waiting");
+check(await note({state: "failed", detail: "Agent exited · 137", phase: "Running", since: ago(4)}) ===
+      "Agent exited · 137 · for 4 min · workspace open", "an exited agent says its code, and that its workspace is open");
+check(await note({state: "failed", detail: "Agent exited · 137", phase: "Failed", since: ago(4)}) ===
+      "Agent exited · 137 · for 4 min", "with its Pod gone, no workspace is claimed");
 check(await note({state: "working", since: ago(2)}) === null, "a working row has no attention note");
 check(await evaluate(`stateLabels.idle`) === "Idle", "Idle has its label");
 check(await evaluate(`needsYou({state: "idle"})`) === false, "an idle shell stays out of the inbox");
