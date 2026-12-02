@@ -628,9 +628,10 @@ line, a turn's spinner or tally (multigr8-dmy.2)."
           (and (> (length line) 1) (find (char line 0) "✻✶✳✢✽·") (char= (char line 1) #\Space))))))
 
 (defun meaningful-screen-line (screen)
-  "The last line of SCREEN that says something: not empty and not SCREEN-CHROME-P."
+  "The last line of SCREEN that says something: not empty and not SCREEN-CHROME-P. A
+no-break space, as Claude Code puts after its prompt, counts as a space."
   (find-if (lambda (line)
-             (let ((trimmed (string-trim '(#\Space #\Tab) line)))
+             (let ((trimmed (string-trim '(#\Space #\Tab) (substitute #\Space (code-char 160) line))))
                (and (plusp (length trimmed)) (not (screen-chrome-p trimmed)))))
            (reverse (split-lines screen))))
 

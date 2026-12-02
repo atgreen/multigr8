@@ -26,7 +26,10 @@ await sleep(500);
 // Inbox and Review are counted in the main navigation (multigr8-dmy.4).
 const shown = async () => evaluate(`({...Object.fromEntries([...document.querySelectorAll("#navigator .nav-entry:not([data-add-view])")]
   .map((e) => [e.dataset.nav, Number(e.querySelector(".nav-count").textContent)])),
-  "inbox:": Number($("#main-inbox-count").textContent || 0), "review:": Number($("#main-review-count").textContent || 0)})`);
+  "inbox:": Number($("#main-inbox-count").textContent || 0), "review:": Number($("#main-review-count").textContent || 0),
+  // The built-in views are the Overview's filter bar (multigr8-dmy.5).
+  ...Object.fromEntries([...document.querySelectorAll("#filter-bar [data-filter]")]
+    .map((b) => ["view:" + b.dataset.filter, Number(b.querySelector(".filter-count").textContent)]))})`);
 const sessions = await (await fetch(`${it.base}/api/sessions`)).json();
 const expected = {"inbox:": 0, "review:": 0, "view:all": sessions.length};
 for (const s of sessions) {

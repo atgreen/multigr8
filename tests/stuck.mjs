@@ -33,6 +33,7 @@ const t0 = Date.now();
 check(await until(async () => (await evaluate(`app.sessions.get("${name}").state`)) === "stuck", 15, 200),
       `quiet past the threshold, it turns stuck on the page (${((Date.now() - t0) / 1000).toFixed(1)} s; threshold 5 s)`);
 const count = (key) => key === "inbox:" ? evaluate(`Number($("#main-inbox-count").textContent || 0)`)
+  : key.startsWith("view:") ? evaluate(`(renderFilterBar(), Number(document.querySelector('#filter-bar [data-filter="${key.slice(5)}"] .filter-count')?.textContent))`)
   : evaluate(`Number(document.querySelector('#navigator [data-nav="${key}"] .nav-count')?.textContent)`);
 check(await count("view:stuck") === 1, "the Stuck view counts it");
 check(await count("inbox:") >= 1, "and so does the Inbox");

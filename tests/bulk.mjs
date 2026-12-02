@@ -20,7 +20,7 @@ await sleep(300);
 
 // Shift-click marks; Escape clears.
 const tiles = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll("#session-list li")].slice(0, 3)
-  .map((li) => { const r = li.getBoundingClientRect(); return {x: r.left + 120, y: r.top + 50}; }))`));
+  .map((li) => { const r = li.getBoundingClientRect(); return {x: r.left + 120, y: r.top + r.height / 2}; }))`));
 for (const {x, y} of tiles) {
   for (const type of ["mousePressed", "mouseReleased"]) {
     await cdp("Input.dispatchMouseEvent", {type, x, y, button: "left", clickCount: 1, modifiers: 8});

@@ -428,3 +428,48 @@ details.menu > summary::-webkit-details-marker { display: none; }
   .quick-tabs { display: none; }
   .workspace-bar { display: none; }
 }
+
+/* The Overview: filter bar, Needs attention, and the session table (multigr8-dmy.5). */
+.filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
+.filter-bar button { border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+.filter-bar button[aria-pressed="true"] { background: var(--text); color: var(--panel); border-color: var(--text); }
+.filter-count { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .7; }
+.needs-attention { margin: 0 0 16px; padding: 12px 14px; background: color-mix(in srgb, var(--needs) 7%, var(--panel));
+                   border: 1px solid color-mix(in srgb, var(--needs) 35%, var(--line)); border-radius: 8px; }
+.section-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.attention-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.attention-list li { display: grid; grid-template-columns: auto minmax(0, 18em) minmax(0, 1fr) auto; gap: 10px; align-items: center;
+                     padding: 5px 4px; border-radius: 6px; cursor: pointer; }
+.attention-list li:hover { background: color-mix(in srgb, var(--needs) 10%, transparent); }
+.attention-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attention-note { color: var(--needs); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attention-list button { font-size: 12px; padding: 2px 10px; }
+.attention-more { margin-top: 6px; font-size: 12px; }
+.table-head, #session-list.table > li { display: grid; grid-template-columns: minmax(0, 2.2fr) 8.5em minmax(0, 1fr) minmax(0, 2fr) 6.5em 13em;
+                                        gap: 12px; align-items: center; }
+.table-head { padding: 0 12px 6px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+#session-list.table > li { height: 48px; padding: 4px 12px; border-radius: 6px; border-left-width: 3px; }
+#session-list.table .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+#session-list.table .cell.task { display: flex; flex-direction: column; }
+#session-list.table .cell.task .session-meta { font-size: 12px; }
+#session-list.table .cell.activity { font-family: ui-monospace, monospace; font-size: 12px; }
+#session-list.table .cell.activity.attention { color: var(--needs); font-family: inherit; }
+#session-list.table .cell.updated, #session-list.table .cell.repo { color: var(--muted); }
+#session-list.table .pin { position: static; opacity: .3; }
+#session-list.table li:hover .pin, #session-list.table .pin.on { opacity: 1; }
+.inbox-zero-title { font-size: 18px; color: var(--text); margin: 0 0 6px; }
+@media (max-width: 700px) {
+  .filter-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .attention-list li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .attention-note { grid-column: 2 / -1; }
+}
+#session-list.table .cell.actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; overflow: visible; }
+#session-list.table .row-action { position: static; max-width: 14em; }
+/* A table row's cells take their own columns, not a tile's (multigr8-dmy.5). */
+#session-list.table > li > * { grid-column: auto; grid-row: auto; }
+#session-list.table .badge, .attention-list .badge { justify-self: start; align-self: center; }
+@media (max-width: 700px) {
+  .attention-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .attention-title { flex: 1 1 0; min-width: 0; }
+  .attention-note { flex-basis: 100%; }
+}

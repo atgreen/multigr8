@@ -123,6 +123,7 @@ function titleOf(session) {
 // tile is rebuilt only when what it shows changes. Events mark it stale, and it
 // renders once per frame.
 const TILE_W = 280, TILE_GAP = 8, TILE_ROW = 96 + TILE_GAP;
+const TABLE_ROW = 52;   // a row of the Overview's table (multigr8-dmy.5)
 const rail = {order: null, rows: new Map(), frame: 0};
 
 function railOrder() {
@@ -868,7 +869,11 @@ function renderInbox() {
   const wanted = new Set(sessions.map((s) => s.name));
   for (const [name, card] of inbox.cards) if (!wanted.has(name)) { card.element.remove(); inbox.cards.delete(name); }
   if (!sessions.length) {
-    host.replaceChildren(el("p", {class: "inbox-zero"}, app.loaded ? "Nothing needs you." : railEmptyText()));
+    // Caught up, and what would come here (multigr8-dmy.5).
+    host.replaceChildren(el("div", {class: "inbox-zero"}, ...(app.loaded
+      ? [el("p", {class: "inbox-zero-title"}, "You're caught up."),
+         el("p", {class: "muted"}, "Requests for approval, questions from an agent, and sessions that are stuck or failed appear here.")]
+      : [el("p", {}, railEmptyText())])));
     inbox.cards.clear();
     return;
   }
@@ -1122,9 +1127,9 @@ function renderNavigator() {
   const missions = allMissions.filter(([name]) => app.showArchived || !archived(name) || selected("mission", name));
   const projects = [...counts.projects.entries()].sort(byName);
   host.replaceChildren(
-    ...section("views", "Views", app.sessions.size,
-               [...VIEWS.map((v) => entry("view", v.key, v.label, counts.views.get(v.key))),
-                ...app.savedViews.map((v) => entry("saved", v.name, v.name, counts.saved.get(v.name), {title: `${v.query} · Alt-click removes it`})),
+    // The built-in views are the Overview's filter bar (multigr8-dmy.5); saved views stay here.
+    ...section("views", "Saved views", app.savedViews.length,
+               [...app.savedViews.map((v) => entry("saved", v.name, v.name, counts.saved.get(v.name), {title: `${v.query} · Alt-click removes it`})),
                 el("button", {class: "nav-entry nested nav-add", "data-nav": "add-view:", "data-add-view": "1"},
                    el("span", {class: "nav-label"}, "+ Save a view…"))]),
     ...section("missions", "Missions", sum(counts.missions),
@@ -1356,6 +1361,69 @@ function railRowContent(session) {
   return children;
 }
 
+// The Overview (multigr8-dmy.5): a filter bar, Needs attention, and a table of sessions.
+function overviewShown() {
+  return ["view", "saved", "project", "pinned"].includes(app.selection.kind) && app.view === "wall";
+}
+function tableMode() {
+  return overviewShown() && !window.matchMedia("(max-width: 700px)").matches;
+}
+function renderFilterBar() {
+  const bar = $("#filter-bar");
+  bar.hidden = app.selection.kind !== "view";
+  if (bar.hidden) return;
+  const counts = new Map(VIEWS.map((v) => [v.key, 0]));
+  for (const s of app.sessions.values()) for (const v of VIEWS) if (v.test(s)) counts.set(v.key, counts.get(v.key) + 1);
+  const key = JSON.stringify([app.selection.key, [...counts]]);
+  if (bar.dataset.key === key) return;
+  bar.dataset.key = key;
+  bar.replaceChildren(...VIEWS.map((v) => el("button", {"data-filter": v.key, "aria-pressed": String(app.selection.key === v.key),
+                                                         onclick: () => select({kind: "view", key: v.key})},
+    v.label, el("span", {class: "filter-count"}, String(counts.get(v.key))))));
+}
+function renderNeedsAttention() {
+  const host = $("#needs-attention");
+  const sessions = app.selection.kind === "view" && app.selection.key === "all" && app.view === "wall"
+    ? [...app.sessions.values()].filter((s) => needsYou(s) || s.approvals?.length)
+        .sort((a, b) => (a.since || "").localeCompare(b.since || "")) : [];
+  host.hidden = sessions.length === 0;
+  const key = JSON.stringify(sessions.map((s) => [s.name, s.state, s.since, s.detail, s.agentState, (s.approvals || []).length]));
+  if (host.dataset.key === key) return;
+  host.dataset.key = key;
+  host.replaceChildren(
+    el("h2", {class: "section-title"}, `Needs attention · ${sessions.length}`),
+    el("ul", {class: "attention-list"}, ...sessions.slice(0, 8).map((s) => {
+      const next = attention(s)?.actions[0];
+      return el("li", {"data-attention": s.name, onclick: (event) => { if (!event.target.closest("button")) openInPane(s.name); }},
+        stateBadge(s), el("span", {class: "attention-title"}, titleOf(s)),
+        el("span", {class: "attention-note"}, attentionNote(s) || ""),
+        ...(next ? [el("button", {class: next.cls, onclick: () => next.go()}, next.label)] : []));
+    })),
+    ...(sessions.length > 8 ? [el("button", {class: "attention-more", onclick: () => goMain("inbox")}, `All ${sessions.length} in the Inbox`)] : []));
+}
+function repoShort(repo) {
+  const m = /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(repo || "");
+  return m ? m[1] : "";
+}
+function tableRowContent(session) {
+  const note = attentionNote(session) || session.doing || session.lastLine || session.detail || "";
+  const next = attention(session)?.actions[0];
+  const updated = session.lastLineAt && session.lastLineAt > (session.since || "") ? session.lastLineAt : session.since;
+  return [
+    el("span", {class: "cell task"}, el("span", {class: "session-title"}, titleOf(session)),
+       el("span", {class: "session-meta"}, [session.agent, session.mission ? missionTitle(session.mission) : session.branch,
+                                            ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · "))),
+    el("span", {class: "cell state"}, stateBadge(session)),
+    el("span", {class: "cell repo", title: session.repo || ""}, repoShort(session.repo) || "—"),
+    // The live line, as a tile's (session-note doing), or why it needs you.
+    el("span", {class: `cell activity ${attentionNote(session) ? "attention session-note" : "session-note doing"}`, title: note}, note),
+    el("span", {class: "cell updated", title: updated || ""}, updated ? ago(updated) : ""),
+    // Its next action, as on a tile (multigr8-6h3), and its pin.
+    el("span", {class: "cell actions"}, ...(next ? [el("button", {class: `row-action ${next.cls}`, title: next.label}, next.label)] : []),
+       el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★")),
+  ];
+}
+
 // How long ago ISO was, in words.
 function ago(iso) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
@@ -1546,15 +1614,23 @@ function renderRail() {
   const order = inbox || review || missions ? [] : railOrder();
   $("#rail-empty").hidden = inbox || review || missions || (app.loaded && order.length > 0);
   $("#rail-empty").textContent = railEmptyText();
+  renderFilterBar();
+  renderNeedsAttention();
   const width = list.clientWidth;
-  const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
-  const tileWidth = Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);
-  list.style.height = `${Math.ceil(order.length / columns) * TILE_ROW}px`;
+  // The Overview is a table of sessions; a mission keeps its tiles, and so does a phone
+  // (multigr8-dmy.5).
+  const table = tableMode() && !list.hidden;
+  list.classList.toggle("table", table);
+  $("#table-head").hidden = !table || order.length === 0;
+  const rowHeight = table ? TABLE_ROW : TILE_ROW;
+  const columns = table ? 1 : Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
+  const tileWidth = table ? width : Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);
+  list.style.height = `${Math.ceil(order.length / columns) * rowHeight}px`;
   const top = scroller.scrollTop - list.offsetTop;
   // Hidden behind the panes, the wall has no tiles in view.
   const shown = app.view === "wall";
-  const first = shown ? Math.max(0, (Math.floor(top / TILE_ROW) - 2) * columns) : 0;
-  const last = shown ? Math.min(order.length, (Math.ceil((top + scroller.clientHeight) / TILE_ROW) + 2) * columns) : 0;
+  const first = shown ? Math.max(0, (Math.floor(top / rowHeight) - 2) * columns) : 0;
+  const last = shown ? Math.min(order.length, (Math.ceil((top + scroller.clientHeight) / rowHeight) + 2) * columns) : 0;
   const visible = new Set(order.slice(first, last));
   for (const [name, row] of rail.rows) {
     if (!visible.has(name)) { row.element.remove(); rail.rows.delete(name); }
@@ -1569,16 +1645,17 @@ function renderRail() {
       list.append(row.element);
     }
     const marked = app.marked.has(session.name);
-    if (row.session !== session || row.open !== open || row.marked !== marked) {
+    if (row.session !== session || row.open !== open || row.marked !== marked || row.table !== table) {
       row.marked = marked;
+      row.table = table;
       // The edge follows the badge: the agent's state while its workspace is online (multigr8-dmy.1).
       const edge = session.agentState ? agentStateClass[session.agentState] || session.state : session.workspaceState || session.state;
       row.element.className = `session state-${edge}${open ? " open" : ""}${marked ? " marked" : ""}`;
-      row.element.replaceChildren(...railRowContent(session));
+      row.element.replaceChildren(...(table ? tableRowContent(session) : railRowContent(session)));
       row.session = session;
       row.open = open;
     }
-    row.element.style.top = `${Math.floor(i / columns) * TILE_ROW}px`;
+    row.element.style.top = `${Math.floor(i / columns) * rowHeight}px`;
     row.element.style.left = `${(i % columns) * (tileWidth + TILE_GAP)}px`;
     row.element.style.width = `${tileWidth}px`;
   }

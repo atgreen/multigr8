@@ -1698,4 +1698,7 @@
     (is (equal "$ make test" (line "$ make test" "")))
     ;; Typing at the prompt is not what the agent does.
     (is (equal "Done." (line "Done." "❯ fix the tests please")))
-    (is (null (line "" "❯ " "  ⏵⏵ accept edits on (shift+tab to cycle)")))))
+    (is (null (line "" "❯ " "  ⏵⏵ accept edits on (shift+tab to cycle)")))
+    ;; Claude Code's prompt is followed by a no-break space.
+    (is (equal "Done." (line "Done." (format nil "❯~C" (code-char 160)))))
+    (is (equal "Done." (line "Done." (format nil "❯~Cfix it" (code-char 160)))))))

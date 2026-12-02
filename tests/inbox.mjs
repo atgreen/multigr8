@@ -58,7 +58,7 @@ for (let i = 0; i < 10; i++) {
   }
   await sleep(400);
 }
-check(await until(async () => (await evaluate(`document.querySelector("#inbox").textContent`)).includes("Nothing needs you"), 5),
+check(await until(async () => (await evaluate(`document.querySelector("#inbox").textContent`)).includes("You're caught up."), 5),
       "ten keystroke answers later, nothing needs you");
 
 const execs = it.fake.execs();
