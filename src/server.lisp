@@ -74,7 +74,9 @@
 (defparameter +static-types+
   '(("html" . "text/html; charset=utf-8") ("js" . "text/javascript; charset=utf-8")
     ("css" . "text/css; charset=utf-8") ("svg" . "image/svg+xml") ("png" . "image/png")
-    ("webmanifest" . "application/manifest+json") ("json" . "application/json")))
+    ("webmanifest" . "application/manifest+json") ("json" . "application/json")
+    ;; Inter and IBM Plex Mono, served from here, not a font CDN (multigr8-dmy.11).
+    ("woff2" . "font/woff2")))
 
 (defun serve-static (request name)
   "The file NAME from the static directory: plain names only, nothing outside it."

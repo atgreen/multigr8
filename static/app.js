@@ -2078,8 +2078,9 @@ function ensureTerminal(pane) {
   if (pane.term) return;
   const term = new Terminal({
     cursorBlink: true, fontSize: window.innerWidth < 700 ? 12 : 13, scrollback: 5000,
-    fontFamily: "ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace",
-    theme: {background: "#0f1115", foreground: "#e6e6e6", cursor: "#7ee0a1"},
+    // IBM Plex Mono on deep graphite (multigr8-dmy.11); loaded before any pane opens.
+    fontFamily: "'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace",
+    theme: {background: "#17181c", foreground: "#e8e6e1", cursor: "#8fadff", selectionBackground: "#2453d455"},
     allowProposedApi: false,
   });
   const fit = new FitAddon.FitAddon();
@@ -2848,6 +2849,9 @@ async function main() {
   followMenus();
   showView("wall");
   followEvents();
+  // A terminal measures its font when it opens: have IBM Plex Mono by then, or give up
+  // waiting after a moment and use the fallback.
+  await Promise.race([document.fonts?.load?.('13px "IBM Plex Mono"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
   const initial = location.hash.slice(1) ? [location.hash.slice(1)] : (saved?.panes || []);
   for (const name of initial.slice(0, app.layout)) openInPane(name);
 }
