@@ -25,6 +25,12 @@ check((await evaluate(`$("#new-dialog .dialog-lede").textContent`)).startsWith("
 const summary = () => evaluate(`$("#advanced-summary").textContent`);
 check((await summary()) === "· the repository's project, on the default branch, standard size, default image, starts now",
       `Advanced says the defaults: ${await summary()}`);
+// Beside Start: what will start, resolved (multigr8-dmy.10).
+await evaluate(`(() => { const f = $("#new-form"); f.repo.value = "https://github.com/libffi/libffi"; f.repo.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+const preflight = await evaluate(`$("#new-preflight").textContent`);
+check(/ on libffi\/libffi · .*on the default branch · starts now$/.test(preflight), `a preflight beside Start: ${preflight}`);
+check(await evaluate(`$("#create-button").textContent`) === "Start session", "and the button says Start session");
+await evaluate(`(() => { const f = $("#new-form"); f.repo.value = ""; f.repo.dispatchEvent(new Event("input", {bubbles: true})); })()`);
 await evaluate(`(() => { const f = $("#new-form"); f.image.value = "fedora:44"; f.branch.value = "multigr8/x"; f.hosts.value = "pypi.org, registry.npmjs.org";
   f.dispatchEvent(new Event("input")); })()`);
 check((await summary()).includes("image fedora:44") && (await summary()).includes("2 extra hosts") &&

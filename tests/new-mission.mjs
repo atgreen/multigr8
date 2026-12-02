@@ -29,13 +29,28 @@ check(await evaluate(`document.querySelector("#mission-dialog").open`), "New mis
 
 // Pasted bd list --json becomes items, one per issue.
 await setField("#mission-items", JSON.stringify([{id: "mg-1", title: "Flaky raft test"}, {id: "mg-2", title: "WAL replay"}]));
-check((await preview()).startsWith("Will make 2 sessions") && (await preview()).includes("mg-1 Flaky raft test"),
+check((await preview()).startsWith("2 sessions · ") && (await preview()).includes("mg-1 Flaky raft test"),
       "pasted bd list --json previews one session per issue");
 
 // Twenty lines preview twenty sessions.
 const lines = Array.from({length: 20}, (_, i) => `test_case_${i + 1}`).join("\n");
 await setField("#mission-items", lines);
-check((await preview()).startsWith("Will make 20 sessions"), "20 pasted lines preview 20 sessions");
+check((await preview()).startsWith("20 sessions · "), "20 pasted lines preview 20 sessions");
+
+// The preview says how many run at once, and with what, where (multigr8-dmy.10).
+await setField("input[name=maxRunning]", "3");
+await setField("input[name=repo]", "https://github.com/libffi/libffi");
+const headline = await evaluate(`document.querySelector("#mission-preview .preview-headline").textContent`);
+check(/^20 sessions · up to 3 running · .+ · libffi\/libffi$/.test(headline), `a launch preview: ${headline}`);
+check(await evaluate(`!$("#mission-running").open && $("#mission-running-summary").textContent.includes("up to 3 at once")`),
+      "How it runs is closed, and says what it is set to");
+check(await evaluate(`!$("#mission-schedule").open && $("#mission-schedule-summary").textContent.includes("runs once")`), "so is Schedule");
+check(await evaluate(`!$("#mission-environment").open && $("#mission-environment-summary").textContent.includes("standard size")`), "and Environment");
+// Only what the strategy needs.
+await evaluate(`(() => { const s = $("#mission-strategy"); s.value = "bestOf"; s.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+check(await evaluate(`$("#mission-items-label").hidden && $("#mission-github").hidden && !$("#mission-n-label").hidden`), "best of N asks how many, not for items");
+check((await evaluate(`$("#mission-strategy-help").textContent`)).includes("compare"), "and says what it does");
+await evaluate(`(() => { const s = $("#mission-strategy"); s.value = "parallel"; s.dispatchEvent(new Event("input", {bubbles: true})); })()`);
 
 // No brief: refused, nothing made.
 await evaluate(`document.querySelector("#mission-create").click(); true`);

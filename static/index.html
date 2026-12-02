@@ -141,6 +141,7 @@
     <form id="mission-form" method="dialog">
       <h2>New mission</h2>
       <p class="dialog-lede">One brief, many sessions: each takes an item (an issue, a file, a test) and works it in parallel.</p>
+      <!-- The brief and the strategy first, then only what the strategy needs (multigr8-dmy.10). -->
       <label>Brief <textarea name="brief" rows="4" placeholder="What should the sessions do? Each is told this, and its item."></textarea></label>
       <div class="row">
         <label>Strategy
@@ -152,12 +153,9 @@
             <option value="solo">One session</option>
           </select>
         </label>
-        <label id="mission-n-label" hidden>N <input name="n" type="number" min="1" max="20" value="3"></label>
-        <label title="How many of its sessions run at once; the rest wait">At most running <input name="maxRunning" type="number" min="1" max="200" placeholder="any"></label>
-        <label title="Higher starts first when sessions are queued">Priority <input name="priority" type="number" min="-100" max="100" value="0"></label>
-        <label title="Its sessions wait to start while the subscription's 5-hour usage is at or above this percent; it can only be lower than the GUI's own">Usage ceiling % <input name="usageCeiling" type="number" min="1" max="100" step="1" placeholder="90"></label>
-        <label title="Run again on a schedule: cron, five fields in UTC, like 0 2 * * * for 02:00 nightly">Schedule <input name="schedule" placeholder="once" pattern="\S+( \S+){4}"></label>
+        <label id="mission-n-label" hidden>How many takes <input name="n" type="number" min="1" max="20" value="3"></label>
       </div>
+      <p class="strategy-help muted" id="mission-strategy-help"></p>
       <label id="mission-items-label">Items, one per line
         <textarea name="items" id="mission-items" rows="7" placeholder="One line each: a test name, an issue, a file, a service. Pasting bd list --json works too."></textarea>
       </label>
@@ -168,16 +166,33 @@
       </div>
       <div class="row">
         <label>Agent <select name="agent" id="mission-agent"></select></label>
-        <label>Size <select name="size" id="mission-size"></select></label>
-        <label title="The image its sessions start from; empty, the project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
+        <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
       </div>
-      <label>Repository <input name="repo" type="url" placeholder="https://github.com/owner/repo" autocomplete="off"></label>
-      <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off"></label>
+      <details class="advanced" id="mission-running">
+        <summary>How it runs <span class="advanced-summary" id="mission-running-summary"></span></summary>
+        <div class="row">
+          <label title="How many of its sessions run at once; the rest wait">At most running <input name="maxRunning" type="number" min="1" max="200" placeholder="any"></label>
+          <label title="Higher starts first when sessions are queued">Priority <input name="priority" type="number" min="-100" max="100" value="0"></label>
+          <label title="Its sessions wait to start while the subscription's 5-hour usage is at or above this percent; it can only be lower than the GUI's own">Usage ceiling % <input name="usageCeiling" type="number" min="1" max="100" step="1" placeholder="90"></label>
+        </div>
+      </details>
+      <details class="advanced" id="mission-schedule">
+        <summary>Schedule <span class="advanced-summary" id="mission-schedule-summary"></span></summary>
+        <label title="Run again on a schedule: cron, five fields in UTC, like 0 2 * * * for 02:00 nightly">Cron, in UTC <input name="schedule" placeholder="once" pattern="\S+( \S+){4}"></label>
+      </details>
+      <details class="advanced" id="mission-environment">
+        <summary>Environment <span class="advanced-summary" id="mission-environment-summary"></span></summary>
+        <div class="row">
+          <label>Size <select name="size" id="mission-size"></select></label>
+          <label title="The image its sessions start from; empty, the project's default, else the GUI's">Image <input name="image" placeholder="default" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <label>Extra hosts <input name="hosts" placeholder="registry.npmjs.org, pypi.org" autocomplete="off"></label>
+      </details>
       <div class="mission-preview" id="mission-preview" aria-live="polite"></div>
       <p class="form-error" id="mission-error" role="alert"></p>
       <div class="dialog-actions">
         <button value="cancel" formnovalidate>Cancel</button>
-        <button value="create" class="primary" id="mission-create">Create</button>
+        <button value="create" class="primary" id="mission-create">Start mission</button>
       </div>
     </form>
   </dialog>
@@ -211,8 +226,10 @@
       </details>
       <p class="form-error" id="new-error" role="alert"></p>
       <div class="dialog-actions">
+        <!-- What will start, resolved, beside the button (multigr8-dmy.10). -->
+        <p class="preflight" id="new-preflight" aria-live="polite"></p>
         <button value="cancel" formnovalidate>Cancel</button>
-        <button value="create" class="primary" id="create-button">Create</button>
+        <button value="create" class="primary" id="create-button">Start session</button>
       </div>
     </form>
   </dialog>

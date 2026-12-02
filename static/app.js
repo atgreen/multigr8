@@ -2513,6 +2513,14 @@ function updateAdvancedSummary() {
     ...(hosts ? [`${hosts} extra host${hosts === 1 ? "" : "s"}`] : []),
   ];
   $("#advanced-summary").textContent = `· ${parts.join(", ")}`;
+  // Beside Start: what will start, and where, resolved (multigr8-dmy.10).
+  const repo = repoShort(f.repo.value);
+  const held = project ? app.projects.get(project)
+    : [...app.projects.values()].find((p) => repo && repoShort(p.repo) === repo);
+  $("#new-preflight").textContent = [
+    `${agentNames[f.agent.value] || f.agent.value || "An agent"} on ${repo || "no repository"}`,
+    held ? `project ${held.title || held.name}` : repo ? "a new project for it" : null,
+    parts[1], parts[4]].filter(Boolean).join(" · ");
 }
 
 // Projects (multigr8-kdw.1): a session works in the one chosen, else its repository's.
@@ -2590,16 +2598,40 @@ function missionPlan() {
   return [brief || "The brief"];
 }
 
+const strategyHelp = {
+  parallel: "Each item becomes a session, told the brief and its item.",
+  backlog: "Items are worked a few at a time; a failed item is retried once, then parked.",
+  bestOf: "The same brief goes to several sessions; compare their results and keep one.",
+  pipeline: "One session plans the work as steps; then each step becomes a session.",
+  solo: "One session works the brief.",
+};
 function updateMissionDialog() {
+  const form = $("#mission-form");
   const strategy = $("#mission-strategy").value;
   $("#mission-n-label").hidden = strategy !== "bestOf";
   const listed = strategy === "parallel" || strategy === "backlog";
   $("#mission-items-label").hidden = !listed;
   $("#mission-github").hidden = !listed;
+  $("#mission-strategy-help").textContent = strategyHelp[strategy] || "";
+  // Each section says what it is set to while closed (multigr8-dmy.10).
+  const f = form.elements;
+  $("#mission-running-summary").textContent = `· ${[f.maxRunning.value ? `up to ${f.maxRunning.value} at once` : "no limit at once",
+    Number(f.priority.value) ? `priority ${f.priority.value}` : "normal priority",
+    f.usageCeiling.value ? `waits at ${f.usageCeiling.value}% usage` : "the GUI's usage ceiling"].join(", ")}`;
+  $("#mission-schedule-summary").textContent = `· ${f.schedule.value ? `runs at ${f.schedule.value} UTC` : "runs once, now"}`;
+  const hosts = f.hosts.value.split(/[\s,]+/).filter(Boolean).length;
+  $("#mission-environment-summary").textContent = `· ${[`${f.size.value || "standard"} size`, f.image.value ? `image ${f.image.value}` : "default image",
+    hosts ? `${hosts} extra host${hosts === 1 ? "" : "s"}` : null].filter(Boolean).join(", ")}`;
   const plan = missionPlan();
   const shown = plan.slice(0, 50);
+  // Before launching: how many sessions, how many at once, which agent, where.
+  const atOnce = Number(f.maxRunning.value) || (strategy === "backlog" ? 2 : 0);
+  const headline = strategy === "pipeline"
+    ? `A plan first · then a session per step · ${agentNames[f.agent.value] || f.agent.value} · ${repoShort(f.repo.value) || "no repository"}`
+    : [`${plan.length} session${plan.length === 1 ? "" : "s"}`, atOnce && plan.length > atOnce ? `up to ${atOnce} running` : null,
+       agentNames[f.agent.value] || f.agent.value, repoShort(f.repo.value) || "no repository"].filter(Boolean).join(" · ");
   $("#mission-preview").replaceChildren(
-    el("span", {}, plan.length ? `Will make ${plan.length} session${plan.length === 1 ? "" : "s"}:` : "No items yet."),
+    el("p", {class: "preview-headline"}, plan.length ? headline : "No items yet."),
     el("ol", {}, ...shown.map((title) => el("li", {}, title))),
     ...(plan.length > shown.length ? [el("span", {}, `…and ${plan.length - shown.length} more`)] : []));
 }

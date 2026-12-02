@@ -519,3 +519,8 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .mission-unstarted ol { margin: 4px 0 0; padding-left: 22px; color: var(--muted); max-height: 30vh; overflow: auto; }
 #session-list.table .open-changes { font-size: 12px; padding: 1px 8px; opacity: .6; }
 #session-list.table li:hover .open-changes { opacity: 1; }
+
+/* Launching (multigr8-dmy.10): what will start, said before it does. */
+.preflight { flex: 1; margin: 0; font-size: 13px; color: var(--muted); align-self: center; min-width: 0; }
+.strategy-help { margin: -4px 0 10px; font-size: 13px; }
+.preview-headline { margin: 0 0 6px; font-weight: 600; color: var(--text); }
