@@ -17,6 +17,10 @@ base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)
 if [ -n \"$base\" ]; then from=$(git merge-base \"$base\" HEAD); else from=$(git rev-list --max-parents=0 HEAD | tail -1); fi
 echo \"@@branch $(git branch --show-current)\"
 echo \"@@base ${base:-none} $from\"
+# What a push would send, and where (multigr8-tpo).
+if git rev-parse '@{u}' >/dev/null 2>&1; then echo \"@@ahead $(git rev-list --count '@{u}..HEAD')\"
+else echo \"@@ahead $(git rev-list --count \"$from..HEAD\")\"; fi
+echo \"@@remote $(git remote get-url origin 2>/dev/null || echo none)\"
 echo '@@status'
 git status --porcelain=v1 -b
 echo '@@log'
@@ -52,7 +56,10 @@ branch, committed or not, in sections the GUI splits on.")
   (multiple-value-bind (out failure)
       (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +review-script+))
     (when failure (bad-request "git: ~A" (truncate-string (concatenate 'string out failure) 500)))
-    (split-sections out)))
+    (let ((sections (split-sections out)))
+      (when (gethash "remote" sections)
+        (setf (gethash "remote" sections) (or (public-remote (gethash "remote" sections)) "none")))
+      sections)))
 
 (defparameter +summary-script+
   "cd ~/work 2>/dev/null || exit 0
@@ -63,6 +70,7 @@ echo \"branch $(git branch --show-current)\"
 echo \"commits $(git rev-list --count \"$from..HEAD\")\"
 echo \"upstream $(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo none)\"
 echo \"head $(git rev-parse HEAD)\"
+echo \"remote $(git remote get-url origin 2>/dev/null || echo none)\"
 git -c core.quotepath=off diff --numstat \"$from\" | sed 's/^/file /'
 git ls-files --others --exclude-standard | head -200 | sed 's/^/new /'
 "
@@ -70,15 +78,30 @@ git ls-files --others --exclude-standard | head -200 | sed 's/^/new /'
 default branch, how many of them aren't pushed, and each file with lines added and
 removed, untracked ones too.")
 
+(defun public-remote (url)
+  "URL without any credentials in it, or NIL for none."
+  (unless (or (null url) (member url '("" "none") :test #'equal))
+    (let ((scheme (search "://" url)))
+      (if scheme
+          (let* ((host (+ scheme 3))
+                 (at (position #\@ url :start host))
+                 (slash (position #\/ url :start host)))
+            (if (and at (or (null slash) (< at slash)))
+                (concatenate 'string (subseq url 0 host) (subseq url (1+ at)))
+                url))
+          url))))
+
 (defun parse-summary (text)
   "A summary object from +SUMMARY-SCRIPT+'s TEXT."
-  (let ((branch "") (head nil) (commits 0) (unpushed nil) (files '()) (insertions 0) (deletions 0) (git t))
+  (let ((branch "") (head nil) (commits 0) (unpushed nil) (files '()) (insertions 0) (deletions 0) (git t)
+        (remote nil))
     (dolist (line (split-sequence:split-sequence #\Newline text))
       ;; file ADDED<tab>REMOVED<tab>PATH, as git diff --numstat prints it after the prefix.
       (let ((fields (and (starts-with-p "file " line) (split-sequence:split-sequence #\Tab (subseq line 5)))))
         (cond ((equal line "nogit") (setf git nil))
               ((starts-with-p "branch " line) (setf branch (subseq line 7)))
               ((starts-with-p "head " line) (setf head (subseq line 5)))
+              ((starts-with-p "remote " line) (setf remote (public-remote (subseq line 7))))
               ((starts-with-p "commits " line) (setf commits (or (parse-integer line :start 8 :junk-allowed t) 0)))
               ((starts-with-p "upstream " line) (setf unpushed (parse-integer line :start 9 :junk-allowed t)))
               ((= 3 (length fields))
@@ -91,6 +114,8 @@ removed, untracked ones too.")
                (push (obj "path" (subseq line 4) "added" :null "removed" :null "new" t) files)))))
     (obj "git" git "branch" branch "head" (or head :null) "commits" commits
          "pushed" (and unpushed t) "unpushed" (or unpushed :null)
+         ;; What a push would send: past the upstream, else past the default branch.
+         "toPush" (if git (or unpushed commits) 0) "remote" (or remote :null)
          "insertions" insertions "deletions" deletions
          "files" (coerce (nreverse files) 'vector))))
 

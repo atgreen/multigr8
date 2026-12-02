@@ -608,6 +608,15 @@ function summaryLine(summary) {
           summary.pushed ? (summary.unpushed ? `${summary.unpushed} not pushed` : "pushed") : "not pushed"].join(" · ");
 }
 
+// Where a push goes (multigr8-tpo): git push -u origin HEAD, so origin's branch of
+// the same name, on the remote's host and path.
+function pushTarget(branch, remote) {
+  const where = (remote || "").replace(/^[a-z]+:\/\//, "").replace(/\.git$/, "");
+  return {label: `origin/${branch || "HEAD"}`, where};
+}
+
+const commitsWord = (n) => `${n} commit${n === 1 ? "" : "s"}`;
+
 function reviewCard(s) {
   const element = el("article", {class: "card review-card", tabindex: "0", "data-name": s.name},
     el("header", {class: "card-head"}), el("p", {class: "card-why summary"}), el("ul", {class: "card-files"}),
@@ -713,11 +722,17 @@ function renderReview() {
     const key = `${s.state}|${s.since}`;
     if (card.key !== key) {
       card.key = key;
+      card.element.querySelector('[data-act="push"]').hidden = true;
       $(".summary", card.element).textContent = summaryLine(null);
       showChecks(s.name, card.element);
       showOverlaps(s, card);
       api("GET", `/api/sessions/${encodeURIComponent(s.name)}/summary`).then((summary) => {
         $(".summary", card.element).textContent = summaryLine(summary);
+        const push = card.element.querySelector('[data-act="push"]');
+        const target = pushTarget(summary.branch, summary.remote);
+        push.hidden = !summary.git || !summary.toPush || !summary.remote;
+        push.textContent = `Push ${commitsWord(summary.toPush)} to ${target.label}`;
+        push.title = target.where ? `git push to ${target.label} on ${target.where}` : "";
         $(".card-files", card.element).replaceChildren(...summary.files.slice(0, 8).map((f) =>
           el("li", {}, el("code", {}, f.path), f.new ? " new" : ` +${f.added ?? "?"} −${f.removed ?? "?"}`)),
           ...(summary.files.length > 8 ? [el("li", {class: "muted"}, `…and ${summary.files.length - 8} more`)] : []));
@@ -1776,6 +1791,10 @@ async function showReview(name) {
   }
   const section = (title, text) => text && text.trim()
     ? [el("h3", {}, title), el("pre", {class: "plain"}, text.trim())] : [];
+  const ahead = Number(review.ahead || 0);
+  const remote = review.remote && review.remote !== "none" ? review.remote : null;
+  const target = pushTarget(review.branch, remote);
+  const uncommitted = (review.status || "").split("\n").filter((l) => l && !l.startsWith("##")).length;
   const push = el("button", {class: "primary", onclick: async () => {
     push.disabled = true;
     try {
@@ -1783,17 +1802,23 @@ async function showReview(name) {
       toast(result.ok ? `Pushed ${review.branch}` : "Push failed", result.ok ? "info" : "error");
       openDrawer(`Push · ${name}`, el("pre", {class: "plain"}, result.output || ""));
     } catch (error) { toast(error.message, "error"); push.disabled = false; }
-  }}, `Push ${review.branch || "branch"}`);
+  }}, `Push ${commitsWord(ahead)} to ${target.label}`);
+  // Push only what there is to push, and say where it goes (multigr8-tpo).
+  const pushNote = !remote ? "No remote to push to."
+    : ahead === 0 ? `Nothing to push: ${target.label} has every commit.`
+    : `Push sends ${commitsWord(ahead)} to ${target.label} on ${target.where}.`;
   const base = (review.base || "").split(" ");
   openDrawer(`Review · ${name}`, [
     el("p", {class: "muted"}, `Branch ${review.branch || "?"}, compared with ${base[0] || "?"} at ${(base[1] || "").slice(0, 10)}`),
+    el("p", {class: "push-note"}, pushNote +
+       (uncommitted ? ` ${uncommitted} uncommitted change${uncommitted === 1 ? "" : "s"} stay in the workspace until committed.` : "")),
     ...section("Status", review.status),
     ...section("Commits", review.log),
     ...section("Untracked", review.untracked),
     ...section("Files", review.diff),
     el("h3", {}, "Changes"),
     review.patch && review.patch.trim() ? diffView(review.patch) : el("p", {class: "muted"}, "No changes."),
-  ], [push]);
+  ], remote && ahead > 0 ? [push] : []);
 }
 
 // A session's timeline: its states, tool calls, hook reports, approvals and network

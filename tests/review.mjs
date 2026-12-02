@@ -13,9 +13,14 @@ let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failures++; };
 
 const it = await startGuiOnFake({sessions: 6, running: 6});
-it.fake.onExec(({command}) => command.join(" ").includes("rev-list --count")
-  ? "branch multigr8/fix-raft\ncommits 2\nupstream none\nfile 10\t2\tsrc/raft.lisp\nfile 3\t0\ttests/raft-test.lisp\nnew NOTES.md\n"
-  : "");
+let ahead = 2;
+it.fake.onExec(({command}) => {
+  const script = command.join(" ");
+  if (script.includes("@@ahead")) return `@@branch main\n@@base origin/main abc123\n@@ahead ${ahead}\n@@remote https://github.com/a/b.git\n@@status\n## main...origin/main\n@@patch\n`;
+  return script.includes("rev-list --count")
+    ? "branch multigr8/fix-raft\ncommits 2\nupstream none\nremote https://github.com/a/b.git\nfile 10\t2\tsrc/raft.lisp\nfile 3\t0\ttests/raft-test.lisp\nnew NOTES.md\n"
+    : "";
+});
 const secret = fs.readFileSync(path.join(it.work, "data", "secret"), "utf8").trim();
 const names = (await (await fetch(`${it.base}/api/sessions`)).json()).filter((s) => s.agent === "claude").map((s) => s.name);
 const finished = names.slice(0, 2);
@@ -40,6 +45,22 @@ check(await until(async () => (await evaluate(`document.querySelector("#review .
       "each says what it changed");
 check((await evaluate(`document.querySelector("#review .card .card-files").textContent`)).includes("src/raft.lisp"),
       "and which files");
+
+check(await until(async () => (await evaluate(`document.querySelector('#review .card [data-act="push"]').textContent`))
+                                === "Push 2 commits to origin/multigr8/fix-raft", 5),
+      "Push says what it sends and where");
+
+// The diff's Push: only with something to push (multigr8-tpo).
+await evaluate(`showReview(${JSON.stringify(finished[0])}); true`);
+check(await until(async () => (await evaluate(`document.querySelector("#drawer-actions button")?.textContent`)) === "Push 2 commits to origin/main", 5),
+      "the diff offers Push with the count and destination");
+check((await evaluate(`document.querySelector("#drawer-body .push-note").textContent`)).includes("github.com/a/b"), "and names the remote");
+ahead = 0;
+await evaluate(`showReview(${JSON.stringify(finished[0])}); true`);
+check(await until(async () => (await evaluate(`document.querySelector("#drawer-body .push-note")?.textContent`)) === "Nothing to push: origin/main has every commit.", 5),
+      "a clean review says there is nothing to push");
+check(await evaluate(`!document.querySelector("#drawer-actions button")`), "and offers no Push");
+await evaluate(`document.querySelector("#drawer").close(); true`);
 
 await evaluate(`window.prompt = () => "Also cover the leader change."; document.querySelector('#review .card [data-act="send back"]').click(); true`);
 check(await until(() => it.fake.execs().some((e) => e.command.includes("Also cover the leader change.")), 5, 100),

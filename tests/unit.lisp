@@ -811,6 +811,15 @@
   (let ((summary (multigr8::parse-summary (format nil "branch b~%commits 0~%upstream none~%"))))
     (is (eq nil (multigr8::jget summary "pushed")))
     (is (= 0 (length (multigr8::jget summary "files")))))
+  ;; What a push would send, and where, without credentials (multigr8-tpo).
+  (let ((summary (multigr8::parse-summary (format nil "branch b~%commits 2~%upstream none~%remote https://x:tok@github.com/a/b.git~%"))))
+    (is (= 2 (multigr8::jget summary "toPush")))
+    (is (string= "https://github.com/a/b.git" (multigr8::jget summary "remote"))))
+  (is (= 1 (multigr8::jget (multigr8::parse-summary (format nil "branch b~%commits 4~%upstream 1~%")) "toPush")))
+  (is (= 0 (multigr8::jget (multigr8::parse-summary (format nil "nogit~%")) "toPush")))
+  (is (null (multigr8::public-remote "none")))
+  (is (string= "git@github.com:a/b.git" (multigr8::public-remote "git@github.com:a/b.git")))
+  (is (string= "https://github.com/a@b/c" (multigr8::public-remote "https://github.com/a@b/c")))
   ;; A workspace without Git says so, rather than failing (multigr8-4bv).
   (is (eq t (multigr8::jget (multigr8::parse-summary (format nil "branch b~%commits 0~%")) "git")))
   (is (eq nil (multigr8::jget (multigr8::parse-summary (format nil "nogit~%")) "git")))
