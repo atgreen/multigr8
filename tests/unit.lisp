@@ -1477,7 +1477,14 @@
                ;; gr8s names the status code "code".
                (is (= 401 (multigr8::jget (multigr8::summarize-flow
                                            (multigr8::parse-json "{\"verdict\": \"DROPPED\", \"l7\": {\"type\": \"http\", \"host\": \"mcp-proxy.anthropic.com\", \"code\": 401}}"))
-                                          "status"))))
+                                          "status")))
+               ;; A packet flow keeps its peer, protocol and direction (multigr8-dvt).
+               (let ((packet (multigr8::summarize-flow
+                              (multigr8::parse-json "{\"verdict\": \"FORWARDED\", \"direction\": \"egress\", \"protocol\": \"UDP\", \"peerAddress\": \"10.43.0.10\", \"peerPort\": 53}"))))
+                 (is (equal "10.43.0.10" (multigr8::jget packet "address")))
+                 (is (= 53 (multigr8::jget packet "port")))
+                 (is (equal "UDP" (multigr8::jget packet "protocol")))
+                 (is (equal "egress" (multigr8::jget packet "direction")))))
              ;; A restarted GUI reads it back from its data directory.
              (clrhash multigr8::*history*)
              (is (= 2 (length (multigr8::session-history "s-x"))))

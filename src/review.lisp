@@ -381,8 +381,11 @@ running session's git only when its state has changed since the last time."
        "verdict" (or (jget flow "verdict") :null)
        "type" (or (jget flow "type") (jget flow "l7" "type") :null)
        "host" (or (flow-host flow) :null)
-       "address" (or (jget flow "destination" "ip") (jget flow "peer") :null)
+       ;; A packet flow, with no host or request, names its peer (multigr8-dvt).
+       "address" (or (jget flow "destination" "ip") (jget flow "peerAddress") (jget flow "peer") :null)
        "port" (or (jget flow "destination" "port") (jget flow "peerPort") :null)
+       "protocol" (or (jget flow "protocol") :null)
+       "direction" (or (jget flow "direction") :null)
        "method" (or (jget flow "l7" "method") :null)
        "path" (or (jget flow "l7" "path") :null)
        ;; gr8s names a request's HTTP status code; 0 when it had no answer.

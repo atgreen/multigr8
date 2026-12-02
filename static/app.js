@@ -1854,12 +1854,22 @@ async function showNetwork(name) {
         "multigr8 records network history when it fences sessions with gr8s (MULTIGR8_EGRESS=gr8s)."));
     return;
   }
+  // What a record lacks is said, not left blank (multigr8-dvt): a packet has a peer
+  // and a protocol, not a host or a request.
+  const missing = () => el("span", {class: "muted", title: "gr8s did not record this for the flow"}, "not recorded");
+  const peer = (f) => f.address ? `${f.address.includes(":") ? `[${f.address}]` : f.address}${f.port ? `:${f.port}` : ""}` : null;
+  const request = (f) => {
+    const http = [f.method, f.path, f.status].filter((x) => x !== null && x !== undefined).join(" ");
+    if (http) return http;
+    const packet = [f.direction, f.protocol || f.type, !f.address && f.port ? `port ${f.port}` : null].filter(Boolean).join(" ");
+    return packet || null;
+  };
   const rows = flows.map((f) => el("tr", {class: (f.verdict || "").toLowerCase()},
     el("td", {}, (f.time || "").replace("T", " ").replace("Z", "")),
     el("td", {}, f.verdict || ""),
-    el("td", {}, f.host || f.address || ""),
-    el("td", {}, [f.method, f.path, f.status].filter((x) => x !== null && x !== undefined).join(" ")),
-    el("td", {}, f.program || f.reason || "")));
+    el("td", {}, f.host || peer(f) || missing()),
+    el("td", {}, request(f) || missing()),
+    el("td", {}, f.program || f.reason || (f.verdict === "FORWARDED" ? "allowed" : missing()))));
   openDrawer(`Network · ${name}`, el("table", {class: "flows"},
     el("thead", {}, el("tr", {}, ...["Time", "Verdict", "Host", "Request", "Program / reason"].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...rows)));
