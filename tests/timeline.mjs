@@ -43,6 +43,22 @@ check(await until(async () => (await evaluate(`document.querySelectorAll("#drawe
 check((await evaluate(`document.querySelector("#drawer-body .timeline").textContent`)).includes("cargo test"),
       "with the tool calls among them");
 
+// Routine traffic waits behind a button; a refusal shows at once (multigr8-ab7).
+await evaluate(`window.realApi = api; api = async () => [
+  {time: "2026-12-02T01:00:00Z", kind: "state", text: "working → failed"},
+  {time: "2026-12-02T01:00:01Z", kind: "network", text: "FORWARDED api.anthropic.com", routine: true},
+  {time: "2026-12-02T01:00:02Z", kind: "network", text: "FORWARDED proxy.golang.org", routine: true},
+  {time: "2026-12-02T01:00:03Z", kind: "network", text: "DROPPED evil.example", routine: false}];
+  showTimeline(${JSON.stringify(name)}); true`);
+const shown = () => evaluate(`[...document.querySelectorAll("#drawer-body .timeline li")].map((li) => li.textContent).join("|")`);
+check(await until(async () => (await shown()).includes("DROPPED evil.example"), 5) && !(await shown()).includes("FORWARDED"),
+      "by default: the state change and the refusal, not the routine traffic");
+check(await evaluate(`document.querySelector("#drawer-actions .timeline-routine").textContent`) === "Show routine network traffic (2)",
+      "a button offers the routine traffic, counted");
+await evaluate(`document.querySelector("#drawer-actions .timeline-routine").click(); true`);
+check(await until(async () => (await shown()).includes("FORWARDED proxy.golang.org"), 5), "which shows it");
+await evaluate(`api = window.realApi; true`);
+
 chrome.close();
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

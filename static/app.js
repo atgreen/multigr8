@@ -1823,20 +1823,24 @@ async function showReview(name) {
 
 // A session's timeline: its states, tool calls, hook reports, approvals and network
 // flows, in order, newest at the bottom (multigr8-3wz.3).
-async function showTimeline(name) {
+async function showTimeline(name, all = false) {
   const title = `Timeline · ${titleOf(app.sessions.get(name) || {name})}`;
   openDrawer(title, el("p", {}, "Loading…"));
   const events = await api("GET", `/api/sessions/${encodeURIComponent(name)}/timeline`);
   if (!events.length) { openDrawer(title, el("p", {class: "muted"}, "Nothing has happened yet.")); return; }
   const time = (iso) => (iso || "").replace(/^\d{4}-\d\d-\d\dT/, "").replace(/(\.\d+)?Z$/, "");
+  // Lifecycle, exits, tools and refusals; traffic that went through on request (multigr8-ab7).
+  const routine = events.filter((e) => e.routine).length;
+  const toggle = routine ? [el("button", {class: "timeline-routine", onclick: () => showTimeline(name, !all)},
+                               all ? "Hide routine network traffic" : `Show routine network traffic (${routine})`)] : [];
   openDrawer(title, el("ol", {class: "timeline"},
-    ...events.map((e) => el("li", {class: `timeline-${e.kind}`},
+    ...events.filter((e) => all || !e.routine).map((e) => el("li", {class: `timeline-${e.kind}`},
       el("time", {datetime: e.time}, time(e.time)),
       el("span", {class: "timeline-kind"}, e.kind),
       el("span", {class: "timeline-text"}, e.text),
       // A finished turn's snapshot: start a new session from there (multigr8-uuz.6).
       ...(e.kind === "snapshot" ? [el("button", {class: "rewind", "data-snapshot": e.text,
-                                                  onclick: () => rewindSession(name, e.text)}, "Rewind here")] : [])))));
+                                                  onclick: () => rewindSession(name, e.text)}, "Rewind here")] : [])))), toggle);
   const list = $("#drawer-body .timeline");
   if (list) list.lastElementChild?.scrollIntoView({block: "end"});
 }

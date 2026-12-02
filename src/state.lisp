@@ -349,7 +349,11 @@ the history store, each as {time, kind, text}."
          (flows (map 'list (lambda (flow)
                              (obj "time" (or (jget flow "time") "") "kind" "network"
                                   "text" (format nil "~@[~A ~]~A" (jget flow "verdict")
-                                                 (or (jget flow "host") (jget flow "address") ""))))
+                                                 (or (jget flow "host") (jget flow "address") ""))
+                                  ;; Traffic that went through is shown on request; a
+                                  ;; held or refused connection always (multigr8-ab7).
+                                  "routine" (not (member (jget flow "verdict") '("PENDING" "DROPPED" "DENIED" "REFUSED")
+                                                         :test #'equal))))
                      (session-history name))))
     (coerce (stable-sort (append own (reverse flows)) #'string< :key (lambda (e) (jget e "time"))) 'vector)))
 
