@@ -499,10 +499,19 @@
   (let ((multigr8::*projects* (make-hash-table :test 'equal)))
     (setf (gethash "dirq" multigr8::*projects*)
           (multigr8::obj "spec" (multigr8::obj "repo" "https://github.com/atgreen/dirq.git")))
-    (is (equal "dirq" (multigr8::project-name-for-repo "https://github.com/atgreen/dirq")))
+    (is (equal "dirq" (multigr8::project-name-for-repo "https://git@GitHub.com/atgreen/dirq")))
     (is (equal "atgreen-other" (multigr8::project-name-for-repo "https://github.com/atgreen/other")))
     (signals multigr8::bad-request
-      (multigr8::create-project (multigr8::obj "repo" "https://github.com/atgreen/dirq"))))
+      (multigr8::create-project (multigr8::obj "repo" "https://github.com/atgreen/dirq")))
+    (is (equal "github.com/atgreen/dirq"
+               (multigr8::jget (multigr8::project-json (multigr8::obj "metadata" (multigr8::obj "name" "x")
+                                                                     "spec" (multigr8::obj "repo" "https://github.com/atgreen/dirq")))
+                               "title")))
+    ;; The same owner and name on another host is another repository, with a name of its own.
+    (setf (gethash "atgreen-dirq" multigr8::*projects*) (gethash "dirq" multigr8::*projects*))
+    (remhash "dirq" multigr8::*projects*)
+    (is (equal "cave-lab-labdroid-net-atgreen-dirq"
+               (multigr8::project-name-for-repo "https://cave.lab.labdroid.net/atgreen/dirq"))))
   (is (multigr8::validate-project-name "notes")))
 
 (test project-objects

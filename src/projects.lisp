@@ -35,23 +35,34 @@
     (bad-request "a project's name is lowercase letters, digits and dashes, starting with a letter, at most 50"))
   name)
 
+(defun repo-identity (repo)
+  "REPO as host/owner/name, the host in lowercase, without a user or .git: the same
+for every URL of one repository, and different for one name on two hosts; NIL for none."
+  (let ((project (repo-project repo))
+        (host (ignore-errors (nth-value 1 (parse-url repo)))))
+    (and project (plusp (length (or host "")))
+         (let ((host (string-downcase (subseq host (1+ (or (position #\@ host :from-end t) -1))))))
+           (format nil "~A/~A" host project)))))
+
 (defun repo-project-holder (repo)
-  "The name of the project that already holds REPO, by its owner and name, or NIL. Its
-name needn't be the one REPO would be given: \"New project\" names one as the operator
-likes (multigr8-43d)."
-  (let ((project (repo-project repo)))
-    (and project
+  "The name of the project that already holds REPO, or NIL. Its name needn't be the one
+REPO would be given: \"New project\" names one as the operator likes (multigr8-43d)."
+  (let ((identity (repo-identity repo)))
+    (and identity
          (with-state
            (loop for name being the hash-keys of *projects* using (hash-value object)
-                 when (equal project (repo-project (jget object "spec" "repo")))
+                 when (equal identity (repo-identity (jget object "spec" "repo")))
                    return name)))))
 
 (defun project-name-for-repo (repo)
   "The project a repository's sessions are in: the one holding it, else one named for
-its owner and name."
+its owner and name, or with its host too when another host's repository has that."
   (or (repo-project-holder repo)
-      (let ((project (repo-project repo)))
-        (and project (let ((name (slug project :max 50))) (and (plusp (length name)) name))))))
+      (flet ((name (text) (let ((name (and text (slug text :max 50)))) (and (plusp (length name)) name))))
+        (let ((short (name (repo-project repo))))
+          (if (and short (with-state (gethash short *projects*)))
+              (or (name (repo-identity repo)) short)
+              short)))))
 
 (defun project-namespace (name)
   "NAME's namespace: mg8-NAME, or, past 63 characters, cut short with a digest of NAME."
@@ -128,7 +139,7 @@ its owner and name."
 (defun project-json (object)
   (let ((spec (or (jget object "spec") (obj))) (name (object-name object)))
     (obj "name" name
-         "title" (or (jget spec "title") name)
+         "title" (or (jget spec "title") (repo-identity (jget spec "repo")) name)
          "repo" (or (jget spec "repo") :null)
          "namespace" (project-namespace name)
          "archived" (and (jget spec "archived") t)
@@ -275,7 +286,7 @@ change of the GUI's own (its finalizer, its status) isn't one to act on again."
   (let ((name (validate-project-name (or (jget spec "name") (project-name-for-repo (or (jget spec "repo") ""))))))
     (when (with-state (gethash name *projects*)) (bad-request "there is a project ~A already" name))
     (let ((holder (repo-project-holder (jget spec "repo"))))
-      (when holder (bad-request "project ~A holds ~A already" holder (repo-project (jget spec "repo")))))
+      (when holder (bad-request "project ~A holds ~A already" holder (repo-identity (jget spec "repo")))))
     (let ((made (kube-request "POST" (projects-path) :body (project-object name spec))))
       (project-event "ADDED" made))
     name))
