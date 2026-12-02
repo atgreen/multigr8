@@ -842,7 +842,9 @@ function inboxCardBody(s) {
   // A question is answered in the reply box below: no Answer button on the card.
   const actions = (a?.actions || []).filter((x) => !(a.kind === "question" && x.label === "Answer"))
     .map((x) => button(x.label, x.key, x.go, x.cls));
-  actions.push(button("Open", "o", () => openInPane(s.name)),
+  actions.push(button("Open", "o", () => openDecision(s.name)),
+               button("Changes", "", () => openOnTab(s.name, "changes")),
+               button("Activity", "", () => openOnTab(s.name, "activity")),
                button("Skip", "s", () => handled(s.name)),
                button("Stop", "x", () => act(s.name, "POST", "/stop", null, `Stopping ${titleOf(s)}`), "danger"));
   return {why, actions};
@@ -1397,7 +1399,7 @@ function renderNeedsAttention() {
     el("h2", {class: "section-title"}, `Needs attention · ${sessions.length}`),
     el("ul", {class: "attention-list"}, ...sessions.slice(0, 8).map((s) => {
       const next = attention(s)?.actions[0];
-      return el("li", {"data-attention": s.name, onclick: (event) => { if (!event.target.closest("button")) openInPane(s.name); }},
+      return el("li", {"data-attention": s.name, onclick: (event) => { if (!event.target.closest("button")) openDecision(s.name); }},
         stateBadge(s), el("span", {class: "attention-title"}, titleOf(s)),
         el("span", {class: "attention-note"}, attentionNote(s) || ""),
         ...(next ? [el("button", {class: next.cls, onclick: () => next.go()}, next.label)] : []));
@@ -1848,6 +1850,36 @@ function renderApprovals(pane, session) {
     el("span", {}, "Wants to reach "), el("strong", {}, approval.host),
     el("button", {class: "primary", onclick: () => answer(session.name, approval.host, true)}, "Allow"),
     el("button", {onclick: () => answer(session.name, approval.host, false)}, "Refuse"))));
+}
+
+// Open a session on a tab (multigr8-dmy.8).
+function openOnTab(name, tab) {
+  openInPane(name);
+  const pane = app.panes.find((p) => p.name === name);
+  if (pane) setPaneTab(pane, tab);
+  return pane;
+}
+
+// Open a session with what it waits on in view (multigr8-dmy.8): an approval's Allow
+// focused, a question's terminal, a failure's activity, a finished turn's changes.
+function openDecision(name) {
+  const s = app.sessions.get(name);
+  const kind = s ? attention(s)?.kind : null;
+  const tab = kind === "failed" ? "activity" : kind === "finished" ? "changes" : "terminal";
+  const pane = openOnTab(name, tab);
+  if (!pane) return;
+  pane.element.dataset.decision = kind || "";
+  if (kind === "permission") {
+    requestAnimationFrame(() => {
+      const box = $(".approvals", pane.element);
+      box.scrollIntoView({block: "nearest"});
+      box.classList.add("flash");
+      setTimeout(() => box.classList.remove("flash"), 1600);
+      box.querySelector("button.primary")?.focus();
+    });
+  } else if (kind === "question" || kind === "stuck" || kind === "login") {
+    pane.term?.focus();
+  }
 }
 
 async function answer(name, host, allow) {
