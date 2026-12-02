@@ -25,6 +25,8 @@ const app = {
   config: null,
   ctrl: false,
   view: "wall",          // the main area: "wall" or "panes"
+  loaded: false,         // the event stream's first sessions snapshot has landed (multigr8-154)
+  connection: "connecting",  // "connecting", "live" or "reconnecting"
 };
 
 // ---------------------------------------------------------------- utilities
@@ -813,7 +815,7 @@ function renderInbox() {
   const wanted = new Set(sessions.map((s) => s.name));
   for (const [name, card] of inbox.cards) if (!wanted.has(name)) { card.element.remove(); inbox.cards.delete(name); }
   if (!sessions.length) {
-    host.replaceChildren(el("p", {class: "inbox-zero"}, "Nothing needs you."));
+    host.replaceChildren(el("p", {class: "inbox-zero"}, app.loaded ? "Nothing needs you." : railEmptyText()));
     inbox.cards.clear();
     return;
   }
@@ -995,6 +997,16 @@ function navigatorCounts() {
   return counts;
 }
 
+// Until the first snapshot lands, a count of zero would be a claim (multigr8-154).
+function countText(count) {
+  return app.loaded ? String(count) : "…";
+}
+
+function railEmptyText() {
+  if (app.loaded) return "No sessions here.";
+  return app.connection === "reconnecting" ? "Reconnecting to the server…" : "Loading sessions…";
+}
+
 function renderNavigator() {
   const host = $("#navigator");
   const focused = document.activeElement?.closest?.("#navigator [data-nav]")?.dataset.nav;
@@ -1003,12 +1015,12 @@ function renderNavigator() {
   const entry = (kind, key, label, count, {top = false, title = "", attention = false} = {}) =>
     el("button", {class: `nav-entry ${top ? "top" : "nested"}${selected(kind, key) ? " selected" : ""}${attention && count ? " attention" : ""}`,
                   "data-nav": `${kind}:${key}`, "data-kind": kind, "data-key": key, title, role: "treeitem"},
-       el("span", {class: "nav-label"}, label), el("span", {class: "nav-count"}, String(count)));
+       el("span", {class: "nav-label"}, label), el("span", {class: "nav-count"}, countText(count)));
   const section = (id, label, total, entries) => {
     const open = !app.collapsed.has(id);
     return [el("button", {class: "nav-head", "data-nav": `section:${id}`, "data-section": id, "aria-expanded": String(open)},
                el("span", {class: "chevron"}, open ? "▾" : "▸"), el("span", {class: "nav-label"}, label),
-               el("span", {class: "nav-count"}, String(total))),
+               el("span", {class: "nav-count"}, countText(total))),
             ...(open ? (entries.length ? entries : [el("div", {class: "nav-none"}, "none")]) : [])];
   };
   const sum = (map) => [...map.values()].reduce((a, b) => a + b, 0);
@@ -1187,7 +1199,8 @@ function renderRail() {
   if (inbox) renderInbox();
   if (review) renderReview();
   const order = inbox || review ? [] : railOrder();
-  $("#rail-empty").hidden = inbox || review || order.length > 0;
+  $("#rail-empty").hidden = inbox || review || (app.loaded && order.length > 0);
+  $("#rail-empty").textContent = railEmptyText();
   const width = list.clientWidth;
   const columns = Math.max(1, Math.floor((width + TILE_GAP) / (TILE_W + TILE_GAP)));
   const tileWidth = Math.max(0, (width - (columns - 1) * TILE_GAP) / columns);
@@ -1955,9 +1968,17 @@ function applySession(session) {
 
 function followEvents() {
   const events = new EventSource("/api/events");
-  events.addEventListener("open", () => { $("#connection").textContent = "live"; $("#connection").className = "connection live"; });
-  events.addEventListener("error", () => { $("#connection").textContent = "reconnecting…"; $("#connection").className = "connection"; });
+  events.addEventListener("open", () => {
+    app.connection = "live";
+    $("#connection").textContent = "live"; $("#connection").className = "connection live";
+  });
+  events.addEventListener("error", () => {
+    app.connection = "reconnecting";
+    $("#connection").textContent = "reconnecting…"; $("#connection").className = "connection";
+    scheduleRail();
+  });
   events.addEventListener("sessions", (event) => {
+    app.loaded = true;
     app.sessions.clear();
     for (const session of JSON.parse(event.data)) app.sessions.set(session.name, session);
     rail.order = null;
