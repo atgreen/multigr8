@@ -10,8 +10,8 @@
   (approvals '())
   ;; When tmux last saw output, for agents without hooks.
   (activity nil)
-  ;; The state browsers were last told.
-  (published nil)
+  ;; The state, and the agent's state, browsers were last told.
+  (published nil) (agent-state-published nil)
   ;; What the agent is doing, from its last tool call, and when browsers were last
   ;; told of it (multigr8-3wz.1).
   (doing nil) (doing-published 0) (doing-time nil)
@@ -458,6 +458,7 @@ the history store, each as {time, kind, text}."
         (setf (gethash "since" json) (iso-time (session-since record)))))
     (publish "session" json)
     (mark-mission-dirty (jget json "mission"))
+    (setf (session-agent-state-published record) (jget json "agentState"))
     (let ((state (jget json "state")))
       (setf (session-published record) state)
       (when (and previous-state (not (equal state previous-state))
@@ -1067,11 +1068,13 @@ what it spent since its last report to today's (multigr8-666.5)."
 
 (defun publish-clock-changes ()
   "Tell browsers of states the clock changed, not an event: a session without hooks
-that has been quiet too long is now idle, or needs you (multigr8-20k.7)."
+that has been quiet too long is now idle, or needs you (multigr8-20k.7); an agent
+whose output is no longer recent isn't working (multigr8-dmy.16)."
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((published (session-published record)))
       (when (and published (session-claim record)
-                 (not (equal published (with-state (session-state record)))))
+                 (with-state (or (not (equal published (session-state record)))
+                                 (not (equal (session-agent-state-published record) (agent-state record))))))
         (changed record published)))))
 
 (defun spawn (name function)
