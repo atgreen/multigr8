@@ -36,7 +36,7 @@ check((await text(".mission-summary details pre"))?.includes("One test per sessi
 const meta = await text(".mission-meta");
 check(meta.includes("One session per item") && meta.includes("at most 3 at once") && meta.includes("80%"),
       `the strategy, in words, and its limits: ${meta}`);
-check(await text(".mission-counts") === "1 of 5 done · 1 waiting on you · 1 failed · 1 working · 1 not started",
+check(await text(".mission-counts") === "1 of 5 complete · 1 needs attention · 1 failed · 1 working · 1 not started",
       `progress by state: ${await text(".mission-counts")}`);
 check(await text(".mission-blocked") === "2 blocked: first below", "blocked work is called out");
 // The bar fills with done work only (multigr8-dmy.3): one of five done is a fifth.
@@ -63,9 +63,9 @@ check(JSON.stringify(big.slice(0, 2).sort()) === JSON.stringify(["dns-test", "wa
 await evaluate(`(() => { app.missions.set("solo", {name: "solo", brief: "One thing", strategy: "solo", items: 0, agent: "claude"});
   app.sessions.set("s-solo", {name: "s-solo", title: "One thing", state: "needs-you", mission: "solo", agent: "claude", since: "${since}"});
   select({kind: "mission", key: "solo"}); })()`);
-await until(async () => (await text(".mission-counts"))?.startsWith("0 of 1 done"), 5);
+await until(async () => (await text(".mission-counts"))?.startsWith("0 of 1 complete"), 5);
 check(parseFloat(await fill()) === 0, `0 of 1 done fills nothing (${await fill()})`);
-check((await text(".mission-counts")) === "0 of 1 done · 1 waiting on you", `the rest said beside it (${await text(".mission-counts")})`);
+check((await text(".mission-counts")) === "0 of 1 complete · 1 needs attention", `the rest said beside it (${await text(".mission-counts")})`);
 // Still planning its items: a planning bar, and no count of items it hasn't got.
 await evaluate(`(() => { const m = app.missions.get("solo"); app.missions.set("solo", {...m, strategy: "pipeline", status: {phase: "Planning"}});
   missionView.key = null; renderRail(); })()`);

@@ -601,7 +601,8 @@ function bulkActions() {
 
 // Best of N (multigr8-5co.4): its sessions side by side, and one kept.
 async function showCompare(mission) {
-  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission)
+  const chosen = new Set([...app.marked].filter((n) => app.sessions.get(n)?.mission === mission));
+  const sessions = [...app.sessions.values()].filter((s) => s.mission === mission && (chosen.size < 2 || chosen.has(s.name)))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
   const title = `Compare · ${mission}`;
   openDrawer(title, el("p", {}, "Reading what each changed…"));
@@ -639,7 +640,11 @@ function renderBulk() {
   for (const name of app.marked) if (!app.sessions.has(name)) app.marked.delete(name);
   bar.hidden = app.marked.size === 0;
   $("#select-all").hidden = ["inbox", "review", "missions"].includes(app.selection.kind) || app.marked.size > 0;
-  $("#compare").hidden = !(app.selection.kind === "mission" && app.missions.get(app.selection.key)?.strategy === "bestOf");
+  // Best of N: Compare once two or more results are marked (multigr8-dmy.9).
+  const bestOf = app.selection.kind === "mission" && app.missions.get(app.selection.key)?.strategy === "bestOf";
+  const marked = [...app.marked].filter((n) => app.sessions.get(n)?.mission === app.selection.key);
+  $("#compare").hidden = !(bestOf && marked.length >= 2);
+  $("#compare").textContent = `Compare ${marked.length} results`;
   if (bar.hidden) return;
   bar.replaceChildren(el("span", {class: "bulk-count"}, `${app.marked.size} marked`),
     ...bulkActions().map(([label, run]) =>
@@ -1368,7 +1373,8 @@ function railRowContent(session) {
 
 // The Overview (multigr8-dmy.5): a filter bar, Needs attention, and a table of sessions.
 function overviewShown() {
-  return ["view", "saved", "project", "pinned"].includes(app.selection.kind) && app.view === "wall";
+  // A mission's sessions are a table of its work items too (multigr8-dmy.9).
+  return ["view", "saved", "project", "pinned", "mission"].includes(app.selection.kind) && app.view === "wall";
 }
 function tableMode() {
   return overviewShown() && !window.matchMedia("(max-width: 700px)").matches;
@@ -1417,6 +1423,7 @@ function tableRowContent(session) {
   return [
     el("span", {class: "cell task"}, el("span", {class: "session-title"}, titleOf(session)),
        el("span", {class: "session-meta"}, [session.agent, session.mission ? missionTitle(session.mission) : session.branch,
+                                            session.spend ? dollars(session.spend.usd) : null,
                                             ...(session.tags || []).map((t) => `#${t}`)].filter(Boolean).join(" · "))),
     el("span", {class: "cell state"}, stateBadge(session)),
     el("span", {class: "cell repo", title: session.repo || ""}, repoShort(session.repo) || "—"),
@@ -1425,6 +1432,7 @@ function tableRowContent(session) {
     el("span", {class: "cell updated", title: updated || ""}, updated ? ago(updated) : ""),
     // Its next action, as on a tile (multigr8-6h3), and its pin.
     el("span", {class: "cell actions"}, ...(next ? [el("button", {class: `row-action ${next.cls}`, title: next.label}, next.label)] : []),
+       ...(session.mission ? [el("button", {class: "open-changes", title: "What this item changed"}, "Changes")] : []),
        el("button", {class: "open-beside icon-button", title: "Open beside the sessions you have open", "aria-label": "Open beside"}, "⧉"),
        el("button", {class: `pin${app.pins.has(session.name) ? " on" : ""}`, title: "Pin", "aria-label": "Pin"}, "★")),
   ];
@@ -1451,14 +1459,16 @@ const strategyWords = {
   bestOf: "Best of N on the brief: keep one take", pipeline: "A plan first, then one session per step",
   solo: "One session",
 };
+// "3 of 8 complete · 2 working · 1 needs attention · 2 queued" (multigr8-dmy.9).
 const missionGroups = [
-  ["done", "done", (s) => s.state === "finished" || s.state === "stopped"],
-  ["waiting", "waiting on you", (s) => s.state === "needs-you" || s.state === "stuck"],
+  ["done", "complete", (s) => s.state === "finished" || s.state === "stopped"],
+  ["waiting", "need attention", (s) => s.state === "needs-you" || s.state === "stuck"],
   ["failed", "failed", (s) => s.state === "failed"],
   ["working", "working", (s) => ["starting", "working", "idle"].includes(s.state)],
   ["queued", "queued", (s) => s.state === "queued"],
 ];
 const missionView = {key: null};
+const groupWords = (g, words, n) => (g === "waiting" && n === 1 ? "needs attention" : words);
 
 function renderMissionSummary() {
   const host = $("#mission-summary");
@@ -1497,13 +1507,19 @@ function renderMissionSummary() {
          el("p", {class: "mission-counts"}, ["Planning its items",
            ...missionGroups.filter(([g]) => counts[g]).map(([g, words]) => `plan session ${words}`)].join(" · "))]
       : [el("div", {class: "mission-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total),
-                    "aria-valuenow": String(counts.done), "aria-label": `${counts.done} of ${total} done`},
+                    "aria-valuenow": String(counts.done), "aria-label": `${counts.done} of ${total} complete`},
             el("span", {class: "fill", style: `width: ${total ? (100 * counts.done / total).toFixed(1) : 0}%`})),
-         el("p", {class: "mission-counts"}, [`${counts.done} of ${total} done`,
-           ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`),
+         el("p", {class: "mission-counts"}, [`${counts.done} of ${total} complete`,
+           ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${groupWords(g, words, counts[g])}`),
            ...(notMade > 0 ? [`${notMade} not started`] : [])].join(" · "))]),
-    // Its sessions are the tiles below, each once, blocked work first (multigr8-dmy.2).
-    ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: first below`)] : []));
+    // Its sessions are the table below, each once, blocked work first (multigr8-dmy.2);
+    // the items not started yet are listed here (multigr8-dmy.9).
+    ...(blocked ? [el("p", {class: "mission-blocked"}, `${blocked} blocked: first below`)] : []),
+    ...((() => {
+      const waiting = (mission.work || []).filter((w) => !app.sessions.has(w.session));
+      return waiting.length ? [el("details", {class: "mission-unstarted"}, el("summary", {}, `Not started (${waiting.length})`),
+        el("ol", {}, ...waiting.slice(0, 200).map((w) => el("li", {}, w.title || w.session))))] : [];
+    })()));
 }
 
 // The Missions page (multigr8-dmy.4): every mission, its state and how far it has got.
@@ -1531,8 +1547,8 @@ function renderMissionsIndex() {
       el("span", {class: "mission-progress small", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total),
                   "aria-valuenow": String(counts.done)},
          el("span", {class: "fill", style: `width: ${total ? (100 * counts.done / total).toFixed(1) : 0}%`})),
-      el("span", {class: "missions-counts"}, [`${counts.done} of ${total} done`,
-        ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${words}`)].join(" · ")));
+      el("span", {class: "missions-counts"}, [`${counts.done} of ${total} complete`,
+        ...missionGroups.filter(([g]) => g !== "done" && counts[g]).map(([g, words]) => `${counts[g]} ${groupWords(g, words, counts[g])}`)].join(" · ")));
   })) : el("p", {class: "muted"}, "No missions yet. New mission sets many sessions to work on one brief, an item each."));
 }
 
@@ -1585,8 +1601,8 @@ function missionPhaseLine(mission) {
     try { await api("POST", `/api/missions/${encodeURIComponent(mission.name)}/${verb}`); }
     catch (error) { toast(error.message, "error"); }
   }}, label);
-  const pause = act("pause", "Pause", "Start nothing new; running sessions go on");
-  const stop = act("stop", "Stop", "Stop every session, keeping their workspaces, and start no more");
+  const pause = act("pause", "Pause new sessions", "Start nothing new; the sessions already running go on");
+  const stop = act("stop", "Stop all sessions", "Stop every session of this mission and start no more; their workspaces are kept");
   const cont = act("continue", "Continue", mission.hold === "stop" ? "Start its stopped sessions again, as the caps allow" : "Start sessions again");
   const archive = el("button", {"data-mission-action": "archive", title: "Out of the sidebar, its record kept",
                                 onclick: () => archiveMission(mission, true)}, "Archive");
@@ -1707,6 +1723,7 @@ function followRail() {
     if (event.target.closest(".pin")) { togglePin(item.dataset.name); return; }
     if (event.target.closest(".tag-edit")) { editTags(item.dataset.name); return; }
     if (event.target.closest(".open-beside")) { openBeside(item.dataset.name); return; }
+    if (event.target.closest(".open-changes")) { openOnTab(item.dataset.name, "changes"); return; }
     // A row's next action, worked out again for the session as it is now (multigr8-6h3).
     if (event.target.closest(".row-action")) {
       const s = app.sessions.get(item.dataset.name);

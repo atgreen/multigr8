@@ -73,10 +73,10 @@ await evaluate(`document.querySelector('#filter-bar [data-filter="all"]').click(
 check(await evaluate(`!!document.querySelector('#navigator [data-add-view]') && !!document.querySelector('#navigator [data-nav="pinned:"]')`),
       "saved views and pins stay in the sidebar");
 
-// A mission keeps its tiles.
+// A mission is a table of its work items too (multigr8-dmy.9).
 await evaluate(`select({kind: "mission", key: [...app.missions.keys()][0]})`);
 await sleep(300);
-check(await evaluate(`!$("#session-list").classList.contains("table") && $("#table-head").hidden`), "a mission keeps its tiles");
+check(await evaluate(`$("#session-list").classList.contains("table") && !$("#table-head").hidden`), "a mission is a table too");
 
 // An empty Inbox says you're caught up, and what would come.
 await evaluate(`app.sessions.forEach((s, n) => { if (needsYou(s) || s.approvals?.length) app.sessions.set(n, {...s, state: "working", approvals: []}); }); select({kind: "inbox"})`);

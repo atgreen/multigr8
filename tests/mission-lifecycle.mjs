@@ -40,13 +40,13 @@ const click = (verb) => evaluate(`document.querySelector('#mission-summary [data
 const dot = () => evaluate(`document.querySelector('[data-nav="mission:${name}"] .phase-dot')?.getAttribute("aria-label") ?? null`);
 
 check(await until(async () => (await phase()) === "Running", 10), "the summary says Running");
-check(await buttons() === "Pause,Stop,Delete…", `with Pause, Stop and Delete (${await buttons()})`);
+check(await buttons() === "Pause new sessions,Stop all sessions,Delete…", `with Pause, Stop and Delete (${await buttons()})`);
 check(await dot() === "Running", `and the sidebar marks it (${await dot()})`);
 
 // Paused: the running one goes on, nothing new starts.
 await click("pause");
 check(await until(async () => (await phase()) === "Paused", 10), "Pause: Paused");
-check(await buttons() === "Continue,Stop,Archive,Delete…", `then Continue, Stop, Archive and Delete (${await buttons()})`);
+check(await buttons() === "Continue,Stop all sessions,Archive,Delete…", `then Continue, Stop, Archive and Delete (${await buttons()})`);
 check((await mission(name)).status?.reason?.includes("nothing new starts"), "and says what pausing does");
 // Its running session stops, so its cap has room: still nothing starts.
 const running = (await sessionsOf(name)).find((s) => s.state === "working");

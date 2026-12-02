@@ -57,7 +57,8 @@ await until(async () => await evaluate(`!$("#mission-summary").hidden`), 10);
 check(await evaluate(`document.querySelector(".mission-name code")?.textContent`) === mission.name, "the summary shows its name to copy");
 check(await evaluate(`!!document.querySelector(".mission-name .copy-name")`), "with a Copy button");
 // Each session once: the tiles, not again in the summary.
-check(await evaluate(`document.querySelectorAll("#mission-summary li").length`) === 0, "the summary doesn't list them again");
+check(await evaluate(`[...document.querySelectorAll("#mission-summary li")].filter((li) => !li.closest(".mission-unstarted")).length`) === 0,
+      "the summary doesn't list them again (only items not started)");
 const listed = await evaluate(`railOrder()`);
 check(listed.length > 0 && new Set(listed).size === listed.length, `each tile once (${listed.length})`);
 // A session in a mission names the mission by its title.

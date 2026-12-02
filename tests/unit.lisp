@@ -1702,3 +1702,11 @@
     ;; Claude Code's prompt is followed by a no-break space.
     (is (equal "Done." (line "Done." (format nil "❯~C" (code-char 160)))))
     (is (equal "Done." (line "Done." (format nil "❯~Cfix it" (code-char 160)))))))
+
+(test a-missions-json-lists-its-work-items
+  ;; multigr8-dmy.9: items not started yet are listed by title.
+  (let ((json (multigr8::mission-json
+               (multigr8::parse-json "{\"metadata\": {\"name\": \"m\"},
+                 \"spec\": {\"brief\": \"Fix\", \"strategy\": \"parallel\", \"items\": [\"raft test\", \"wal test\"]}}"))))
+    (is (equalp '("raft test" "wal test") (map 'list (lambda (w) (multigr8::jget w "title")) (multigr8::jget json "work"))))
+    (is (equalp '("s-m-1" "s-m-2") (map 'list (lambda (w) (multigr8::jget w "session")) (multigr8::jget json "work"))))))

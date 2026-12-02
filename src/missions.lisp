@@ -48,6 +48,10 @@
          "spend" (mission-spend (object-name object))
          "usageCeiling" (or (jget spec "usageCeiling") :null)
          "hold" (or (jget spec "hold") :null)
+         ;; Its work items: each session it asks for, by title, made or not (multigr8-dmy.9).
+         "work" (coerce (loop for (name . session) in (ignore-errors (mission-sessions object))
+                              collect (obj "session" name "title" (jget session "title")))
+                        'vector)
          "status" (or (jget object "status") (obj)))))
 
 (defun missions-json ()

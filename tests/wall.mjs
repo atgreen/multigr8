@@ -25,7 +25,8 @@ await sleep(300);
 const tiles = await evaluate(`[...document.querySelectorAll("#session-list li")].map((li) => ({
   name: li.dataset.name, left: li.style.left, className: li.className}))`);
 check(tiles.length > 0 && tiles.length < 100, `only the tiles in view are in the page (${tiles.length} of 100)`);
-check(new Set(tiles.map((t) => t.left)).size > 1, `in several columns (${new Set(tiles.map((t) => t.left)).size})`);
+// A mission is a table of its work items, one a line (multigr8-dmy.9).
+check(new Set(tiles.map((t) => t.left)).size === 1, `one item a line (${new Set(tiles.map((t) => t.left)).size} columns)`);
 check(await evaluate(`!document.querySelector("#wall").hidden && document.querySelector("#workspace").hidden`),
       "the wall shows and the panes don't");
 check(await evaluate(`document.querySelector("#list-head").textContent.startsWith("Mission: " + missionTitle("mission-0") + " · 100")`),

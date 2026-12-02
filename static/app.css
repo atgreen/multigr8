@@ -512,3 +512,10 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .approvals.flash { animation: decision-flash 1.6s ease-out; }
 @keyframes decision-flash { 0%, 40% { box-shadow: inset 0 0 0 2px var(--needs); } 100% { box-shadow: none; } }
 @media (prefers-reduced-motion: reduce) { .approvals.flash { animation: none; outline: 2px solid var(--needs); } }
+
+/* A mission's work items (multigr8-dmy.9). */
+.mission-unstarted { margin: 6px 0 0; font-size: 13px; }
+.mission-unstarted summary { cursor: pointer; color: var(--muted); }
+.mission-unstarted ol { margin: 4px 0 0; padding-left: 22px; color: var(--muted); max-height: 30vh; overflow: auto; }
+#session-list.table .open-changes { font-size: 12px; padding: 1px 8px; opacity: .6; }
+#session-list.table li:hover .open-changes { opacity: 1; }

@@ -25,7 +25,12 @@ check(await until(async () => (await evaluate(`[...app.sessions.values()].filter
       "a best-of-3 mission makes its 3 takes");
 await evaluate(`select({kind: "mission", key: "onboarding"}); true`);
 await sleep(200);
-check(await evaluate(`!document.querySelector("#compare").hidden`), "its wall offers Compare");
+// Compare waits for two or more marked results (multigr8-dmy.9): mark all three.
+check(await evaluate(`document.querySelector("#compare").hidden`), "Compare waits for marked results");
+await evaluate(`document.querySelector("#select-all").click(); true`);
+await sleep(200);
+check(await evaluate(`!document.querySelector("#compare").hidden && document.querySelector("#compare").textContent === "Compare 3 results"`),
+      "with all three marked, it offers Compare 3 results");
 await evaluate(`document.querySelector("#compare").click(); true`);
 check(await until(async () => (await evaluate(`document.querySelectorAll("#drawer-body .compare tbody tr").length`)) === 3, 10),
       "Compare lists the 3 side by side");
