@@ -35,10 +35,23 @@
     (bad-request "a project's name is lowercase letters, digits and dashes, starting with a letter, at most 50"))
   name)
 
-(defun project-name-for-repo (repo)
-  "The project a repository's sessions are in: its owner and name, as a name."
+(defun repo-project-holder (repo)
+  "The name of the project that already holds REPO, by its owner and name, or NIL. Its
+name needn't be the one REPO would be given: \"New project\" names one as the operator
+likes (multigr8-43d)."
   (let ((project (repo-project repo)))
-    (and project (let ((name (slug project :max 50))) (and (plusp (length name)) name)))))
+    (and project
+         (with-state
+           (loop for name being the hash-keys of *projects* using (hash-value object)
+                 when (equal project (repo-project (jget object "spec" "repo")))
+                   return name)))))
+
+(defun project-name-for-repo (repo)
+  "The project a repository's sessions are in: the one holding it, else one named for
+its owner and name."
+  (or (repo-project-holder repo)
+      (let ((project (repo-project repo)))
+        (and project (let ((name (slug project :max 50))) (and (plusp (length name)) name))))))
 
 (defun project-namespace (name)
   "NAME's namespace: mg8-NAME, or, past 63 characters, cut short with a digest of NAME."
@@ -261,6 +274,8 @@ change of the GUI's own (its finalizer, its status) isn't one to act on again."
   (when *projects-off* (bad-request "Projects need the Project resource on the cluster: kubectl apply -f deploy/crd.yaml"))
   (let ((name (validate-project-name (or (jget spec "name") (project-name-for-repo (or (jget spec "repo") ""))))))
     (when (with-state (gethash name *projects*)) (bad-request "there is a project ~A already" name))
+    (let ((holder (repo-project-holder (jget spec "repo"))))
+      (when holder (bad-request "project ~A holds ~A already" holder (repo-project (jget spec "repo")))))
     (let ((made (kube-request "POST" (projects-path) :body (project-object name spec))))
       (project-event "ADDED" made))
     name))

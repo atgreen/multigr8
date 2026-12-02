@@ -255,11 +255,14 @@ async function showPasskeys() {
 let projectList = [];
 const loadProjects = () => api("GET", "/api/projects").then((list) => { projectList = list; }).catch(() => {});
 
+// A repository's URL makes the project its sessions go in; a name, one for work
+// without a repository (multigr8-43d).
 async function newProject() {
-  const name = prompt("New project: a name of lowercase letters, digits and dashes");
-  if (!name) return;
+  const answer = (prompt("New project: a repository's URL, or a name (lowercase letters, digits and dashes) for work without one") || "").trim();
+  if (!answer) return;
+  const body = /^[a-z][a-z0-9+.-]*:\/\/|^git@/i.test(answer) ? {repo: answer} : {name: answer, title: answer};
   try {
-    await api("POST", "/api/projects", {name: name.trim(), title: name.trim()});
+    const {name} = await api("POST", "/api/projects", body);
     toast(`Made project ${name}: its namespace is mg8-${name}`);
   } catch (error) { toast(error.message, "error"); }
 }

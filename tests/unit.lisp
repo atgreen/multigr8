@@ -495,6 +495,14 @@
     (is (<= (length namespace) 63))
     (is (string/= namespace (multigr8::project-namespace (concatenate 'string long "b")))))
   (signals multigr8::bad-request (multigr8::validate-project-name "Not Valid"))
+  ;; A repository goes to the project holding it, whatever its name (multigr8-43d).
+  (let ((multigr8::*projects* (make-hash-table :test 'equal)))
+    (setf (gethash "dirq" multigr8::*projects*)
+          (multigr8::obj "spec" (multigr8::obj "repo" "https://github.com/atgreen/dirq.git")))
+    (is (equal "dirq" (multigr8::project-name-for-repo "https://github.com/atgreen/dirq")))
+    (is (equal "atgreen-other" (multigr8::project-name-for-repo "https://github.com/atgreen/other")))
+    (signals multigr8::bad-request
+      (multigr8::create-project (multigr8::obj "repo" "https://github.com/atgreen/dirq"))))
   (is (multigr8::validate-project-name "notes")))
 
 (test project-objects
