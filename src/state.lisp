@@ -18,6 +18,9 @@
   ;; The screen its own process last pushed, when, and its last line: the live line
   ;; of an agent without tool hooks (multigr8-3wz.2).
   (screen nil) (screen-time nil) (last-line nil) (last-line-time nil)
+  ;; What the screen says, less the agent's own furniture, and when that last changed:
+  ;; the output that counts as work (multigr8-dmy.1).
+  (content nil) (content-time nil)
   ;; Its recent screens, as (hash . time), newest first: a loop shows as the same few.
   (screen-history '())
   ;; What happened, as (time kind text), newest first (multigr8-3wz.3).
@@ -253,8 +256,10 @@ gr8s's approvals and the terminal's own output count: nothing is guessed
   (when (equal (workspace-state record) "online")
     (let* ((agent (let ((claim (session-claim record))) (and claim (annotation claim (note "agent")))))
            (hook (session-hook-state record))
-           ;; Output, as tmux saw it or as the session's own pushed screen changed.
-           (activity (let ((times (remove nil (list (session-activity record) (session-screen-time record)))))
+           ;; Output: what its screen says changing, not its interface redrawing; and,
+           ;; for an agent without hooks, tmux's word that the window had output.
+           (activity (let ((times (remove nil (list (and (not (agent-has-hooks-p agent)) (session-activity record))
+                                                    (session-content-time record)))))
                        (and times (reduce #'max times))))
            (recent (and activity (<= (- now activity) +recent-output-seconds+))))
       (cond ((session-approvals record) "awaiting")
@@ -630,6 +635,14 @@ line, a turn's spinner or tally (multigr8-dmy.2)."
             (and close (< (+ close 2) (length lower)) (digit-char-p (char lower (+ close 2)))))
           (and (> (length line) 1) (find (char line 0) "✻✶✳✢✽·") (char= (char line 1) #\Space))))))
 
+(defun screen-content (screen)
+  "SCREEN's lines that say something, as one string: not blank, not SCREEN-CHROME-P."
+  (format nil "~{~A~^~%~}"
+          (loop for line in (split-lines screen)
+                for trimmed = (string-trim '(#\Space #\Tab) (substitute #\Space (code-char 160) line))
+                when (and (plusp (length trimmed)) (not (screen-chrome-p trimmed)))
+                  collect trimmed)))
+
 (defun meaningful-screen-line (screen)
   "The last line of SCREEN that says something: not empty and not SCREEN-CHROME-P. A
 no-break space, as Claude Code puts after its prompt, counts as a space."
@@ -644,7 +657,9 @@ non-empty line, telling browsers when that line changed, at most once a second."
   (let ((record (session-record name)))
     (when record
       (let* ((screen (cap-screen (or text "")))
-             (line (meaningful-screen-line screen)))
+             (line (let ((found (meaningful-screen-line screen)))
+                     (and found (truncate-string (string-trim " " found) 80))))
+             (content (screen-content screen)))
         (let ((changed-line (with-state
                               ;; Only a change is progress, and goes in the history.
                               (unless (equal screen (session-screen record))
@@ -654,8 +669,14 @@ non-empty line, telling browsers when that line changed, at most once a second."
                                         (session-screen-history record)
                                         (subseq (cons (cons (sxhash screen) now) (session-screen-history record))
                                                 0 (min 8 (1+ (length (session-screen-history record))))))))
+                              ;; An agent's interface redraws its hints and prompt box
+                              ;; when idle: only a change in what it says is work.
+                              (unless (equal content (session-content record))
+                                (setf (session-content record) content
+                                      (session-content-time record) (get-universal-time)))
+                              ;; Compared as kept, so an unchanged line isn't news.
                               (unless (equal line (session-last-line record))
-                                (setf (session-last-line record) (and line (truncate-string (string-trim " " line) 80))
+                                (setf (session-last-line record) line
                                       (session-last-line-time record) (get-universal-time))
                                 t))))
           (when changed-line (publish-soon record)))))))

@@ -1664,8 +1664,10 @@
       ;; A Claude session that has reported nothing, and is quiet: unknown.
       (is (equal "unknown" (ag)))
       (is (equal "unknown" (ag :activity (- now 600))))
-      ;; Its terminal just had output: working.
-      (is (equal "working" (ag :activity (- now 5))))
+      ;; What its screen says just changed: working.
+      (let ((r (record)))
+        (setf (multigr8::session-content-time r) (- now 5))
+        (is (equal "working" (multigr8::agent-state r :now now))))
       ;; What it reported.
       (is (equal "working" (ag :hook "working")))
       (is (equal "idle" (ag :hook "finished")))
@@ -1677,10 +1679,20 @@
       (is (equal "working" (ag :agent "bash" :activity (- now 2))))
       (is (equal "unknown" (ag :agent "bash")))
       (is (equal "exited" (ag :agent "bash" :hook "finished")))
-      ;; A screen the session pushed just now is output too.
+      ;; What its screen says changing just now is output too.
       (let ((r (record :agent "bash")))
-        (setf (multigr8::session-screen-time r) (- now 3))
-        (is (equal "working" (multigr8::agent-state r :now now)))))))
+        (setf (multigr8::session-content-time r) (- now 3))
+        (is (equal "working" (multigr8::agent-state r :now now))))
+      ;; For an agent with hooks, tmux's window activity is its interface redrawing.
+      (is (equal "unknown" (ag :agent "claude" :activity (- now 2)))))))
+
+(test an-idle-agents-redrawn-interface-isnt-work
+  ;; multigr8-dmy.1: Claude at its prompt read Working when its interface redrew.
+  (let ((idle (format nil "● Done, the fix is in.~%~%✻ Crunched for 21s · done 5:35 PM~%──────~%❯ ~%──────~%  ⏵⏵ auto mode on (shift+tab to cycle)"))
+        (hint (format nil "● Done, the fix is in.~%~%✻ Crunched for 21s · done 5:35 PM~%──────~%❯ ~%──────~%  ? for shortcuts")))
+    (is (equal (multigr8::screen-content idle) (multigr8::screen-content hint)))
+    (is (not (equal (multigr8::screen-content idle)
+                    (multigr8::screen-content (format nil "● Done, the fix is in.~%● Now the tests.")))))))
 
 (test a-sessions-activity-line-skips-the-agents-furniture
   ;; multigr8-dmy.2: cards showed "⏵⏵ auto mode on (shift+tab to cycle)".
