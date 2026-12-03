@@ -106,14 +106,20 @@ NIL, and any other failure signals a KUBE-ERROR."
   "When each watched path last heard from the server, an event or a bookmark: its
 lag, on the health page.")
 
+(defparameter *watch-grace-seconds* 30
+  "How long past its timeoutSeconds a watch waits for the server's closing chunk.")
+
 (defun kube-watch (path handler &key query resource-version (kube *kube*) (timeout-seconds 300))
   "Watch the collection at PATH, calling HANDLER with each event's type and object,
-until the server ends the watch. Returns the last resourceVersion seen."
+until the server ends the watch, or until it has said nothing for longer than the
+server would keep it open. Returns the last resourceVersion seen."
   ;; A quiet collection sends nothing for as long as the server keeps the watch
-  ;; open, so the socket may wait out timeoutSeconds, plus time for the server's
-  ;; closing chunk (multigr8-20k.6).
+  ;; open, so a read may wait out timeoutSeconds, plus time for the server's closing
+  ;; chunk (multigr8-20k.6). Past that the connection is dead, as one is after the
+  ;; laptop it runs on sleeps or changes networks: the watch ends, to be reopened,
+  ;; a deadline in this thread as watch-flows has (multigr8-fx2).
   (multiple-value-bind (stream socket)
-      (open-connection (api-url kube path) :tls (kube-tls kube) :timeout (+ timeout-seconds 30))
+      (open-connection (api-url kube path) :tls (kube-tls kube))
     (unwind-protect
          (let ((last resource-version))
            (write-head stream
@@ -136,7 +142,13 @@ until the server ends the watch. Returns the last resourceVersion seen."
                                     :message (or (jget body "message") "watch refused"))))
              (setf (gethash path *watch-seen*) (get-universal-time))
              (loop with next = (make-line-reader stream headers)
-                   for line = (funcall next)
+                   for line = (handler-case
+                                  (sb-sys:with-deadline (:seconds (+ timeout-seconds *watch-grace-seconds*))
+                                    (funcall next))
+                                (sb-sys:deadline-timeout ()
+                                  (log-warn "watch ~A: nothing for ~Ds; reopening"
+                                            path (+ timeout-seconds *watch-grace-seconds*))
+                                  nil))
                    while line
                    when (plusp (length line))
                      do (setf (gethash path *watch-seen*) (get-universal-time))

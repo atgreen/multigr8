@@ -469,13 +469,22 @@ file with placeholders for the session to start with (logins.lisp)."
   "True when a slot may have freed (a session stopped, its Pod went) or a session
 queued, so the queue looks within a second (RUN-QUEUE).")
 
+(defun pod-made (pod)
+  "Take POD, as the API answered, as the watch would: a Pod the GUI made is known at
+once, not when the watch catches up, which a dead watch never does (multigr8-fx2)."
+  (when pod (pod-event "ADDED" pod)))
+
 (defun create-pod-for (claim)
-  "Make the Pod of the session CLAIM records."
+  "Make the Pod of the session CLAIM records. One that already exists is the one
+the GUI meant to make, missed by its watch: it is taken as made."
   (let* ((name (object-name claim))
          (spec (claim-spec claim))
          (credentials (prepare-egress name spec)))
-    (kube-request "POST" (ns-path (sessions-namespace) "pods")
-                  :body (build-pod name spec :credentials credentials :login (session-login spec)))))
+    (pod-made (handler-case
+                  (kube-request "POST" (ns-path (sessions-namespace) "pods")
+                                :body (build-pod name spec :credentials credentials :login (session-login spec)))
+                (kube-error (e)
+                  (if (eql (kube-error-status e) 409) (get-pod name) (error e)))))))
 
 (defun start-due-p (spec &optional (now (get-universal-time)))
   "True unless SPEC asks to start later than NOW."

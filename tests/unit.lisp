@@ -1796,3 +1796,43 @@
                  \"spec\": {\"brief\": \"Fix\", \"strategy\": \"parallel\", \"items\": [\"raft test\", \"wal test\"]}}"))))
     (is (equalp '("raft test" "wal test") (map 'list (lambda (w) (multigr8::jget w "title")) (multigr8::jget json "work"))))
     (is (equalp '("s-m-1" "s-m-2") (map 'list (lambda (w) (multigr8::jget w "session")) (multigr8::jget json "work"))))))
+
+;;; A watch whose connection dies without a word (multigr8-fx2)
+
+(test a-silent-watch-ends
+  ;; An API server that opens the watch and then says nothing, as a connection does
+  ;; once a sleeping laptop wakes on another network.
+  (let* ((listener (usocket:socket-listen "127.0.0.1" 0 :reuse-address t :element-type '(unsigned-byte 8)))
+         (port (usocket:get-local-port listener))
+         (server (sb-thread:make-thread
+                  (lambda ()
+                    (let* ((socket (usocket:socket-accept listener))
+                           (stream (usocket:socket-stream socket)))
+                      (write-sequence (multigr8::utf8 (format nil "HTTP/1.1 200 OK~C~CTransfer-Encoding: chunked~C~C~C~C"
+                                                             #\Return #\Newline #\Return #\Newline #\Return #\Newline))
+                                      stream)
+                      (force-output stream)
+                      (sleep 30)
+                      (usocket:socket-close socket))))))
+    (unwind-protect
+         (let* ((multigr8::*watch-grace-seconds* 1)
+                (start (get-universal-time))
+                (version (multigr8::kube-watch "/api/v1/pods" (constantly nil) :resource-version "7"
+                                               :timeout-seconds 1
+                                               :kube (multigr8::make-kube :server (format nil "http://127.0.0.1:~D" port)))))
+           (is (equal "7" version) "it ends, to be reopened from where it was")
+           (is (< (- (get-universal-time) start) 10) "within its timeout and grace"))
+      (sb-thread:terminate-thread server)
+      (usocket:socket-close listener))))
+
+(test a-made-pod-is-known-at-once
+  ;; The GUI learns of a Pod it made from the answer, not only from the watch
+  ;; (multigr8-fx2).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (pod (multigr8::obj "metadata" (multigr8::obj "name" "s-a" "labels" (multigr8::obj multigr8::+label-session+ "s-a"))
+                              "status" (multigr8::obj "phase" "Pending"))))
+      (multigr8::pod-made nil)
+      (is (zerop (hash-table-count multigr8::*sessions*)) "one gone again is nothing")
+      (multigr8::pod-made pod)
+      (is (eq pod (multigr8::session-pod (gethash "s-a" multigr8::*sessions*)))))))
