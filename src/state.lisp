@@ -787,11 +787,22 @@ a request it stopped."
                          (refused-request-reason flow)))
       (when (pending-flow-p flow)
         (let ((host (string-downcase (flow-host flow))))
-          (updating (record name)
-            (unless (assoc host (session-approvals record) :test #'string=)
-              (timeline-add record "approval" (format nil "wants ~A" host))
-              (setf (session-approvals record)
-                    (append (session-approvals record) (list (cons host (get-universal-time))))))))))))
+          (if (valid-hostname-p host)
+              (updating (record name)
+                (unless (assoc host (session-approvals record) :test #'string=)
+                  (timeline-add record "approval" (format nil "wants ~A" host))
+                  (setf (session-approvals record)
+                        (append (session-approvals record) (list (cons host (get-universal-time)))))))
+              ;; No session's hosts can hold it (a name without a dot, which gr8s
+              ;; answers in ask mode as it does any): no question for the user, and
+              ;; the agent hears at once rather than in a minute.
+              (let ((note (format nil "refused ~A: not a hostname" host))
+                    (new nil))
+                (updating (record name)
+                  (unless (find note (session-events record) :key #'third :test #'equal)
+                    (timeline-add record "network" note)
+                    (setf new t)))
+                (when new (ignore-errors (refuse-host name host))))))))))
 
 (defun answer-approval (name host allow)
   (if allow (allow-host name host) (refuse-host name host))

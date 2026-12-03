@@ -1609,6 +1609,19 @@
         (is (string= "needs-you" (multigr8::session-state record))))
       (is (null (gethash "other" multigr8::*sessions*))))))
 
+(test a-name-that-can-never-be-allowed-is-no-question
+  ;; A name without a dot, which gr8s answers in ask mode like any other, can't go on
+  ;; a session's hosts: it is refused at once, not offered to the user (2026-12-03).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+      (setf (gethash "s-x" multigr8::*sessions*) (record :hook "working"))
+      (multigr8::flow-event (multigr8::parse-json
+                             "{\"pod\": \"s-x\", \"verdict\": \"PENDING\", \"l7\": {\"host\": \"multigr8-build\"}}"))
+      (let ((record (gethash "s-x" multigr8::*sessions*)))
+        (is (null (multigr8::session-approvals record)))
+        (is (find-if (lambda (event) (search "multigr8-build" (third event)))
+                     (multigr8::session-events record)))))))
+
 ;; Claude Code runs with what it needs, its telemetry too (operator 2026-12-01).
 (test claude-reaches-what-it-needs
   (let ((hosts (multigr8::agent-hosts (multigr8::find-agent "claude"))))
