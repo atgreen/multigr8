@@ -1861,3 +1861,27 @@
       (is (equal "son-agents" (multigr8::namespace-owner (namespace :install "son-agents" :from "agents"))))
       (is (null (multigr8::namespace-owner (namespace))) "one nobody claims"))))
 
+(test a-second-install-has-its-own-names
+  ;; deploy-instance, rendered: nothing of the first install's namespaces or
+  ;; cluster-wide bindings, and its projects named apart (multigr8-859).
+  (let ((text (ignore-errors
+               (uiop:run-program (list "kubectl" "kustomize"
+                                       (namestring (asdf:system-relative-pathname "multigr8" "deploy-instance/")))
+                                 :output :string))))
+    (if (null text)
+        (skip "no kubectl")
+        (flet ((has (line) (search (format nil "~A~%" line) text)))
+          (is (not (search "multigr8-agents" text)))
+          (is (not (has "namespace: multigr8")))
+          (is (not (search (format nil "kind: ClusterRoleBinding~%metadata:~%  name: multigr8-capacity") text))
+              "its own ClusterRoleBindings; the ClusterRoles are shared")
+          (is (has "  name: multigr8-second-capacity"))
+          (is (has "  name: multigr8-second-projects"))
+          (is (has "  namespace: multigr8-second-agents"))
+          (is (has "          value: multigr8-second-agents") "the GUI's sessions' namespace")
+          (is (has "          value: http://multigr8-hooks.multigr8-second.svc.cluster.local:8081"))
+          (is (has "          value: multigr8-second/multigr8-credentials"))
+          (is (has "          value: mg8-second-") "its projects' prefix")
+          (is (has "          kubernetes.io/metadata.name: multigr8-second"))
+          (is (has "          kubernetes.io/metadata.name: multigr8-second-agents"))
+          (is (not (search "local-config" text)) "its names aren't applied")))))

@@ -76,6 +76,16 @@ Every session starts from an image: the one New session names, else its project'
 default, else the GUI's; its claim keeps the digest it ran. *Archive* stops a project's sessions and scales its
 workloads to zero; *Delete* lists what is in the namespace, then removes it.
 
+**A second install on the same cluster** (for another person): copy
+`deploy-instance` (`cp -r deploy-instance deploy-NAME`), set its two names in
+`instance.yaml` (the GUI's namespace, with the sessions in `NAMESPACE-agents`, and
+the prefix of its projects' namespaces), and `kubectl apply -k deploy-NAME`. Then
+create its Secrets as above, in its own namespace, with that person's own
+subscription, and expose it at its own address. Each install acts only on its own project
+namespaces: a project whose namespace another install holds shows *Conflict* and
+leaves that namespace alone. The CRDs and ClusterRoles are shared; each install
+has its own ClusterRoleBindings.
+
 **Log in once.** With gr8s egress, choose *Log in to claude once* (or codex) in the
 palette: a session starts in which you log the agent in as usual, then *Save this
 session's login*. The tokens go to the Secret `multigr8-login-AGENT`, which gr8s

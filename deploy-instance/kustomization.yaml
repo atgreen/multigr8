@@ -1,0 +1,58 @@
+# A second install of multigr8 on a cluster that has one (multigr8-859): its own
+# namespaces, its own cluster-wide bindings, its own project namespaces. Copy this
+# directory (cp -r deploy-instance deploy-NAME), set the names in instance.yaml,
+# then kubectl apply -k deploy-NAME. The ClusterRoles and CRDs are the first
+# install's, the same objects.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../deploy
+  - instance.yaml
+patches:
+  - target: {kind: Deployment, name: multigr8}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: MULTIGR8_PROJECT_PREFIX, value: PROJECT-PREFIX}
+replacements:
+  # The sessions' namespace first: "multigr8" would match it too.
+  - source: {kind: ConfigMap, name: instance, fieldPath: data.namespace}
+    targets:
+      - select: {namespace: multigr8-agents}
+        fieldPaths: [metadata.namespace]
+        options: {delimiter: "-", index: 0}
+      - select: {kind: Namespace, name: multigr8-agents}
+        fieldPaths: [metadata.name]
+        options: {delimiter: "-", index: 0}
+      - select: {kind: Deployment, name: multigr8}
+        fieldPaths: ["spec.template.spec.containers.[name=multigr8].env.[name=MULTIGR8_NAMESPACE].value"]
+        options: {delimiter: "-", index: 0}
+      - select: {kind: NetworkPolicy, name: multigr8-ingress}
+        fieldPaths: ["spec.ingress.1.from.0.namespaceSelector.matchLabels.[kubernetes.io/metadata.name]"]
+        options: {delimiter: "-", index: 0}
+  - source: {kind: ConfigMap, name: instance, fieldPath: data.namespace}
+    targets:
+      - select: {namespace: multigr8}
+        fieldPaths: [metadata.namespace]
+      - select: {kind: Namespace, name: multigr8}
+        fieldPaths: [metadata.name]
+      - select: {kind: RoleBinding}
+        fieldPaths: [subjects.0.namespace]
+      - select: {kind: ClusterRoleBinding}
+        fieldPaths: [subjects.0.namespace]
+      - select: {kind: NetworkPolicy, name: sessions-default-deny}
+        fieldPaths: ["spec.egress.1.to.0.namespaceSelector.matchLabels.[kubernetes.io/metadata.name]"]
+      - select: {kind: Deployment, name: multigr8}
+        fieldPaths: ["spec.template.spec.containers.[name=multigr8].env.[name=MULTIGR8_HOOK_URL].value"]
+        options: {delimiter: ".", index: 1}
+      - select: {kind: Deployment, name: multigr8}
+        fieldPaths: ["spec.template.spec.containers.[name=multigr8].env.[name=MULTIGR8_CREDENTIALS].value"]
+        options: {delimiter: "/", index: 0}
+      # Cluster-wide, so each install's own: multigr8-second-capacity.
+      - select: {kind: ClusterRoleBinding}
+        fieldPaths: [metadata.name]
+        options: {delimiter: "-", index: 0}
+  - source: {kind: ConfigMap, name: instance, fieldPath: data.project-prefix}
+    targets:
+      - select: {kind: Deployment, name: multigr8}
+        fieldPaths: ["spec.template.spec.containers.[name=multigr8].env.[name=MULTIGR8_PROJECT_PREFIX].value"]

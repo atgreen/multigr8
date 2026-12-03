@@ -1,0 +1,12 @@
+# This install's names: edit these two, nothing else. Not applied to the cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: instance
+  annotations:
+    config.kubernetes.io/local-config: "true"
+data:
+  # The GUI's namespace; its sessions go in NAMESPACE-agents.
+  namespace: multigr8-second
+  # What its projects' namespaces are named with: unlike any other install's.
+  project-prefix: mg8-second-
