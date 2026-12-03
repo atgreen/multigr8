@@ -580,6 +580,8 @@
         (is (equal "notes" (multigr8::jget namespace "metadata" "labels" "multigr8.gr8s.io/project")))
         ;; Gr8Runs from the sessions' namespace may act as its ServiceAccount (kdw.2).
         (is (equal "agents" (multigr8::jget namespace "metadata" "annotations" "gr8.gr8s.io/gr8runs-from")))
+        ;; And says which install's it is (multigr8-ejs).
+        (is (equal "agents" (multigr8::jget namespace "metadata" "labels" "multigr8.gr8s.io/install")))
         (is (equal "agent" (multigr8::jget sa "metadata" "name")))
         (is (equal "mg8-notes" (multigr8::jget sa "metadata" "namespace")))
         ;; The ServiceAccount's token is never mounted anywhere by default.
@@ -1836,3 +1838,26 @@
       (is (zerop (hash-table-count multigr8::*sessions*)) "one gone again is nothing")
       (multigr8::pod-made pod)
       (is (eq pod (multigr8::session-pod (gethash "s-a" multigr8::*sessions*)))))))
+
+;;; Two installs on one cluster (multigr8-ejs)
+
+(test an-install-names-its-project-namespaces
+  (with-config ()
+    (is (equal "mg8-notes" (multigr8::project-namespace "notes")) "mg8- by default"))
+  (with-config (:project-prefix "mg8-son-")
+    (is (equal "mg8-son-notes" (multigr8::project-namespace "notes")))
+    (is (<= (length (multigr8::project-namespace (make-string 70 :initial-element #\a))) 63))))
+
+(test an-install-keeps-off-anothers-namespace
+  (with-config ()
+    (flet ((namespace (&key install from)
+             (multigr8::obj "metadata" (multigr8::obj "name" "mg8-notes"
+                                                      "labels" (if install (multigr8::obj "multigr8.gr8s.io/install" install) (multigr8::obj))
+                                                      "annotations" (if from (multigr8::obj "gr8.gr8s.io/gr8runs-from" from) (multigr8::obj))))))
+      (is (null (multigr8::namespace-owner nil)) "none yet: free")
+      (is (equal "agents" (multigr8::namespace-owner (namespace :install "agents"))))
+      ;; One an older GUI made says whose by whose sessions it lets in.
+      (is (equal "son-agents" (multigr8::namespace-owner (namespace :from "son-agents"))))
+      (is (equal "son-agents" (multigr8::namespace-owner (namespace :install "son-agents" :from "agents"))))
+      (is (null (multigr8::namespace-owner (namespace))) "one nobody claims"))))
+

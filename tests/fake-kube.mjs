@@ -164,7 +164,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       if (request.method === "GET") {
         if (other.has(path)) return send(response, 200, other.get(path));
         const items = children(path);
-        return items.length || /s$/.test(path) ? send(response, 200, {kind: "List", items: items.map(([, v]) => v)}) : notFound(response);
+        // A collection: a resource's plural, not a namespace whose name ends in s.
+        return items.length || (/s$/.test(path) && !/\/namespaces\/[^/]+$/.test(path)) ? send(response, 200, {kind: "List", items: items.map(([, v]) => v)}) : notFound(response);
       }
       if (request.method === "POST") {
         const object = JSON.parse(body || "{}");
@@ -424,6 +425,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         installMissions: () => { missionsRoute = true; },
         // What the GUI made outside the stores, by path (a project's namespace and its objects).
         other: (path) => other.get(path),
+        setOther: (path, object) => other.set(path, object),
         otherPaths: () => [...other.keys()],
         // An object put straight into a store, as one made by someone else that the
         // GUI's watch hasn't delivered yet; and what a store holds now.

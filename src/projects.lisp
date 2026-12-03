@@ -65,8 +65,9 @@ its owner and name, or with its host too when another host's repository has that
               short)))))
 
 (defun project-namespace (name)
-  "NAME's namespace: mg8-NAME, or, past 63 characters, cut short with a digest of NAME."
-  (let ((namespace (format nil "mg8-~A" name)))
+  "NAME's namespace: the install's prefix (mg8-) and NAME, or, past 63 characters,
+cut short with a digest of NAME."
+  (let ((namespace (format nil "~A~A" (config-project-prefix *config*) name)))
     (if (<= (length namespace) 63)
         namespace
         (format nil "~A-~A" (string-right-trim "-" (subseq namespace 0 54)) (subseq (hex (sha256 name)) 0 8)))))
@@ -81,6 +82,24 @@ its owner and name, or with its host too when another host's repository has that
                      "hosts" (if (jlist spec "hosts") (coerce (jlist spec "hosts") 'vector) :omit)
                      "archived" (if (jget spec "archived") t :omit)))))
 
+(defparameter +label-install+ "multigr8.gr8s.io/install"
+  "On a project's namespace: the sessions' namespace of the install it is for.")
+
+(defun namespace-owner (namespace)
+  "The sessions' namespace of the install NAMESPACE, a Namespace object, is for: its
+label, or for one an older GUI made, whose Gr8Runs it lets in; NIL for none.
+An install acts only on its own: namespace names are cluster-wide, and another's
+holds another person's work (multigr8-ejs)."
+  (flet ((present (value) (and (stringp value) (plusp (length value)) value)))
+    (and namespace
+         (or (present (label namespace +label-install+))
+             (present (annotation namespace "gr8.gr8s.io/gr8runs-from"))))))
+
+(defun project-namespace-mine-p (namespace)
+  "True when NAMESPACE, a name, isn't there yet or is this install's."
+  (let ((object (kube-request "GET" (format nil "/api/v1/namespaces/~A" namespace) :not-found nil)))
+    (or (null object) (equal (namespace-owner object) (sessions-namespace)))))
+
 (defun project-objects (project)
   "What PROJECT's namespace holds of the GUI's: (path object) pairs, in the order made."
   (let* ((name (object-name project))
@@ -93,6 +112,7 @@ its owner and name, or with its host too when another host's repository has that
                                 ;; The sessions' Gr8Runs may act as its ServiceAccount (multigr8-kdw.2).
                                 "annotations" (obj "gr8.gr8s.io/gr8runs-from" (sessions-namespace))
                                 "labels" (obj +label-managed+ "multigr8" +label-project+ name
+                                              +label-install+ (sessions-namespace)
                                               "pod-security.kubernetes.io/enforce" "restricted"
                                               "pod-security.kubernetes.io/warn" "restricted"))))
      (list (ns-path namespace "serviceaccounts" "agent")
@@ -144,7 +164,8 @@ its owner and name, or with its host too when another host's repository has that
          "namespace" (project-namespace name)
          "archived" (and (jget spec "archived") t)
          "deleting" (and (jget object "metadata" "deletionTimestamp") t)
-         "phase" (or (jget object "status" "phase") :null))))
+         "phase" (or (jget object "status" "phase") :null)
+         "problem" (or (jget object "status" "message") :null))))
 
 (defun projects-json ()
   (coerce (sort (with-state (mapcar #'project-json (alexandria:hash-table-values *projects*)))
@@ -192,13 +213,23 @@ many each had; back to that when not."
          (archived (jget object "spec" "archived")))
     (if (jget object "metadata" "deletionTimestamp")
         (when (member +project-finalizer+ (project-finalizers object) :test #'equal)
-          (ignore-errors (kube-request "DELETE" (format nil "/api/v1/namespaces/~A" namespace) :not-found nil))
+          (if (project-namespace-mine-p namespace)
+              (ignore-errors (kube-request "DELETE" (format nil "/api/v1/namespaces/~A" namespace) :not-found nil))
+              (log-warn "project ~A: namespace ~A is another install's; leaving it" name namespace))
           (kube-merge-patch (projects-path name)
                             (obj "metadata" (obj "finalizers"
                                                  (coerce (remove +project-finalizer+ (project-finalizers object)
                                                                  :test #'equal)
                                                          'vector))))
           (log-info "project ~A: namespace ~A goes with it" name namespace))
+        (if (not (project-namespace-mine-p namespace))
+            (progn
+              (log-warn "project ~A: namespace ~A is another install's" name namespace)
+              (ignore-errors
+               (kube-merge-patch (format nil "~A/status" (projects-path name))
+                                 (obj "status" (obj "phase" "Conflict" "namespace" namespace
+                                                    "message" (format nil "The namespace ~A is another install's: give this install its own MULTIGR8_PROJECT_PREFIX." namespace)
+                                                    "observedGeneration" (or (jget object "metadata" "generation") 1))))))
         (progn
           (unless (member +project-finalizer+ (project-finalizers object) :test #'equal)
             (kube-merge-patch (projects-path name)
@@ -214,8 +245,8 @@ many each had; back to that when not."
           (let ((phase (if archived "Archived" "Active")))
             (ignore-errors
              (kube-merge-patch (format nil "~A/status" (projects-path name))
-                               (obj "status" (obj "phase" phase "namespace" namespace
-                                                  "observedGeneration" (or (jget object "metadata" "generation") 1))))))))))
+                               (obj "status" (obj "phase" phase "namespace" namespace "message" :null
+                                                  "observedGeneration" (or (jget object "metadata" "generation") 1)))))))))))
 
 (defvar *reconciled-projects* (make-hash-table :test 'equal :synchronized t)
   "Projects this GUI has reconciled since it started: each is once, whatever its status

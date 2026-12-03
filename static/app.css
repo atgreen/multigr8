@@ -396,7 +396,7 @@ details.advanced[open] > summary { margin-bottom: 8px; }
 .phase { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
 .phase-running, .phase-planning { color: var(--working); }
 .phase-paused, .phase-archived { color: var(--stopped); }
-.phase-blocked, .phase-waiting-for-approval { color: var(--needs); }
+.phase-blocked, .phase-waiting-for-approval, .phase-conflict { color: var(--needs); }
 .phase-finished { color: var(--finished); }
 .phase-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; flex: none;
              background: currentColor; }

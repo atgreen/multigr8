@@ -1155,7 +1155,8 @@ function renderNavigator() {
                projects.map(([name, n]) => {
                  const p = app.projects.get(name);
                  return entry("project", name, p?.title || name, n,
-                              {title: p ? [p.repo, p.namespace, p.archived ? "archived" : ""].filter(Boolean).join(" · ") : ""});
+                              {title: p ? [p.problem, p.repo, p.namespace, p.archived ? "archived" : ""].filter(Boolean).join(" · ") : "",
+                               phase: p?.phase === "Conflict" ? "Conflict" : ""});
                })),
     entry("pinned", "", "Pinned", counts.pinned, {top: true}));
   if (focused) host.querySelector(`[data-nav="${CSS.escape(focused)}"]`)?.focus();

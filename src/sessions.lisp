@@ -22,6 +22,9 @@
   ;; emptyDir (Pod Security restricted allows no image volume, multigr8-1uy.14), or
   ;; :image, mounted as an image volume.
   (gr8-mount :copy)
+  ;; What its projects' namespaces are named with, cluster-wide: a second install on
+  ;; the cluster takes another (multigr8-ejs).
+  (project-prefix "mg8-")
   (storage "10Gi")
   (storage-class nil)
   (cpu-request "500m") (memory-request "1Gi")

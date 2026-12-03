@@ -95,6 +95,21 @@ const refused = await fetch(`${it.base}/api/sessions`, {method: "POST", headers:
   body: JSON.stringify({agent: "bash", repo: "", title: "x", project: "no-such"})});
 check(refused.status === 400, `a project that isn't there is refused (${refused.status})`);
 
+// Another install on the cluster holds mg8-theirs: this one leaves it be (multigr8-ejs).
+const theirs = {apiVersion: "v1", kind: "Namespace", metadata: {name: "mg8-theirs",
+  labels: {"multigr8.gr8s.io/install": "son-agents"}, annotations: {"gr8.gr8s.io/gr8runs-from": "son-agents"}}};
+it.fake.setOther("/api/v1/namespaces/mg8-theirs", theirs);
+check((await call("POST", "/api/projects", {name: "theirs"})).status === 201, "a project whose namespace another install holds");
+check(await until(async () => (await project("theirs"))?.phase === "Conflict", 10), `is in Conflict (${(await project("theirs"))?.phase})`);
+check(/another install/.test((await project("theirs"))?.problem || ""), "saying why");
+check(it.fake.other("/api/v1/namespaces/mg8-theirs").metadata.annotations["gr8.gr8s.io/gr8runs-from"] === "son-agents" &&
+      !it.fake.other("/api/v1/namespaces/mg8-theirs/serviceaccounts/agent"), "and nothing of the other install's is changed");
+check(await until(async () => await evaluate(`!!document.querySelector('[data-kind="project"][data-key="theirs"] .phase-conflict')`), 5),
+      "the sidebar marks it");
+await call("DELETE", "/api/projects/theirs");
+check(await until(async () => !(await project("theirs")), 10), "deleting it");
+check(!!it.fake.other("/api/v1/namespaces/mg8-theirs"), "leaves the other install's namespace");
+
 it.stop();
 
 // At scale: a hundred sessions over 17 repositories make 17 projects, once, and the GUI
