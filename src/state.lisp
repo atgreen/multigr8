@@ -487,6 +487,7 @@ the history store, each as {time, kind, text}."
 
 (defun pod-event (type pod)
   (let ((name (label pod +label-session+)))
+    (when (label pod +label-build-of+) (build-event type pod))
     (when name
       (updating (record name :create t)
         (if (string= type "DELETED")
@@ -777,7 +778,8 @@ a request it stopped."
 
 (defun flow-event (flow)
   (let* ((pod (jget flow "pod"))
-         (name (and pod (with-state (and (gethash pod *sessions*) pod)))))
+         ;; A build's are its session's: its hosts wait for the same answer (multigr8-9ko).
+         (name (and pod (or (with-state (and (gethash pod *sessions*) pod)) (build-session pod)))))
     (when name
       (record-flow name flow)
       (when (explained-flow-p flow)

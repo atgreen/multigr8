@@ -25,6 +25,9 @@
   ;; What its projects' namespaces are named with, cluster-wide: a second install on
   ;; the cluster takes another (multigr8-ejs).
   (project-prefix "mg8-")
+  ;; Where multigr8-build pushes, HOST[:PORT]; NIL, builds are off (multigr8-9ko).
+  (build-registry nil)
+  (builder-image "quay.io/buildah/stable:v1.38.0")
   (storage "10Gi")
   (storage-class nil)
   (cpu-request "500m") (memory-request "1Gi")
@@ -44,6 +47,9 @@
   ;; The port session Pods post hooks to; NIL serves them on PORT too.
   (hook-port nil)
   (address "0.0.0.0")
+  ;; Where the hook port listens; NIL, ADDRESS. A GUI run outside the cluster can
+  ;; offer sessions its hooks without offering them its pages.
+  (hook-address nil)
   (password-hash nil)
   ;; The GUI's own origin, for the WebSocket Origin check.
   (origin nil)
@@ -87,6 +93,8 @@ names cpuRequest or memoryRequest."
 (defparameter +label-session+ "multigr8.gr8s.io/session")
 (defparameter +label-agent+ "multigr8.gr8s.io/agent")
 (defparameter +label-mission+ "multigr8.gr8s.io/mission")
+(defparameter +label-build-of+ "multigr8.gr8s.io/build-of"
+  "On a build's Pod, Gr8Run and Secret: the session it is a build of (multigr8-9ko).")
 (defparameter +annotation-prefix+ "multigr8.gr8s.io/")
 (defparameter +selector+ (format nil "~A=multigr8" +label-managed+))
 
@@ -356,6 +364,10 @@ file with placeholders for the session to start with (logins.lisp)."
                                                                 (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
+                            ;; multigr8-build works here, which takes reaching the GUI: the
+                            ;; agent is told of it (multigr8-9ko).
+                            (and fenced (config-build-registry *config*) (config-hook-url *config*)
+                                 (list (env-var "MULTIGR8_BUILDS" "1")))
                             ;; Its project's namespace, reached through gr8s as its
                             ;; ServiceAccount; the token is gr8s's to add (multigr8-kdw.2).
                             (and fenced (plusp (length (or (jget spec "project") "")))

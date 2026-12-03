@@ -12,6 +12,10 @@ kind: Namespace
 metadata:
   name: multigr8-agents
   labels:
-    # Without this, the right to create Pods is the right to own the node.
-    pod-security.kubernetes.io/enforce: restricted
+    # Without this, the right to create Pods is the right to own the node. Only
+    # the GUI makes Pods here, and its sessions' are restricted; its builders
+    # (multigr8-build) need baseline: root in their own user namespace, with
+    # SETUID, SETGID and the like there, which baseline allows and restricted
+    # doesn't. Baseline still refuses privileged, host namespaces and paths.
+    pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted

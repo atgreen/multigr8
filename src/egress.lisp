@@ -78,7 +78,11 @@ the GUI doesn't set."
         ((and (starts-with-p "git-" key) (valid-hostname-p (subseq key 4)))
          (let ((host (subseq key 4)))
            (list :label (if (equal host "github.com") "GitHub" (format nil "git on ~A" host))
-                 :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host)))))))
+                 :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host)))))
+        ;; USER:PASSWORD multigr8-build pushes with (multigr8-9ko).
+        ((and (starts-with-p "registry-" key) (valid-hostname-p (subseq key 9)))
+         (list :label (format nil "image registry ~A (USER:PASSWORD)" (subseq key 9))
+               :hosts (list (subseq key 9))))))
 
 (defun credential-patch (key token now)
   "The merge patch setting credential KEY to TOKEN in the credentials Secret, noting NOW."
@@ -336,13 +340,34 @@ the environment variables that carry its stand-ins (and how git finds them)."
       (kube-request "PATCH" (gr8run-path session) :not-found nil
                     :content-type "application/merge-patch+json"
                     :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts (claim-spec claim) approved)
-                                                                         'vector))))))
+                                                                         'vector)))))
+      ;; Its builds wait on the same answer (multigr8-9ko).
+      (dolist (run (session-build-runs session))
+        (ignore-errors
+         (kube-merge-patch (gr8run-path (object-name run))
+                           (obj "spec" (obj "policy" (obj "hosts" (coerce (remove-duplicates
+                                                                           (append (coerce (or (jget run "spec" "policy" "hosts") #()) 'list)
+                                                                                   (list (string-downcase host)))
+                                                                           :test #'string-equal :from-end t)
+                                                                          'vector))))))))
     approved))
+
+(defun session-build-runs (session)
+  "The Gr8Runs of SESSION's builds."
+  (jlist (ignore-errors
+          (kube-request "GET" (gr8run-path) :not-found nil
+                        :query `(("labelSelector" . ,(format nil "~A=~A" +label-build-of+ session)))))
+         "items"))
 
 (defun refuse-host (session host)
   (when (get-pod session)
     (kube-merge-patch (ns-path (sessions-namespace) "pods" session)
-                      (obj "metadata" (obj "labels" (obj (refuse-label host) "true"))))))
+                      (obj "metadata" (obj "labels" (obj (refuse-label host) "true")))))
+  (when (eq (config-egress *config*) :gr8s)
+    (dolist (run (session-build-runs session))
+      (ignore-errors
+       (kube-merge-patch (ns-path (sessions-namespace) "pods" (object-name run))
+                         (obj "metadata" (obj "labels" (obj (refuse-label host) "true"))))))))
 
 (defun flow-host (flow)
   (or (jget flow "l7" "host") (jget flow "peerName")))

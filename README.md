@@ -76,6 +76,19 @@ Every session starts from an image: the one New session names, else its project'
 default, else the GUI's; its claim keeps the digest it ran. *Archive* stops a project's sessions and scales its
 workloads to zero; *Delete* lists what is in the namespace, then removes it.
 
+**Container images.** Agents build images with `multigr8-build -t NAME[:TAG]
+[DIR]`, which they're told of when `MULTIGR8_BUILD_REGISTRY` is set. A build runs in
+a Pod of its own beside the session (gr8's sandbox forbids the mounts a `RUN` step
+needs): in its own user namespace, root only there, under the node seccomp profile in
+`deploy/seccomp` (install it on every node), seeing only the build's directory,
+read-only. gr8s fences it with the session's hosts, so a host a `RUN` step wants
+waits in the inbox like the agent's own, and the image goes to
+`REGISTRY/PROJECT/NAME:TAG` with the push credential `registry-HOST` (`USER:PASSWORD`)
+put on by gr8s. Builders need Pod Security `baseline` in the sessions' namespace;
+sessions themselves stay `restricted`. gr8s won't give a fenced Pod a name whose
+addresses are all the cluster's own, so the registry must be reachable at a public
+address.
+
 **A second install on the same cluster** (for another person): copy
 `deploy-instance` (`cp -r deploy-instance deploy-NAME`), set its two names in
 `instance.yaml` (the GUI's namespace, with the sessions in `NAMESPACE-agents`, and

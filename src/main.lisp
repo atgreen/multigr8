@@ -52,6 +52,8 @@ since running session Pods hold tokens made from it."
                                           (every (lambda (c) (or (char<= #\a c #\z) (digit-char-p c) (char= c #\-))) prefix))
                                (error "MULTIGR8_PROJECT_PREFIX must be at most 20 lowercase letters, digits and dashes, starting with a letter, not ~S" prefix))
                              prefix)
+           :build-registry (env "MULTIGR8_BUILD_REGISTRY")
+           :builder-image (env "MULTIGR8_BUILDER_IMAGE" (config-builder-image (make-config)))
            :storage (env "MULTIGR8_STORAGE" "10Gi")
            :storage-class (env "MULTIGR8_STORAGE_CLASS")
            :cpu-request (env "MULTIGR8_CPU_REQUEST" "500m")
@@ -67,6 +69,7 @@ since running session Pods hold tokens made from it."
            :port (parse-integer (env "MULTIGR8_PORT" "8080"))
            :hook-port (let ((port (env "MULTIGR8_HOOK_PORT"))) (and port (parse-integer port)))
            :address address
+           :hook-address (env "MULTIGR8_HOOK_ADDRESS")
            :password-hash (env-file-or-value "MULTIGR8_PASSWORD_HASH")
            :origin (env "MULTIGR8_ORIGIN")
            :notify-url (env "MULTIGR8_NOTIFY_URL")
@@ -111,7 +114,8 @@ since running session Pods hold tokens made from it."
             (config-toolkit *config*))
   (start-watches)
   (when (config-hook-port *config*)
-    (start-listener (config-address *config*) (config-hook-port *config*) :hooks-only t))
+    (start-listener (or (config-hook-address *config*) (config-address *config*)) (config-hook-port *config*)
+                    :hooks-only t))
   (start-listener (config-address *config*) (config-port *config*)))
 
 (defun stop ()

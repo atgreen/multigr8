@@ -89,6 +89,11 @@ since each connection is served on a thread of its own."
                           :headers `(("Authorization" . ,(format nil "Bearer ~A" (multigr8::hook-token "s-y")))))))
       (is (= 403 (request "POST" "/hook/s-y?state=finished"
                           :headers `(("Authorization" . ,(format nil "Bearer ~A" (multigr8::hook-token "s-y")))))))
+      ;; Builds too (multigr8-9ko): a session starts and follows only its own.
+      (is (= 403 (request "POST" "/hook/s-x/builds")))
+      (is (= 403 (request "GET" "/hook/s-x/builds/s-x-build-abcde")))
+      (is (= 403 (request "GET" "/hook/s-x/builds/s-x-build-abcde/log"
+                          :headers `(("Authorization" . ,(format nil "Bearer ~A" (multigr8::hook-token "s-y")))))))
       (remhash "s-x" multigr8::*sessions*))))
 
 (test hook-port-serves-only-hooks
@@ -99,4 +104,5 @@ since each connection is served on a thread of its own."
       (is (= 404 (request "GET" "/static/login.html")))
       (is (= 404 (request "GET" "/api/config")))
       (is (= 200 (request "GET" "/healthz")))
-      (is (= 403 (request "POST" "/hook/s-x?state=finished"))))))
+      (is (= 403 (request "POST" "/hook/s-x?state=finished")))
+      (is (= 403 (request "POST" "/hook/s-x/builds"))))))

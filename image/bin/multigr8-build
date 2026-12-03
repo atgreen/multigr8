@@ -1,0 +1,94 @@
+#!/bin/sh
+# multigr8-build -t NAME[:TAG] [-f CONTAINERFILE] [--build-arg KEY=VALUE]... [DIR]
+#
+# Build a container image from DIR (default .), which must be in this session's
+# home, and push it to the project's path in the registry (multigr8-9ko). The
+# build runs in a builder Pod beside the session, not here: it sees only DIR,
+# read-only, its RUN steps reach only this session's hosts (a new one waits for
+# the user's answer, as the agent's own do), and it holds none of the agent's
+# credentials. Follows the build's log; the last line is the image pushed, by
+# digest. Exits 0 once it is pushed, 1 if the build failed, 2 for a bad request.
+set -eu
+
+usage() {
+  sed -n '2,3p' "$0" | sed 's/^# //' >&2
+  exit 2
+}
+fail() { echo "multigr8-build: $*" >&2; exit 2; }
+
+name= file= dir=.
+args=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -t|--tag) [ $# -ge 2 ] || usage; name=$2; shift 2 ;;
+    -t*) name=${1#-t}; shift ;;
+    --tag=*) name=${1#--tag=}; shift ;;
+    -f|--file) [ $# -ge 2 ] || usage; file=$2; shift 2 ;;
+    --file=*) file=${1#--file=}; shift ;;
+    --build-arg) [ $# -ge 2 ] || usage; args="$args
+$2"; shift 2 ;;
+    --build-arg=*) args="$args
+${1#--build-arg=}"; shift ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "unknown option $1 (see --help)" ;;
+    *) dir=$1; shift ;;
+  esac
+done
+[ -n "$name" ] || usage
+[ -n "${MULTIGR8_HOOK_URL:-}" ] && [ -n "${MULTIGR8_SESSION:-}" ] && [ -n "${MULTIGR8_HOOK_TOKEN:-}" ] ||
+  fail "this isn't a multigr8 session"
+case $name in *:*) tag=${name##*:}; name=${name%:*} ;; *) tag=latest ;; esac
+
+# Paths as the builder sees them: DIR relative to home, the Containerfile to DIR.
+home=$(cd "$HOME" && pwd -P)
+[ -d "$dir" ] || fail "no directory $dir"
+context=$(cd "$dir" && pwd -P)
+case $context in
+  "$home") relative=. ;;
+  "$home"/*) relative=${context#"$home"/} ;;
+  *) fail "$dir isn't in this session's home, $home: only that can be built" ;;
+esac
+if [ -z "$file" ]; then
+  if [ -f "$context/Containerfile" ]; then file=Containerfile
+  elif [ -f "$context/Dockerfile" ]; then file=Dockerfile
+  else fail "no Containerfile or Dockerfile in $dir (or name one with -f)"
+  fi
+else
+  [ -f "$file" ] || fail "no file $file"
+  path=$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")
+  case $path in
+    "$context"/*) file=${path#"$context"/} ;;
+    *) fail "$file isn't in $dir: the builder sees only that directory" ;;
+  esac
+fi
+
+hook=$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION/builds
+auth="Authorization: Bearer $MULTIGR8_HOOK_TOKEN"
+body=$(printf '%s' "$args" | python3 -c '
+import json, sys
+context, file, name, tag = sys.argv[1:5]
+args = [a for a in sys.stdin.read().split("\n") if a]
+print(json.dumps({"context": context, "file": file, "name": name, "tag": tag, "args": args}))
+' "$relative" "$file" "$name" "$tag")
+field() { python3 -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$1"; }
+
+answer=$(printf '%s' "$body" | curl -sS -X POST -H "$auth" -H 'Content-Type: application/json' \
+  --data-binary @- -w '\n%{http_code}' "$hook") || fail "the GUI didn't answer"
+code=$(printf '%s' "$answer" | tail -n 1)
+answer=$(printf '%s' "$answer" | sed '$d')
+[ "$code" = 201 ] || fail "$(printf '%s' "$answer" | field error 2>/dev/null || printf '%s' "$answer")"
+build=$(printf '%s' "$answer" | field build)
+image=$(printf '%s' "$answer" | field image)
+echo "multigr8-build: building $image in $build"
+
+# Its log, until it ends; then how it ended.
+curl -sSN -H "$auth" "$hook/$build/log" || true
+while :; do
+  outcome=$(curl -sS -H "$auth" "$hook/$build") || fail "the GUI didn't answer"
+  phase=$(printf '%s' "$outcome" | field phase)
+  case $phase in
+    Succeeded) printf '%s' "$outcome" | field image; exit 0 ;;
+    Failed) echo "multigr8-build: the build failed" >&2; exit 1 ;;
+  esac
+  sleep 2
+done

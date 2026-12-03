@@ -176,6 +176,8 @@ configured one, or names the host it was sent to."
         ((route "GET" "healthz") (respond request 200 :body "ok"))
         ((and (= 2 (length parts)) (string= (first parts) "hook") (string= method "POST"))
          (handle-hook request (second parts)))
+        ((and (<= 3 (length parts) 5) (string= (first parts) "hook") (string= (third parts) "builds"))
+         (handle-build-hook request (second parts) (fourth parts) (fifth parts)))
         ((route "GET" "static" '*) (serve-static request (second parts)))
         ((route "GET" "manifest.webmanifest") (serve-static request "manifest.webmanifest"))
         ((route "POST" "login") (handle-login request))
@@ -393,6 +395,9 @@ configured one, or names the host it was sent to."
     (cond ((and (string= (request-method request) "POST") (= 2 (length parts))
                 (string= (first parts) "hook"))
            (handle-hook request (second parts)))
+          ;; multigr8-build (multigr8-9ko): start a build, follow its log, ask how it ended.
+          ((and (<= 3 (length parts) 5) (string= (first parts) "hook") (string= (third parts) "builds"))
+           (handle-build-hook request (second parts) (fourth parts) (fifth parts)))
           ((and (string= (request-method request) "GET") (equal parts '("healthz")))
            (respond request 200 :body "ok"))
           (t (respond request 404 :body "not found")))))
@@ -413,29 +418,49 @@ configured one, or names the host it was sent to."
 
 ;;; Hooks
 
-(defun handle-hook (request name)
+(defun hook-authorized-p (request name)
+  "True when REQUEST carries session NAME's own hook token, and NAME is a session."
   (let* ((authorization (or (request-header request "authorization") ""))
          (token (and (starts-with-p "Bearer " authorization) (subseq authorization 7))))
-    (if (and token (constant-time-equal token (hook-token name))
-             (with-state (gethash name *sessions*)))
-        (let ((state (or (query-param request "state") "")))
-          (cond ((string= state "activity") (record-activity name))
-                ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
-                ((string= state "screen") (record-screen name (from-utf8 (or (request-body request) #()))))
-                ((string= state "spend")
-                 (let ((report (from-utf8 (or (request-body request) #()))))
-                   (record-spend name report)
-                   (note-usage report)))
-                ;; Codex's account usage, from its notify hook (multigr8-dmy.15).
-                ((string= state "usage")
-                 (note-usage (from-utf8 (or (request-body request) #()))
-                             (let ((claim (with-state (session-claim (gethash name *sessions*)))))
-                               (or (and claim (annotation claim (note "agent"))) "claude"))))
-                (t
+    (and token (constant-time-equal token (hook-token name))
+         (with-state (gethash name *sessions*)))))
+
+(defun handle-build-hook (request name build what)
+  (if (hook-authorized-p request name)
+      (let ((method (request-method request)))
+        (cond ((and (string= method "POST") (null build))
+               (multiple-value-bind (build image)
+                   (start-build name (or (ignore-errors (parse-json (from-utf8 (or (request-body request) #()))))
+                                         (bad-request "the body is the build's JSON")))
+                 (respond-json request (obj "build" build "image" image) :status 201)))
+              ((and (string= method "GET") build (null what))
+               (respond-json request (build-outcome (build-pod-of name build))))
+              ((and (string= method "GET") build (equal what "log"))
+               (serve-build-log request name build))
+              (t (respond request 404 :body "not found"))))
+      (progn (note-hook-refused)
+             (respond request 403 :body "no"))))
+
+(defun handle-hook (request name)
+  (if (hook-authorized-p request name)
+      (let ((state (or (query-param request "state") "")))
+        (cond ((string= state "activity") (record-activity name))
+              ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
+              ((string= state "screen") (record-screen name (from-utf8 (or (request-body request) #()))))
+              ((string= state "spend")
+               (let ((report (from-utf8 (or (request-body request) #()))))
+                 (record-spend name report)
+                 (note-usage report)))
+              ;; Codex's account usage, from its notify hook (multigr8-dmy.15).
+              ((string= state "usage")
+               (note-usage (from-utf8 (or (request-body request) #()))
+                           (let ((claim (with-state (session-claim (gethash name *sessions*)))))
+                             (or (and claim (annotation claim (note "agent"))) "claude"))))
+              (t
                (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
-          (respond request 204))
-        (progn (note-hook-refused)
-               (respond request 403 :body "no")))))
+        (respond request 204))
+      (progn (note-hook-refused)
+             (respond request 403 :body "no"))))
 
 ;;; Events
 

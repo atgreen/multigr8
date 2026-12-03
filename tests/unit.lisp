@@ -511,6 +511,7 @@
 (test credentials-are-set-and-listed-never-shown
   (is (equal "GitHub" (getf (multigr8::credential-kind "git-github.com") :label)))
   (is (equal "git on gitlab.example.com" (getf (multigr8::credential-kind "git-gitlab.example.com") :label)))
+  (is (equal "image registry registry.example (USER:PASSWORD)" (getf (multigr8::credential-kind "registry-registry.example") :label)))
   (is (getf (multigr8::credential-kind "claude-oauth-token") :label))
   (is (null (multigr8::credential-kind "git-not a host")))
   (is (null (multigr8::credential-kind "whatever")))
@@ -1885,3 +1886,138 @@
           (is (has "          kubernetes.io/metadata.name: multigr8-second"))
           (is (has "          kubernetes.io/metadata.name: multigr8-second-agents"))
           (is (not (search "local-config" text)) "its names aren't applied")))))
+
+;;; Builds (multigr8-9ko): an image built from the session's workspace, in a Pod
+;;; of its own, pushed to the project's path in the registry.
+
+(defmacro with-builds ((&rest options) &body body)
+  `(with-config (:build-registry "registry.example:5000" :egress :gr8s ,@options)
+     (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
+       (setf (gethash "s-a" multigr8::*sessions*) (multigr8::make-session :name "s-a"))
+       ,@body)))
+
+(test build-requests
+  (with-builds ()
+    (let ((request (multigr8::build-request (multigr8::obj "context" "work/app" "name" "myapp" "tag" "dev"
+                                                          "file" "deploy/Containerfile"
+                                                          "args" (multigr8::arr "VERSION=1.2" "EMPTY=")))))
+      (is (equal "work/app" (getf request :context)))
+      (is (equal "deploy/Containerfile" (getf request :file)))
+      (is (equal '("VERSION=1.2" "EMPTY=") (getf request :args))))
+    (is (equal "Containerfile" (getf (multigr8::build-request (multigr8::obj "context" "." "name" "a")) :file)))
+    (is (equal "latest" (getf (multigr8::build-request (multigr8::obj "context" "." "name" "a")) :tag)))
+    ;; Within the workspace, and nothing a shell or a path could make more of.
+    (dolist (bad (list (multigr8::obj "context" "/etc" "name" "a")
+                       (multigr8::obj "context" "../x" "name" "a")
+                       (multigr8::obj "context" "a/../../x" "name" "a")
+                       (multigr8::obj "context" "." "name" "A")
+                       (multigr8::obj "context" "." "name" "a/b")
+                       (multigr8::obj "context" "." "name" "a" "tag" "x y")
+                       (multigr8::obj "context" "." "name" "a" "file" "../Containerfile")
+                       (multigr8::obj "context" "." "name" "a" "args" (multigr8::arr "1X=y"))
+                       (multigr8::obj "context" "." "name" "a" "args" (multigr8::arr "noequals"))))
+      (signals multigr8::bad-request (multigr8::build-request bad)))))
+
+(test builds-belong-to-their-session
+  (with-builds ()
+    (let ((name (multigr8::build-name "s-a")))
+      (is (multigr8::starts-with-p "s-a-build-" name))
+      (is (<= (length name) 63))
+      (is (equal "s-a" (multigr8::build-session name))))
+    (is (null (multigr8::build-session "s-a")) "the session's own Pod is no build")
+    (is (null (multigr8::build-session "s-b-build-xyzab")) "nor one of no session")
+    (is (null (multigr8::build-session "s-a-build-")))))
+
+(test build-images-go-to-their-project
+  (with-builds ()
+    (is (equal "registry.example:5000/atgreen-gr8s/myapp:dev"
+               (multigr8::build-image (multigr8::obj "project" "atgreen-gr8s") "s-a" "myapp" "dev")))
+    (is (equal "registry.example:5000/s-a/myapp:latest"
+               (multigr8::build-image (multigr8::obj "project" "") "s-a" "myapp" "latest"))
+        "a session in no project, its own path")))
+
+(test builder-pod
+  (with-builds ()
+    (let* ((request (multigr8::build-request (multigr8::obj "context" "work/app" "name" "myapp" "tag" "dev"
+                                                          "args" (multigr8::arr "V=1"))))
+           (pod (multigr8::builder-pod "s-a-build-xyzab" "s-a" (multigr8::obj "project" "p" "agent" "claude")
+                                     request "registry.example:5000/p/myapp:dev"
+                                     (list (multigr8::env-var "MULTIGR8_REGISTRY_TOKEN" "gr8_stand-in"))))
+           (spec (multigr8::jget pod "spec"))
+           (container (multigr8::jget spec "containers" 0))
+           (context (multigr8::jget container "securityContext"))
+           (mounts (coerce (multigr8::jget container "volumeMounts") 'list))
+           (labels (multigr8::jget pod "metadata" "labels")))
+      ;; Its own user namespace: root in it is no one on the node.
+      (is (eq nil (multigr8::jget spec "hostUsers")))
+      (is (eql 0 (multigr8::jget context "runAsUser")))
+      (is (eq nil (multigr8::jget context "allowPrivilegeEscalation")))
+      (is (equal '("ALL") (coerce (multigr8::jget context "capabilities" "drop") 'list)))
+      (is (null (set-difference (coerce (multigr8::jget context "capabilities" "add") 'list)
+                                '("SETUID" "SETGID" "SETFCAP" "CHOWN" "DAC_OVERRIDE" "FOWNER" "FSETID" "SYS_CHROOT")
+                                :test #'string=))
+          "only what Pod Security baseline allows")
+      (is (equal "Localhost" (multigr8::jget context "seccompProfile" "type")))
+      (is (equal "multigr8/builder.json" (multigr8::jget context "seccompProfile" "localhostProfile")))
+      ;; Only the build's directory of the workspace, read-only.
+      (let ((workspace (find "workspace" mounts :key (lambda (m) (multigr8::jget m "name")) :test #'equal)))
+        (is (equal "work/app" (multigr8::jget workspace "subPath")))
+        (is (eq t (multigr8::jget workspace "readOnly"))))
+      (is (equal "s-a" (multigr8::jget (find "workspace" (coerce (multigr8::jget spec "volumes") 'list)
+                                             :key (lambda (v) (multigr8::jget v "name")) :test #'equal)
+                                       "persistentVolumeClaim" "claimName")))
+      (is (eq t (multigr8::jget (find "workspace" (coerce (multigr8::jget spec "volumes") 'list)
+                                      :key (lambda (v) (multigr8::jget v "name")) :test #'equal)
+                                "persistentVolumeClaim" "readOnly")))
+      ;; A build of the session's, not the session: the GUI's Pod watch keys on the session label.
+      (is (null (multigr8::jget labels multigr8::+label-session+)))
+      (is (equal "s-a" (multigr8::jget labels "multigr8.gr8s.io/build-of")))
+      ;; Fenced as the session is, by its own Gr8Run.
+      (is (equal "s-a-build-xyzab" (multigr8::jget labels multigr8::+gr8-run-label+)))
+      (is (equal "true" (multigr8::jget labels "gr8s.io/gr8-ask")))
+      (is (equal "Never" (multigr8::jget spec "restartPolicy")))
+      (is (eq nil (multigr8::jget spec "automountServiceAccountToken")))
+      ;; What the agent asked for reaches buildah as arguments, never through a shell.
+      (let ((command (coerce (multigr8::jget container "command") 'list)))
+        (is (member "V=1" command :test #'equal))
+        (is (not (search "V=1" (third command))) "not in the script"))
+      (is (find "MULTIGR8_REGISTRY_TOKEN" (coerce (multigr8::jget container "env") 'list)
+                :key (lambda (e) (multigr8::jget e "name")) :test #'equal)))))
+
+(test build-gr8run
+  (with-builds ()
+    (let* ((run (multigr8::build-gr8run "s-a-build-xyzab" "s-a" '("quay.io" "registry.example:5000")
+                                        (list :key "registry" :token "pw" :hosts '("registry.example:5000")
+                                              :env "MULTIGR8_REGISTRY_TOKEN" :header "authorization"
+                                              :template "{{ .Token }}" :prefix ""
+                                              :paths '("=/v2/" "/v2/p/"))
+                                        nil))
+           (credential (multigr8::jget run "spec" "policy" "credentials" 0)))
+      (is (equal "s-a-build-xyzab" (multigr8::jget run "spec" "pod")))
+      (is (equal "s-a" (multigr8::jget run "metadata" "labels" "multigr8.gr8s.io/build-of")))
+      (is (null (multigr8::jget run "metadata" "labels" multigr8::+label-session+)))
+      (is (equal '("quay.io" "registry.example:5000") (coerce (multigr8::jget run "spec" "policy" "hosts") 'list)))
+      (is (null (multigr8::jget run "spec" "cluster")) "no project ServiceAccount")
+      ;; The push token goes only to the project's own path.
+      (is (equal '("=/v2/" "/v2/p/") (coerce (multigr8::jget credential "paths") 'list))))))
+
+(test registry-credential
+  (with-builds ()
+    (let ((credential (multigr8::registry-credential "p" (multigr8::obj "registry-registry.example" "push:secret"))))
+      (is (equal "push" (getf credential :user)))
+      (is (equal "secret" (getf credential :token)))
+      (is (equal '("registry.example") (getf credential :hosts)) "a host, as gr8s names them, without the port")
+      (is (equal '("=/v2/" "/v2/p/") (getf credential :paths))))
+    (is (null (multigr8::registry-credential "p" (multigr8::obj))) "none stored: pushes go without")))
+
+(test sessions-know-builds-work
+  (flet ((env (pod) (mapcar (lambda (e) (multigr8::jget e "name"))
+                            (coerce (multigr8::jget pod "spec" "containers" 0 "env") 'list))))
+    (with-config (:egress :gr8s :build-registry "registry.example:5000")
+      (is (not (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal))
+          "not when the session can't reach the GUI"))
+    (with-config (:egress :gr8s :build-registry "registry.example:5000" :hook-url "http://gui:8081")
+      (is (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal)))
+    (with-config (:egress :gr8s)
+      (is (not (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal))
+          "not without a registry"))))
