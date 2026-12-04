@@ -100,12 +100,16 @@ if [ -n "$context" ]; then
   esac
 fi
 
+# Codex asks before each command unless told not to; the session is gr8s's
+# sandbox already, which is what Codex's flag for that is for, so it doesn't ask.
+[ "$agent" = codex ] && flags="$flags --dangerously-bypass-approvals-and-sandbox"
+
 # The first start gets the prompt; every later start (a new Pod on the same
 # volume, after a stop or a node reboot) resumes the last conversation.
 if [ -e "$state/started" ]; then
   case $agent in
     claude) command="claude$flags --continue" ;;
-    codex)  command="codex$flags resume --last" ;;
+    codex)  command="codex resume --last$flags" ;;
     *)      command=$agent ;;
   esac
 else
