@@ -367,6 +367,9 @@ file with placeholders for the session to start with (logins.lisp)."
                                            (prompt-with-lessons (jget spec "prompt") (jget spec "repo")
                                                                 (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
+                                  ;; Its volume's size, as claimed: df in the Pod may show
+                                  ;; the node's disk under it (multigr8-dmy.23).
+                                  (env-var "MULTIGR8_HOME_SIZE" (config-storage *config*))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
                             ;; multigr8-build works here, which takes reaching the GUI: the
                             ;; agent is told of it (multigr8-9ko).

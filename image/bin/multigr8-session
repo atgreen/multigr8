@@ -99,7 +99,7 @@ fi
 # the kernel enforces them, so the agent paces its work instead of being killed.
 cpus=$(awk '$1 != "max" { printf "%g", $1 / $2 }' /sys/fs/cgroup/cpu.max 2>/dev/null)
 memory=$(awk '$1 != "max" { printf "%.1f GiB", $1 / 1073741824 }' /sys/fs/cgroup/memory.max 2>/dev/null)
-disk=$(df -h --output=size "$home" 2>/dev/null | tail -n 1 | tr -d ' ')
+disk=${MULTIGR8_HOME_SIZE:-}
 if [ -n "$cpus$memory$disk" ]; then
   resource_context="
 - Resources: this session's container has${cpus:+ $cpus CPUs,}${memory:+ $memory of memory,}${disk:+ and a $disk home volume,} shared by you (the agent), your tools and everything you start. Past the memory limit the kernel kills a process, often the largest, which may be you: the session then ends with exit 137. So run memory-heavy work (builds, package managers, test suites) a few at a time, not one per item in parallel, and watch /sys/fs/cgroup/memory.current against memory.max. Keep the home volume for the work: clean up downloads and build outputs you no longer need. If the task needs more than this, say so: the user can restart the session with a larger size."
