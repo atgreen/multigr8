@@ -233,10 +233,25 @@
             (format nil "{\"status\":{\"phase\":~S~@[,\"reason\":~S~],\"containerStatuses\":[{\"state\":{\"terminated\":{\"reason\":~S}}}]}}"
                     phase reason (or container-reason "Error")))))
     (is (multigr8::pod-lost-p (pod "Failed" "NodeShutdown")))
-    (is (multigr8::pod-lost-p (pod "Unknown")))
     (is (multigr8::pod-lost-p (pod "Failed" nil "ContainerStatusUnknown")))
     (is (not (multigr8::pod-lost-p (pod "Failed"))))
-    (is (not (multigr8::pod-lost-p (pod "Running"))))))
+    (is (not (multigr8::pod-lost-p (pod "Running"))))
+    ;; Unknown is its node not answering: lost once the node is gone, or not Ready
+    ;; for long; not while its node restarts, as during an upgrade (2026-12-04 the GUI
+    ;; replaced three live sessions while gr8s-local's agent restarted for a minute).
+    (flet ((node (ready since)
+             (multigr8::obj "status" (multigr8::obj "conditions"
+                                                    (multigr8::arr (multigr8::obj "type" "Ready" "status" ready
+                                                                                  "lastTransitionTime" since))))))
+      (let ((now (multigr8::parse-iso-time "2026-12-04T05:00:00Z")))
+        (is (multigr8::pod-lost-p (pod "Unknown") :node :gone :now now))
+        (is (multigr8::pod-lost-p (pod "Unknown") :node (node "Unknown" "2026-12-04T04:54:00Z") :now now)
+            "not Ready for six minutes")
+        (is (not (multigr8::pod-lost-p (pod "Unknown") :node (node "Unknown" "2026-12-04T04:59:00Z") :now now))
+            "not Ready for a minute")
+        (is (not (multigr8::pod-lost-p (pod "Unknown") :node (node "True" "2026-12-04T04:59:30Z") :now now))
+            "Ready again")
+        (is (not (multigr8::pod-lost-p (pod "Unknown") :now now)) "a node it can't see: wait")))))
 
 ;;; Egress
 

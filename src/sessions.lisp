@@ -700,16 +700,47 @@ terminal). BAD-REQUEST else."
     "ContainerStatusUnknown" "Shutdown")
   "Why a Pod may end that its session had no say in: the GUI makes it again.")
 
-(defun pod-lost-p (pod)
-  "True when POD ended because of its node, not its agent."
+(defparameter +node-lost-seconds+ 300
+  "How long a Pod's node may be not Ready before its Pod in phase Unknown is taken for
+lost, as Kubernetes waits before evicting: a node whose agent restarts, for an upgrade
+say, is back within a minute or two, and its Pods with it.")
+
+(defun node-not-ready-since (node)
+  "When NODE's Ready condition last turned other than True (universal time), or NIL
+while it is Ready or that isn't known."
+  (let ((ready (find "Ready" (jlist node "status" "conditions")
+                     :key (lambda (c) (jget c "type")) :test #'equal)))
+    (and ready (not (equal (jget ready "status") "True"))
+         (ignore-errors (parse-iso-time (jget ready "lastTransitionTime"))))))
+
+(defun pod-lost-p (pod &key node (now (get-universal-time)))
+  "True when POD ended because of its node, not its agent. A Pod in phase Unknown is
+its node not answering: lost when NODE is :GONE, or not Ready for +NODE-LOST-SECONDS+;
+with NODE NIL, unknown, it is waited for."
   (let ((phase (jget pod "status" "phase")))
-    (or (equal phase "Unknown")
+    (or (and (equal phase "Unknown")
+             (or (eq node :gone)
+                 (let ((since (and node (node-not-ready-since node))))
+                   (and since (>= (- now since) +node-lost-seconds+)))))
         (and (equal phase "Failed")
              (or (member (jget pod "status" "reason") +lost-reasons+ :test #'equal)
                  (some (lambda (status)
                          (member (jget status "state" "terminated" "reason") +lost-reasons+
                                  :test #'equal))
                        (jlist pod "status" "containerStatuses")))))))
+
+(defun pod-node (pod)
+  "POD's node: the Node, :GONE when there is none of its name, or NIL when it can't be
+read. Listed by name, as the GUI may list nodes (for capacity) but not get one."
+  (let ((name (jget pod "spec" "nodeName")))
+    (if (null name)
+        :gone
+        (handler-case
+            (or (first (jlist (kube-request "GET" "/api/v1/nodes"
+                                            :query `(("fieldSelector" . ,(format nil "metadata.name=~A" name))))
+                              "items"))
+                :gone)
+          (error () nil)))))
 
 (defun reconcile-session (claim pod)
   "Make the Pod a running session's claim is missing, or one lost with its node.
@@ -719,7 +750,8 @@ Returns what it did, or NIL."
     (cond ((null pod)
            (create-pod-for claim)
            :created)
-          ((pod-lost-p pod)
+          ((pod-lost-p pod :node (and (equal (jget pod "status" "phase") "Unknown")
+                                      (pod-node pod)))
            (delete-pod (object-name claim))
            (wait-for-pod-gone (object-name claim))
            (create-pod-for claim)
