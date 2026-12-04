@@ -335,6 +335,8 @@ body.login { display: grid; place-items: center; }
 
 .credential-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .credential-form input, .credential-form select { flex: 1 1 180px; min-width: 0; }
+.hosts-form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.hosts-list { width: 100%; box-sizing: border-box; font: 13px/1.5 var(--mono, monospace); }
 
 .settings-section { margin: 0 0 18px; }
 .settings-section h3 { margin: 0 0 4px; font-size: 15px; }

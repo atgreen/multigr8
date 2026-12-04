@@ -27,7 +27,10 @@ containers, on fresh clones, and hands you back a pushed branch. See
   from the agents' own hooks (Claude Code's Stop and Notification, Codex's
   notify), or from terminal silence for agents without them.
 - **Approvals.** A session that reaches for a host outside its profile is held
-  by gr8s, and the GUI asks you to allow or refuse it.
+  by gr8s, and the GUI asks you to allow or refuse it. *Allow everywhere* adds
+  the host to the hosts every session may reach: the ConfigMap `multigr8-hosts`,
+  one name a line, which Settings › Network edits. A session keeps its own
+  answers, refusals too, across restarts.
 - **Notifications.** A tab shows a browser notification; with no tab open, an
   [ntfy](https://ntfy.sh) topic or any webhook gets a post.
 - **Review.** The diff since the branch left the remote's default branch,

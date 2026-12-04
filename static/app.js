@@ -341,9 +341,33 @@ async function showSettings() {
        el("p", {class: "muted"}, logins.some((l) => l.available)
          ? "Log an agent in once; every later session of it starts logged in."
          : "Logging in once needs gr8s egress (MULTIGR8_EGRESS=gr8s)."), ...loginRows),
+    section("Network", "Hosts every session may reach without asking, beside its agent's and repository's own.",
+            el("button", {onclick: showHosts}, "Network…")),
     section("Passkeys", "Log in to this GUI with a passkey instead of the password.",
             el("button", {onclick: showPasskeys}, "Passkeys…")),
     el("p", {class: "muted"}, "Everything else is in the command palette: Ctrl+K (⌘K), or the ⌘K button, outside a terminal."),
+  ]);
+}
+
+// Hosts every session may reach (multigr8-1aj): one a line, kept in the cluster;
+// a change reaches running sessions at once. An approval's Allow everywhere adds one.
+async function showHosts() {
+  let state;
+  try { state = await api("GET", "/api/hosts"); } catch (error) { toast(error.message, "error"); return; }
+  const list = el("textarea", {name: "hosts", rows: "16", spellcheck: "false", class: "hosts-list",
+                               placeholder: "pypi.org\nproxy.golang.org"});
+  list.value = state.hosts.join("\n");
+  const save = async (event) => {
+    event.preventDefault();
+    try {
+      const saved = await api("PUT", "/api/hosts", {hosts: list.value.split(/\s+/).filter(Boolean)});
+      list.value = saved.hosts.join("\n");
+      toast(`${saved.hosts.length} hosts allowed for every session`);
+    } catch (error) { toast(error.message, "error"); }
+  };
+  openDrawer("Network", [
+    el("p", {class: "muted"}, "Every session may reach these, one a line, without asking. Anything else waits for your answer. A session's own approvals stay its own."),
+    el("form", {class: "hosts-form", onsubmit: save}, list, el("button", {class: "primary"}, "Save")),
   ]);
 }
 
@@ -1312,6 +1336,8 @@ function attention(s) {
     return {kind: "permission", how, reason: `Wants to reach ${s.approvals.map((a) => a.host).join(", ")}`,
             actions: s.approvals.flatMap((a, i) => [
               run(`Allow ${a.host}`, i ? "" : "a", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true}, `${a.host} allowed`), "primary"),
+              run(`Allow ${a.host} everywhere`, i ? "" : "e", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true, everywhere: true},
+                                                                     `${a.host} allowed for every session`)),
               run(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`))])};
   }
   // A refused login is no question to answer: the agent needs logging in again.
@@ -1880,6 +1906,8 @@ function renderApprovals(pane, session) {
   box.replaceChildren(...(session.approvals || []).map((approval) => el("div", {class: "approval"},
     el("span", {}, "Wants to reach "), el("strong", {}, approval.host),
     el("button", {class: "primary", onclick: () => answer(session.name, approval.host, true)}, "Allow"),
+    el("button", {title: "Allow it for every session, now and later; Settings › Network lists these",
+                  onclick: () => answer(session.name, approval.host, true, true)}, "Allow everywhere"),
     el("button", {onclick: () => answer(session.name, approval.host, false)}, "Refuse"))));
 }
 
@@ -1913,10 +1941,10 @@ function openDecision(name) {
   }
 }
 
-async function answer(name, host, allow) {
+async function answer(name, host, allow, everywhere = false) {
   try {
-    await api("POST", `/api/sessions/${encodeURIComponent(name)}/approvals`, {host, allow});
-    toast(`${host} ${allow ? "allowed" : "refused"} for ${name}`);
+    await api("POST", `/api/sessions/${encodeURIComponent(name)}/approvals`, {host, allow, everywhere});
+    toast(everywhere ? `${host} allowed for every session` : `${host} ${allow ? "allowed" : "refused"} for ${name}`);
   } catch (error) { toast(error.message, "error"); }
 }
 

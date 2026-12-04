@@ -202,6 +202,7 @@ for the whole host."
              (and repo-host (list repo-host))
              (and (equal repo-host "github.com") '("api.github.com" "codeload.github.com"))
              (jlist spec "hosts")
+             (global-hosts)
              approved)
      :test #'string-equal :from-end t)))
 
@@ -275,6 +276,11 @@ status, and whether they are all there (with none asked for, they are)."
 (defun approved-hosts (claim)
   (and claim (coerce (or (ignore-errors (parse-json (annotation claim (note "approved")))) #()) 'list)))
 
+(defun refused-hosts (claim)
+  "The hosts refused to CLAIM's session, kept on the claim so a later Pod is
+labelled with them too, and a replayed request isn't asked about again."
+  (and claim (coerce (or (ignore-errors (parse-json (annotation claim (note "refused")))) #()) 'list)))
+
 (defun gr8run-path (&optional name)
   (group-path +gr8run-group+ +gr8run-version+ (sessions-namespace) "gr8runs" name))
 
@@ -338,22 +344,30 @@ the environment variables that carry its stand-ins (and how git finds them)."
     (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host))
     (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
                       (obj "metadata" (obj "annotations" (obj (note "approved")
-                                                              (to-json (coerce approved 'vector))))))
-    (when (eq (config-egress *config*) :gr8s)
-      (kube-request "PATCH" (gr8run-path session) :not-found nil
-                    :content-type "application/merge-patch+json"
-                    :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts (claim-spec claim) approved)
-                                                                         'vector)))))
-      ;; Its builds wait on the same answer (multigr8-9ko).
+                                                              (to-json (coerce approved 'vector))
+                                                              (note "refused")
+                                                              (to-json (coerce (remove host (refused-hosts claim)
+                                                                                       :test #'string-equal)
+                                                                               'vector))))))
+    (apply-session-hosts session (claim-spec claim) approved host)
+    approved))
+
+(defun apply-session-hosts (session spec approved &optional new-host)
+  "Put the hosts SESSION may reach, from SPEC and APPROVED, in its Gr8Run; and
+NEW-HOST in its builds', which wait on the same answer (multigr8-9ko)."
+  (when (eq (config-egress *config*) :gr8s)
+    (kube-request "PATCH" (gr8run-path session) :not-found nil
+                  :content-type "application/merge-patch+json"
+                  :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts spec approved) 'vector)))))
+    (when new-host
       (dolist (run (session-build-runs session))
         (ignore-errors
          (kube-merge-patch (gr8run-path (object-name run))
                            (obj "spec" (obj "policy" (obj "hosts" (coerce (remove-duplicates
                                                                            (append (coerce (or (jget run "spec" "policy" "hosts") #()) 'list)
-                                                                                   (list (string-downcase host)))
+                                                                                   (list (string-downcase new-host)))
                                                                            :test #'string-equal :from-end t)
-                                                                          'vector))))))))
-    approved))
+                                                                          'vector))))))))))
 
 (defun session-build-runs (session)
   "The Gr8Runs of SESSION's builds."
@@ -363,6 +377,14 @@ the environment variables that carry its stand-ins (and how git finds them)."
          "items"))
 
 (defun refuse-host (session host)
+  (when-let (claim (get-claim session))
+    (unless (member host (refused-hosts claim) :test #'string-equal)
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
+                        (obj "metadata" (obj "annotations"
+                                             (obj (note "refused")
+                                                  (to-json (coerce (append (refused-hosts claim)
+                                                                           (list (string-downcase host)))
+                                                                   'vector))))))))
   (when (get-pod session)
     (kube-merge-patch (ns-path (sessions-namespace) "pods" session)
                       (obj "metadata" (obj "labels" (obj (refuse-label host) "true")))))
@@ -380,3 +402,49 @@ the environment variables that carry its stand-ins (and how git finds them)."
 
 (defun flows-path ()
   (format nil "/apis/gr8s.io/v1/namespaces/~A/flows" (sessions-namespace)))
+
+;;; Hosts every session may reach (multigr8-1aj): the ConfigMap multigr8-hosts, one
+;;; name a line, set from the GUI's approval cards and Settings, or with kubectl.
+;;; A change reaches running sessions' Gr8Runs at once.
+
+(defparameter +hosts-config-map+ "multigr8-hosts")
+
+(defun hosts-path () (ns-path (sessions-namespace) "configmaps" +hosts-config-map+))
+
+(defvar *global-hosts-cache* nil "The hosts every session may reach, and when they were read.")
+
+(defun parse-host-lines (text)
+  "The hostnames in TEXT, one a line; blank lines and # comments are skipped."
+  (loop for line in (uiop:split-string (or text "") :separator '(#\Newline))
+        for host = (string-downcase (string-trim '(#\Space #\Tab #\Return) (subseq line 0 (position #\# line))))
+        when (plusp (length host)) collect host))
+
+(defun global-hosts (&key fresh)
+  "The hosts every session may reach, read at most every 30 s unless FRESH."
+  (let ((cached *global-hosts-cache*))
+    (if (and cached (not fresh) (< (- (get-universal-time) (cdr cached)) 30))
+        (car cached)
+        (let ((hosts (parse-host-lines
+                      (ignore-errors
+                       (handler-case (jget (kube-request "GET" (hosts-path)) "data" "allowed")
+                         (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))))
+          (setf *global-hosts-cache* (cons hosts (get-universal-time)))
+          hosts))))
+
+(defun set-global-hosts (hosts)
+  "Make HOSTS the ones every session may reach (SET-HOSTS-EVERYWHERE also tells the
+running sessions)."
+  (let* ((hosts (remove-duplicates (mapcar #'string-downcase hosts) :test #'string= :from-end t))
+         (data (obj "allowed" (format nil "~{~A~%~}" hosts))))
+    (dolist (host hosts)
+      (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host)))
+    (handler-case (kube-merge-patch (hosts-path) (obj "data" data))
+      (kube-error (e)
+        (unless (eql 404 (kube-error-status e)) (error e))
+        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                 "metadata" (obj "name" +hosts-config-map+
+                                                 "labels" (obj +label-managed+ "multigr8"))
+                                 "data" data))))
+    (setf *global-hosts-cache* (cons hosts (get-universal-time)))
+    hosts))

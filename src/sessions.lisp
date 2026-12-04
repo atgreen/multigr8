@@ -336,7 +336,7 @@ default, else the GUI's."
 (defun restricted-security-context ()
   (obj "allowPrivilegeEscalation" nil "capabilities" (obj "drop" (arr "ALL"))))
 
-(defun build-pod (name spec &key credentials login)
+(defun build-pod (name spec &key credentials login refused)
   "The Pod for session NAME, from its SPEC. CREDENTIALS are extra environment
 variables (stand-ins, from egress.lisp); LOGIN, (path . file), a stored login's
 file with placeholders for the session to start with (logins.lisp)."
@@ -400,7 +400,10 @@ file with placeholders for the session to start with (logins.lisp)."
     (when fenced
       (setf (gethash "gr8s.io/gr8-ask" labels) "true"
             (gethash +gr8-command-label+ labels) (label-value agent)
-            (gethash +gr8-run-label+ labels) name))
+            (gethash +gr8-run-label+ labels) name)
+      ;; What was refused stays refused in a new Pod.
+      (dolist (host refused)
+        (setf (gethash (refuse-label host) labels) "true")))
     (obj "apiVersion" "v1" "kind" "Pod"
          "metadata" (obj "name" name "labels" labels
                          "annotations" (obj (note "title") (or (jget spec "title") "")))
@@ -497,7 +500,8 @@ the GUI meant to make, missed by its watch: it is taken as made."
          (credentials (prepare-egress name spec)))
     (pod-made (handler-case
                   (kube-request "POST" (ns-path (sessions-namespace) "pods")
-                                :body (build-pod name spec :credentials credentials :login (session-login spec)))
+                                :body (build-pod name spec :credentials credentials :login (session-login spec)
+                                                 :refused (refused-hosts claim)))
                 (kube-error (e)
                   (if (eql (kube-error-status e) 409) (get-pod name) (error e)))))))
 

@@ -785,14 +785,19 @@ a request it stopped."
       (when (explained-flow-p flow)
         (explain-refusal name (string-downcase (flow-host flow)) (jget flow "verdict")
                          (refused-request-reason flow)))
-      (when (pending-flow-p flow)
+      (when (and (pending-flow-p flow) (not (stale-flow-p flow)))
         (let ((host (string-downcase (flow-host flow))))
-          (if (valid-hostname-p host)
+          (cond
+            ;; Answered already, here or for every session: a replay, or a request
+            ;; made before the answer reached its node.
+            ((host-answered-p name host))
+            ((valid-hostname-p host)
               (updating (record name)
                 (unless (assoc host (session-approvals record) :test #'string=)
                   (timeline-add record "approval" (format nil "wants ~A" host))
                   (setf (session-approvals record)
-                        (append (session-approvals record) (list (cons host (get-universal-time)))))))
+                        (append (session-approvals record) (list (cons host (get-universal-time))))))))
+            (t
               ;; No session's hosts can hold it (a name without a dot, which gr8s
               ;; answers in ask mode as it does any): no question for the user, and
               ;; the agent hears at once rather than in a minute.
@@ -802,7 +807,51 @@ a request it stopped."
                   (unless (find note (session-events record) :key #'third :test #'equal)
                     (timeline-add record "network" note)
                     (setf new t)))
-                (when new (ignore-errors (refuse-host name host))))))))))
+                (when new (ignore-errors (refuse-host name host)))))))))))
+
+(defparameter *pending-flow-seconds* 120
+  "A PENDING flow older than this is no question: the node held the connection 60 s
+and has let it go. gr8s replays its recent flows to a new watch, so without this a
+GUI that restarted asked again about every host requested in the last hours.")
+
+(defun stale-flow-p (flow &optional (now (get-universal-time)))
+  (let ((time (parse-iso-time (or (jget flow "time") ""))))
+    (and time (> (- now time) *pending-flow-seconds*))))
+
+(defun host-answered-p (name host)
+  "True when HOST was allowed or refused for session NAME, or is allowed for all."
+  (let ((claim (with-state (let ((record (session-record name))) (and record (session-claim record))))))
+    (or (member host (approved-hosts claim) :test #'string-equal)
+        (member host (refused-hosts claim) :test #'string-equal)
+        (member host (global-hosts) :test #'string-equal))))
+
+(defun set-hosts-everywhere (hosts)
+  "Make HOSTS the ones every session may reach, and put them in running sessions'
+Gr8Runs at once (multigr8-1aj)."
+  (prog1 (set-global-hosts hosts)
+    (dolist (claim (with-state (loop for record being the hash-values of *sessions*
+                                     when (session-claim record) collect (session-claim record))))
+      (ignore-errors (apply-session-hosts (object-name claim) (claim-spec claim) (approved-hosts claim))))))
+
+(defun allow-everywhere (host)
+  (let ((host (string-downcase host)))
+    (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host))
+    (set-hosts-everywhere (append (global-hosts :fresh t) (list host)))))
+
+(defun forget-everywhere (host)
+  (set-hosts-everywhere (remove host (global-hosts :fresh t) :test #'string-equal)))
+
+(defun allow-everywhere-answering (host)
+  "Allow HOST for every session, and take it off every session's questions."
+  (let ((host (string-downcase host)))
+    (allow-everywhere host)
+    (dolist (name (with-state (loop for record being the hash-values of *sessions*
+                                    when (assoc host (session-approvals record) :test #'string-equal)
+                                      collect (session-name record))))
+      (updating (record name)
+        (setf (session-approvals record)
+              (remove host (session-approvals record) :key #'car :test #'string-equal))))
+    "allowed everywhere"))
 
 (defun answer-approval (name host allow)
   (if allow (allow-host name host) (refuse-host name host))

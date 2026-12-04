@@ -1624,6 +1624,37 @@
         (is (string= "needs-you" (multigr8::session-state record))))
       (is (null (gethash "other" multigr8::*sessions*))))))
 
+(test answered-and-replayed-requests-are-no-question
+  ;; A restarted GUI's flow watch replays hours of flows: a request the node let go
+  ;; long ago, or a host already allowed, refused or allowed for every session, asks
+  ;; nothing (multigr8-1aj).
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (multigr8::*global-hosts-cache* (cons '("proxy.golang.org") (get-universal-time)))
+          (record (record :hook "working")))
+      (setf (gethash "multigr8.gr8s.io/approved" (multigr8::jget (multigr8::session-claim record) "metadata" "annotations"))
+            "[\"pypi.org\"]"
+            (gethash "multigr8.gr8s.io/refused" (multigr8::jget (multigr8::session-claim record) "metadata" "annotations"))
+            "[\"evil.example\"]")
+      (setf (gethash "s-x" multigr8::*sessions*) record)
+      (flet ((pending (host &optional (age 0))
+               (multigr8::flow-event
+                (multigr8::obj "pod" "s-x" "verdict" "PENDING" "l7" (multigr8::obj "host" host)
+                               "time" (multigr8::iso-time (- (get-universal-time) age))))))
+        (pending "old.example" 3600)
+        (pending "pypi.org")
+        (pending "evil.example")
+        (pending "proxy.golang.org")
+        (is (null (multigr8::session-approvals record)))
+        (pending "new.example" 30)
+        (is (equal '("new.example") (mapcar #'car (multigr8::session-approvals record))))))))
+
+(test hosts-for-every-session
+  (is (equal '("pypi.org" "proxy.golang.org")
+             (multigr8::parse-host-lines (format nil "PyPI.org~%  # a comment~%~%proxy.golang.org  # Go~%"))))
+  (let ((multigr8::*global-hosts-cache* (cons '("proxy.golang.org") (get-universal-time))))
+    (is (member "proxy.golang.org" (multigr8::session-hosts (multigr8::obj "agent" "claude")) :test #'string=))))
+
 (test a-name-that-can-never-be-allowed-is-no-question
   ;; A name without a dot, which gr8s answers in ask mode like any other, can't go on
   ;; a session's hosts: it is refused at once, not offered to the user (2026-12-03).

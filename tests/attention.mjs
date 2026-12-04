@@ -41,7 +41,7 @@ check(await evaluate(`needsYou({state: "idle"})`) === false, "an idle shell stay
 // One resolver says the kind and the next action (multigr8-6h3).
 const resolved = (s) => evaluate(`(() => { const a = attention(${JSON.stringify(s)}); return a && [a.kind, a.actions.map((x) => x.label).join(",")]; })()`);
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-check(eq(await resolved({state: "needs-you", approvals: [{host: "pypi.org"}], since: ago(1)}), ["permission", "Allow pypi.org,Refuse pypi.org"]),
+check(eq(await resolved({state: "needs-you", approvals: [{host: "pypi.org"}], since: ago(1)}), ["permission", "Allow pypi.org,Allow pypi.org everywhere,Refuse pypi.org"]),
       "an approval: permission, Allow first");
 check(eq(await resolved({state: "needs-you", detail: "Which branch?", since: ago(1)}), ["question", "Answer"]), "a question: Answer");
 check(eq(await resolved({state: "stuck", since: ago(1)}), ["stuck", "Nudge,Restart"]), "stuck: Nudge");
