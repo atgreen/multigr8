@@ -168,7 +168,7 @@ const loadLogins = () => api("GET", "/api/logins").then((list) => { logins = lis
 async function startLogin(agent) {
   try {
     const {session} = await api("POST", `/api/logins/${encodeURIComponent(agent)}/start`);
-    toast(`Log ${agent} in, in ${session}; then Save this session's login from the palette`);
+    toast(`Log ${agent} in, in ${session}: multigr8 keeps the login for every session once it's there`);
     showView("panes"); openInPane(session);
   } catch (error) { toast(error.message, "error"); }
 }
@@ -2827,6 +2827,12 @@ function followEvents() {
     scheduleRail();
   });
   events.addEventListener("usage", (event) => { app.usage = JSON.parse(event.data); renderUsage(); });
+  // A login session's login, kept by itself once the agent logged in (multigr8-ark).
+  events.addEventListener("login-saved", (event) => {
+    const {agent, session} = JSON.parse(event.data);
+    toast(`Stored ${agent}'s login: every new ${agent} session starts logged in`, "info", {label: "Delete the login session",
+      run: () => act(session, "DELETE", "", null, `Deleted ${session}`)});
+  });
   events.addEventListener("notify", (event) => {
     const note = JSON.parse(event.data);
     sessionNotice(note);

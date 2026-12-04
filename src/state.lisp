@@ -1186,9 +1186,41 @@ whose output is no longer recent isn't working (multigr8-dmy.16)."
     (spawn "housekeeping"
            (lambda () (loop while *running*
                             do (handler-case (progn (housekeeping) (publish-clock-changes)
-                                                    (report-agent-sessions) (delete-discarded-sessions))
+                                                    (report-agent-sessions) (delete-discarded-sessions)
+                                                    (keep-new-logins))
                                  (error (e) (log-warn "housekeeping: ~A" e)))
                                (sleep 20))))))
+
+(defun keep-new-logins ()
+  "Keep the login of each session started to log an agent in, once the agent has
+logged in there (multigr8-ark): no Save to find. Only a login file newer than the
+login stored is kept, so a login session left from before, whose tokens gr8s has
+since refreshed past, can't put its stale ones back."
+  (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
+    (let* ((claim (session-claim record))
+           (agent (and claim (jget (claim-spec claim) "login")))
+           (login (and (stringp agent) (login-spec agent)))
+           (name (session-name record)))
+      (when (and login (equal "Running" (jget (session-pod record) "status" "phase")))
+        (handler-case
+            (multiple-value-bind (output failure)
+                (exec-run (sessions-namespace) name "agent"
+                          (list "sh" "-c" "stat -c %Y \"$1\" && cat \"$1\"" "keep"
+                                (format nil "~A/~A" +home+ (getf login :file)))
+                          :max 65536)
+              (let* ((newline (and (not failure) (position #\Newline output)))
+                     (written (and newline (ignore-errors (parse-integer output :end newline))))
+                     (text (and newline (subseq output (1+ newline))))
+                     (access (and text (ignore-errors (login-file-tokens agent text))))
+                     (stored (kube-request "GET" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
+                                           :not-found nil))
+                     (stored-at (and stored (parse-iso-time (jget stored "metadata" "creationTimestamp")))))
+                ;; Unix seconds against universal time: the file is newer than the Secret.
+                (when (and written access (not (equal access +stand-in-login-token+))
+                           (or (null stored-at) (> (+ written (encode-universal-time 0 0 0 1 1 1970 0)) stored-at)))
+                  (save-login agent name)
+                  (publish "login-saved" (obj "agent" agent "session" name)))))
+          (error (e) (log-warn "session ~A: keeping ~A's login: ~A" name agent e)))))))
 
 (defun stop-watches ()
   (setf *running* nil))
