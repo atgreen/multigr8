@@ -86,8 +86,11 @@ waits in the inbox like the agent's own, and the image goes to
 `REGISTRY/PROJECT/NAME:TAG` with the push credential `registry-HOST` (`USER:PASSWORD`)
 put on by gr8s. Builders need Pod Security `baseline` in the sessions' namespace;
 sessions themselves stay `restricted`. gr8s won't give a fenced Pod a name whose
-addresses are all the cluster's own, so the registry must be reachable at a public
-address.
+addresses are all the cluster's own, so a registry in the cluster is reached as
+`registry.gr8s.internal` (gr8s v1.37.2-gr8s.25 or later): label its Service
+`gr8s.io/registry=true`, annotate it `gr8s.io/registry-server-name=` the name its
+certificate (from the cluster CA) is for, and set `MULTIGR8_BUILD_REGISTRY` to
+`registry.gr8s.internal:PORT`, with the credential `registry-registry.gr8s.internal`.
 
 **A second install on the same cluster** (for another person): copy
 `deploy-instance` (`cp -r deploy-instance deploy-NAME`), set its two names in

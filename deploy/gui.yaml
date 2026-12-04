@@ -46,7 +46,8 @@ spec:
             - {name: MULTIGR8_ORIGIN, value: ""}
             - {name: MULTIGR8_PUBLIC_URL, value: ""}
             # Where multigr8-build pushes images, HOST[:PORT], each project under its
-            # own path; empty, builds are off. Needs deploy/seccomp on every node.
+            # own path; empty, builds are off. Needs deploy/seccomp on every node. A
+            # registry in the cluster: registry.gr8s.internal:PORT (see README).
             - {name: MULTIGR8_BUILD_REGISTRY, value: ""}
             - name: MULTIGR8_SECRET
               valueFrom: {secretKeyRef: {name: multigr8, key: secret}}
