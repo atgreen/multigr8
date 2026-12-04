@@ -87,6 +87,17 @@ function toast(message, kind = "info", action = null) {
   setTimeout(() => element.remove(), action ? 15000 : 6000);
 }
 
+// A session's notice: its title on one line, the agent's words on hover only;
+// none for a session already in front of you.
+function sessionNotice(note) {
+  if (note.name && !document.hidden && app.view === "panes" && app.panes.some((pane) => pane.name === note.name)) return;
+  const element = el("button", {class: `toast notice ${note.state === "finished" ? "info" : "attention"}`,
+                                title: `${note.title}\n\n${note.body}`}, note.title);
+  element.addEventListener("click", () => { element.remove(); note.name ? openInPane(note.name) : showHealth(); });
+  $("#toasts").append(element);
+  setTimeout(() => element.remove(), 6000);
+}
+
 function el(tag, attributes = {}, ...children) {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attributes)) {
@@ -2773,7 +2784,7 @@ function followEvents() {
   events.addEventListener("usage", (event) => { app.usage = JSON.parse(event.data); renderUsage(); });
   events.addEventListener("notify", (event) => {
     const note = JSON.parse(event.data);
-    toast(`${note.title}: ${note.body}`, note.state === "finished" ? "info" : "attention");
+    sessionNotice(note);
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
       const notification = new Notification(note.title, {body: note.body, tag: note.name || "health", icon: "/static/icon.svg"});
       // An alert about the GUI itself has no session: it opens the health page.

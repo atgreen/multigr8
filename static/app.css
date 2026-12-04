@@ -283,6 +283,8 @@ table.flows tr.pending td { color: var(--needs); }
   border-radius: 6px; padding: 8px 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); }
 .toast.error { border-left-color: var(--danger); }
 .toast.attention { border-left-color: var(--needs); }
+.toast.notice { font: inherit; font-size: 13px; color: inherit; text-align: left; cursor: pointer; padding: 6px 10px;
+  max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; align-self: flex-end; }
 
 body.login { display: grid; place-items: center; }
 .login-form { display: flex; flex-direction: column; gap: 12px; padding: 24px; background: var(--panel);
