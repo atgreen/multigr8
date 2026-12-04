@@ -264,7 +264,8 @@
            (credential (list :key "git-github.com" :env "GIT_TOKEN" :token "ghp_real"
                              :hosts '("github.com" "api.github.com") :header "authorization"
                              :template "Bearer {{ .Token }}" :prefix ""
-                             :paths (multigr8::git-credential-rule-paths "https://github.com/atgreen/gr8.git")))
+                             :paths (multigr8::git-credential-rule-paths "https://github.com/atgreen/gr8.git")
+                             :read-paths '("=/user")))
            (claim (multigr8::obj "metadata" (multigr8::obj "name" "s-x" "uid" "u-1")))
            (run (multigr8::session-gr8run "s-x" spec hosts (list credential) claim))
            (policy (multigr8::jget run "spec" "policy"))
@@ -292,6 +293,8 @@
       (is (equal "Bearer {{ .Token }}" (multigr8::jget wanted "template")))
       (is (equalp #("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "=/repos/atgreen/gr8" "=/graphql")
                   (multigr8::jget wanted "paths")))
+      ;; gh auth status reads the account; the token can't change it (GET and HEAD only).
+      (is (equalp #("=/user") (multigr8::jget wanted "readPaths")))
       (let ((secret (multigr8::credential-secret "s-x" credential claim)))
         (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))
         (is (equal "s-x-git-github.com" (multigr8::jget secret "metadata" "name")))

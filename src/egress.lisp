@@ -165,7 +165,7 @@ for the whole host."
 
 (defun session-credentials (spec)
   "The credentials SPEC's session gets: a list of plists (:key :env :token :hosts
-:header :template :prefix :paths)."
+:header :template :prefix :paths :read-paths)."
   (let* ((tokens (read-credentials))
          (agent (jget spec "agent"))
          (repo (or (jget spec "repo") ""))
@@ -189,7 +189,9 @@ for the whole host."
          (list (list :key (format nil "git-~A" host) :env "GIT_TOKEN" :token token
                      :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host))
                      :header "authorization" :template "Bearer {{ .Token }}" :prefix ""
-                     :paths (git-credential-rule-paths repo))))))))
+                     :paths (git-credential-rule-paths repo)
+                     ;; Reading the account, as gh auth status does, but never changing it.
+                     :read-paths (and (equal host "github.com") '("=/user")))))))))
 
 ;;; Objects
 
@@ -233,7 +235,8 @@ refresh are the login's; a token with where it goes and how, and the Secret hold
        "prefix" (getf credential :prefix)
        "header" (getf credential :header)
        "template" (getf credential :template)
-       "paths" (if (getf credential :paths) (coerce (getf credential :paths) 'vector) :omit)))
+       "paths" (if (getf credential :paths) (coerce (getf credential :paths) 'vector) :omit)
+       "readPaths" (if (getf credential :read-paths) (coerce (getf credential :read-paths) 'vector) :omit)))
 
 (defun session-gr8run (session spec hosts credentials claim)
   "SESSION's Gr8Run: its Pod, its agent, the HOSTS it may reach and its CREDENTIALS.
