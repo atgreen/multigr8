@@ -14,5 +14,8 @@ export MULTIGR8_CPU_REQUEST=${MULTIGR8_CPU_REQUEST:-250m}
 export MULTIGR8_MEMORY_REQUEST=${MULTIGR8_MEMORY_REQUEST:-256Mi}
 export MULTIGR8_CPU_LIMIT=${MULTIGR8_CPU_LIMIT:-1}
 export MULTIGR8_MEMORY_LIMIT=${MULTIGR8_MEMORY_LIMIT:-1Gi}
+# A larger class for heavy work, chosen per session or mission: its limits are a
+# cap, not a reservation, so it still schedules on a laptop.
+export MULTIGR8_SIZES=${MULTIGR8_SIZES:-'{"large": {"cpu": "4", "memory": "6Gi", "cpuRequest": "500m", "memoryRequest": "512Mi"}}'}
 exec "$root/scripts/lisp" --eval '(require :asdf)' --eval '(asdf:load-system :multigr8)' \
   --eval '(multigr8:main)'
