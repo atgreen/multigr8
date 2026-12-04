@@ -32,6 +32,9 @@ for event, state in (("Stop", "finished"), ("Notification", "needs-input"),
     entries = hooks.setdefault(event, [])
     if not any(h.get("command") == command for e in entries for h in e.get("hooks", [])):
         entries.append({"hooks": [{"type": "command", "command": command}]})
+# It runs with --dangerously-skip-permissions (multigr8-session): past the one-time
+# question whether to allow that, too.
+settings["skipDangerousModePermissionPrompt"] = True
 if "statusLine" not in settings:
     settings["statusLine"] = {"type": "command", "command": os.path.join(os.path.dirname(hook), "multigr8-statusline")}
 with open(path, "w") as f:
@@ -57,9 +60,15 @@ EOF
   codex)
     mkdir -p "$home/.codex"
     config=$home/.codex/config.toml
-    [ -e "$config" ] && grep -q '^notify' "$config" && exit 0
-    # notify must be a top-level key, so it goes before any table.
-    { printf 'notify = ["%s", "finished"]\n' "$hook"; [ -e "$config" ] && cat "$config"; } > "$config.new"
-    mv "$config.new" "$config"
+    if ! { [ -e "$config" ] && grep -q '^notify' "$config"; }; then
+      # notify must be a top-level key, so it goes before any table.
+      { printf 'notify = ["%s", "finished"]\n' "$hook"; [ -e "$config" ] && cat "$config"; } > "$config.new"
+      mv "$config.new" "$config"
+    fi
+    # Its first run in a work tree asks whether to trust it; a session's is the
+    # agent's own clone, fenced by gr8s, as Claude Code's is above.
+    work=${MULTIGR8_WORKDIR:-$home/work}
+    grep -qF "[projects.\"$work\"]" "$config" ||
+      printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$work" >> "$config"
     ;;
 esac

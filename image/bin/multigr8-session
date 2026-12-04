@@ -100,9 +100,12 @@ if [ -n "$context" ]; then
   esac
 fi
 
-# Codex asks before each command unless told not to; the session is gr8s's
-# sandbox already, which is what Codex's flag for that is for, so it doesn't ask.
-[ "$agent" = codex ] && flags="$flags --dangerously-bypass-approvals-and-sandbox"
+# Claude Code and Codex ask before each command unless told not to; the session is
+# gr8s's sandbox already, which is what their flags for that are for, so they don't.
+case $agent in
+  claude) flags="$flags --dangerously-skip-permissions" ;;
+  codex)  flags="$flags --dangerously-bypass-approvals-and-sandbox" ;;
+esac
 
 # The first start gets the prompt; every later start (a new Pod on the same
 # volume, after a stop or a node reboot) resumes the last conversation.
