@@ -379,7 +379,7 @@ async function showCredentials() {
     }}, "Remove"))));
   openDrawer("Credentials", [
     el("p", {class: "muted"}, state.brokered
-      ? "Sessions never hold these: each gets a stand-in, which gr8s swaps for the real token on the right hosts. A GitHub token reaches only the session's own repository."
+      ? "Sessions never hold these: each gets a stand-in, which gr8s swaps for the real token on the right hosts. A GitHub token reaches the session's own repository over git and REST, and GitHub's GraphQL API, where only the token's own scope limits it: use a fine-grained token for just the repositories agents work on."
       : "Sessions get these only with gr8s egress (MULTIGR8_EGRESS=gr8s), as stand-ins; this GUI runs without it."),
     rows.length ? el("table", {class: "flows"}, el("tbody", {}, ...rows)) : el("p", {class: "muted"}, "None set yet."),
     el("form", {class: "credential-form", onsubmit: save}, kind, host, token, el("button", {class: "primary"}, "Save")),

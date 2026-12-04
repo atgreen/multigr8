@@ -290,7 +290,7 @@
       (is (equalp #("github.com" "api.github.com") (multigr8::jget wanted "hosts")))
       (is (equal "authorization" (multigr8::jget wanted "header")))
       (is (equal "Bearer {{ .Token }}" (multigr8::jget wanted "template")))
-      (is (equalp #("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "=/repos/atgreen/gr8")
+      (is (equalp #("/atgreen/gr8.git/" "/atgreen/gr8/" "/repos/atgreen/gr8/" "=/repos/atgreen/gr8" "=/graphql")
                   (multigr8::jget wanted "paths")))
       (let ((secret (multigr8::credential-secret "s-x" credential claim)))
         (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))

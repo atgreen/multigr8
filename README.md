@@ -59,6 +59,12 @@ kubectl -n multigr8 create secret generic multigr8-credentials \
   --from-literal=git-github.com=github_pat_...   # fine-grained, for the repos agents push to
 ```
 
+A session's GitHub token goes to its own repository over git and the REST API,
+and to GitHub's GraphQL API, which `gh pr create` and most of `gh pr` and
+`gh issue` use. GraphQL names its repositories in the request body, so the
+egress proxy can't keep it to one: there the token's own scope is the limit.
+Make it a fine-grained token for just the repositories agents work on.
+
 Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
 address you will open, and expose the GUI on a private network only; see
 `deploy/gateway.yaml.example`. It hands out terminals.

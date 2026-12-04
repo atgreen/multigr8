@@ -155,10 +155,13 @@ set, and whether sessions ignore it; never a value."
 
 (defun git-credential-rule-paths (repo)
   "Where a session's git token may go: its own repository, on GitHub, over git and
-the API; NIL elsewhere, for the whole host."
+the REST API, and GraphQL, which gh pr and gh issue use. GraphQL names its
+repositories in the body, so there the token's own scope is the fence: a
+fine-grained token keeps a session to the repositories it names. NIL elsewhere,
+for the whole host."
   (when-let (path (github-repo-path repo))
     (list (format nil "/~A.git/" path) (format nil "/~A/" path)
-          (format nil "/repos/~A/" path) (format nil "=/repos/~A" path))))
+          (format nil "/repos/~A/" path) (format nil "=/repos/~A" path) "=/graphql")))
 
 (defun session-credentials (spec)
   "The credentials SPEC's session gets: a list of plists (:key :env :token :hosts
