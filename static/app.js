@@ -366,7 +366,7 @@ async function showHosts() {
     } catch (error) { toast(error.message, "error"); }
   };
   openDrawer("Network", [
-    el("p", {class: "muted"}, "Every session may reach these, one a line, without asking. Anything else waits for your answer. A session's own approvals stay its own."),
+    el("p", {class: "muted"}, "Every session may reach these, one a line, without asking; *.example.com is any name under example.com. Anything else waits for your answer. A session's own approvals stay its own."),
     el("form", {class: "hosts-form", onsubmit: save}, list, el("button", {class: "primary"}, "Save")),
   ]);
 }
@@ -1336,6 +1336,8 @@ function attention(s) {
     return {kind: "permission", how, reason: `Wants to reach ${s.approvals.map((a) => a.host).join(", ")}`,
             actions: s.approvals.flatMap((a, i) => [
               run(`Allow ${a.host}`, i ? "" : "a", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true}, `${a.host} allowed`), "primary"),
+              ...(wildcardOf(a.host) ? [run(`Allow ${wildcardOf(a.host)}`, i ? "" : "w",
+                () => act(s.name, "POST", "/approvals", {host: wildcardOf(a.host), allow: true}, `${wildcardOf(a.host)} allowed`))] : []),
               run(`Allow ${a.host} everywhere`, i ? "" : "e", () => act(s.name, "POST", "/approvals", {host: a.host, allow: true, everywhere: true},
                                                                      `${a.host} allowed for every session`)),
               run(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`))])};
@@ -1901,14 +1903,29 @@ function renderPane(pane) {
   }
 }
 
+// The wildcard an approval may offer instead of its host: *. and its parent domain,
+// when that is itself a name under a domain (api.github.com: *.github.com; pypi.org:
+// none, *.org being every .org).
+function wildcardOf(host) {
+  const parent = host.split(".").slice(1);
+  return parent.length >= 2 ? `*.${parent.join(".")}` : null;
+}
+
 function renderApprovals(pane, session) {
   const box = $(".approvals", pane.element);
-  box.replaceChildren(...(session.approvals || []).map((approval) => el("div", {class: "approval"},
-    el("span", {}, "Wants to reach "), el("strong", {}, approval.host),
-    el("button", {class: "primary", onclick: () => answer(session.name, approval.host, true)}, "Allow"),
-    el("button", {title: "Allow it for every session, now and later; Settings › Network lists these",
-                  onclick: () => answer(session.name, approval.host, true, true)}, "Allow everywhere"),
-    el("button", {onclick: () => answer(session.name, approval.host, false)}, "Refuse"))));
+  box.replaceChildren(...(session.approvals || []).map((approval) => {
+    const wildcard = wildcardOf(approval.host);
+    const every = wildcard && el("input", {type: "checkbox", class: "approval-wildcard"});
+    const target = () => (every?.checked ? wildcard : approval.host);
+    return el("div", {class: "approval"},
+      el("span", {}, "Wants to reach "), el("strong", {}, approval.host),
+      wildcard ? el("label", {class: "muted", title: `Any name under ${wildcard.slice(2)}, not ${wildcard.slice(2)} itself`},
+                    every, ` all of ${wildcard}`) : "",
+      el("button", {class: "primary", onclick: () => answer(session.name, target(), true)}, "Allow"),
+      el("button", {title: "Allow it for every session, now and later; Settings › Network lists these",
+                    onclick: () => answer(session.name, target(), true, true)}, "Allow everywhere"),
+      el("button", {onclick: () => answer(session.name, approval.host, false)}, "Refuse"));
+  }));
 }
 
 // Open a session on a tab (multigr8-dmy.8).

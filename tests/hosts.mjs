@@ -1,7 +1,8 @@
 // Hosts every session may reach (multigr8-1aj): an approval's Allow everywhere keeps
-// the host in the cluster, for every session, and answers it wherever it is asked;
-// Settings › Network edits the list. A restarted GUI, whose flow watch replays old
-// requests, asks again about none it already answered.
+// the host in the cluster, for every session, and answers it wherever it is asked,
+// a wildcard every name under it (multigr8-1aj.1); Settings › Network edits the
+// list. A restarted GUI, whose flow watch replays old requests, asks again about
+// none it already answered.
 //
 //   node tests/hosts.mjs
 //
@@ -49,9 +50,26 @@ it.fake.flow({pod: "s-load-0001", verdict: "PENDING", time: now(), l7: {host: "n
 check(await until(async () => (await approvals("s-load-0001")).includes("new.example"), 5), "a new request asks");
 check(!(await approvals("s-load-0001")).includes("old.example"), "an hour-old one, replayed, doesn't");
 
+// A wildcard: the card offers *.blob.core.windows.net; allowed everywhere, it answers
+// every name under it, here and in the other session (multigr8-1aj.1).
+const blob = (n) => `productionresultssa${n}.blob.core.windows.net`;
+it.fake.flow({pod: "s-load-0000", verdict: "PENDING", time: now(), l7: {host: blob(1)}});
+it.fake.flow({pod: "s-load-0001", verdict: "PENDING", time: now(), l7: {host: blob(3)}});
+check(await until(async () => (await approvals("s-load-0001")).includes(blob(3)), 5), "two names under one domain ask");
+check(await until(async () => (await evaluate(`$(".approval label")?.textContent || ""`)).includes("*.blob.core.windows.net"), 5),
+      "the card offers all of *.blob.core.windows.net");
+await evaluate(`$(".approval .approval-wildcard").checked = true;
+  [...document.querySelectorAll(".approval button")].find((b) => b.textContent === "Allow everywhere").click(); true`);
+check(await until(async () => !(await approvals("s-load-0000")).includes(blob(1)) && !(await approvals("s-load-0001")).includes(blob(3)), 5),
+      "allowing it everywhere answers both");
+check((await (await fetch(`${it.base}/api/hosts`)).json()).hosts.includes("*.blob.core.windows.net"), "and keeps the wildcard");
+it.fake.flow({pod: "s-load-0001", verdict: "PENDING", time: now(), l7: {host: blob(30)}});
+await sleep(800);
+check(!(await approvals("s-load-0001")).includes(blob(30)), "a later name under it asks nothing");
+
 // Settings › Network edits the list.
 await evaluate(`showHosts(); true`);
-check(await until(async () => (await evaluate(`$(".hosts-list")?.value`)) === "proxy.golang.org", 5), "Settings › Network lists it");
+check(await until(async () => (await evaluate(`$(".hosts-list")?.value`)) === "proxy.golang.org\n*.blob.core.windows.net", 5), "Settings › Network lists them");
 await evaluate(`$(".hosts-list").value = "proxy.golang.org\\npypi.org"; $(".hosts-form button").click(); true`);
 check(await until(async () => (await (await fetch(`${it.base}/api/hosts`)).json()).hosts.join(",") === "proxy.golang.org,pypi.org", 5),
       "and saves what you type there");

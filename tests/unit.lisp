@@ -1649,6 +1649,25 @@
         (pending "new.example" 30)
         (is (equal '("new.example") (mapcar #'car (multigr8::session-approvals record))))))))
 
+(test wildcards-answer-what-they-cover
+  ;; *.blob.core.windows.net, as gr8s reads it: any name under it, not itself
+  ;; (multigr8-1aj.1).
+  (is (multigr8::host-matches-p "*.blob.core.windows.net" "productionresultssa9.blob.core.windows.net"))
+  (is (multigr8::host-matches-p "*.github.com" "a.b.GitHub.com"))
+  (is (not (multigr8::host-matches-p "*.github.com" "github.com")))
+  (is (not (multigr8::host-matches-p "*.github.com" "evilgithub.com")))
+  (is (multigr8::host-matches-p "pypi.org" "PyPI.org."))
+  (with-config ()
+    (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+          (multigr8::*global-hosts-cache* (cons '("*.blob.core.windows.net") (get-universal-time)))
+          (record (record :hook "working")))
+      (setf (gethash "s-x" multigr8::*sessions*) record)
+      (multigr8::flow-event (multigr8::obj "pod" "s-x" "verdict" "PENDING" "time" (multigr8::iso-time)
+                                           "l7" (multigr8::obj "host" "productionresultssa30.blob.core.windows.net")))
+      (multigr8::flow-event (multigr8::obj "pod" "s-x" "verdict" "PENDING" "time" (multigr8::iso-time)
+                                           "l7" (multigr8::obj "host" "blob.core.windows.net")))
+      (is (equal '("blob.core.windows.net") (mapcar #'car (multigr8::session-approvals record)))))))
+
 (test hosts-for-every-session
   (is (equal '("pypi.org" "proxy.golang.org")
              (multigr8::parse-host-lines (format nil "PyPI.org~%  # a comment~%~%proxy.golang.org  # Go~%"))))

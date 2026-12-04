@@ -276,6 +276,16 @@ status, and whether they are all there (with none asked for, they are)."
 (defun approved-hosts (claim)
   (and claim (coerce (or (ignore-errors (parse-json (annotation claim (note "approved")))) #()) 'list)))
 
+(defun host-matches-p (pattern host)
+  "True when HOST is PATTERN, or PATTERN is *.example.com and HOST is a name under
+example.com (not example.com itself): what gr8s allows for a domainNames entry."
+  (let ((pattern (string-downcase (string-right-trim "." pattern)))
+        (host (string-downcase (string-right-trim "." host))))
+    (if (starts-with-p "*." pattern)
+        (let ((suffix (subseq pattern 1)))
+          (and (> (length host) (length suffix)) (alexandria:ends-with-subseq suffix host)))
+        (string= pattern host))))
+
 (defun refused-hosts (claim)
   "The hosts refused to CLAIM's session, kept on the claim so a later Pod is
 labelled with them too, and a replayed request isn't asked about again."
@@ -377,6 +387,8 @@ NEW-HOST in its builds', which wait on the same answer (multigr8-9ko)."
          "items"))
 
 (defun refuse-host (session host)
+  (when (starts-with-p "*." host)
+    (bad-request "refuse ~A host by host: a refusal names one host" host))
   (when-let (claim (get-claim session))
     (unless (member host (refused-hosts claim) :test #'string-equal)
       (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)

@@ -819,11 +819,13 @@ GUI that restarted asked again about every host requested in the last hours.")
     (and time (> (- now time) *pending-flow-seconds*))))
 
 (defun host-answered-p (name host)
-  "True when HOST was allowed or refused for session NAME, or is allowed for all."
+  "True when HOST was allowed or refused for session NAME, or is allowed for all,
+by name or by a *. wildcard."
   (let ((claim (with-state (let ((record (session-record name))) (and record (session-claim record))))))
-    (or (member host (approved-hosts claim) :test #'string-equal)
-        (member host (refused-hosts claim) :test #'string-equal)
-        (member host (global-hosts) :test #'string-equal))))
+    (flet ((covered (patterns) (some (lambda (pattern) (host-matches-p pattern host)) patterns)))
+      (or (covered (approved-hosts claim))
+          (member host (refused-hosts claim) :test #'string-equal)
+          (covered (global-hosts))))))
 
 (defun set-hosts-everywhere (hosts)
   "Make HOSTS the ones every session may reach, and put them in running sessions'
@@ -846,18 +848,20 @@ Gr8Runs at once (multigr8-1aj)."
   (let ((host (string-downcase host)))
     (allow-everywhere host)
     (dolist (name (with-state (loop for record being the hash-values of *sessions*
-                                    when (assoc host (session-approvals record) :test #'string-equal)
+                                    when (find host (session-approvals record) :key #'car
+                                               :test #'host-matches-p)
                                       collect (session-name record))))
       (updating (record name)
         (setf (session-approvals record)
-              (remove host (session-approvals record) :key #'car :test #'string-equal))))
+              (remove host (session-approvals record) :key #'car :test #'host-matches-p))))
     "allowed everywhere"))
 
 (defun answer-approval (name host allow)
   (if allow (allow-host name host) (refuse-host name host))
+  ;; A wildcard answers every question it covers.
   (updating (record name)
     (setf (session-approvals record)
-          (remove host (session-approvals record) :key #'car :test #'string-equal)))
+          (remove host (session-approvals record) :key #'car :test #'host-matches-p)))
   (if allow "allowed" "refused"))
 
 (defparameter *flows-quiet-seconds* 120
