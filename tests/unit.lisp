@@ -1671,6 +1671,37 @@
                                            "l7" (multigr8::obj "host" "blob.core.windows.net")))
       (is (equal '("blob.core.windows.net") (mapcar #'car (multigr8::session-approvals record)))))))
 
+(test s3-requests-are-signed-as-aws-signs-them
+  ;; Signature V4, as a separate implementation from AWS's description computes it;
+  ;; RustFS took the same signing for a bucket and an STS key (multigr8-kdw.12).
+  (let ((empty (multigr8::hex (multigr8::sha256 ""))))
+    (is (string= (format nil "AWS4-HMAC-SHA256 Credential=ACCESS/20261204/us-east-1/s3/aws4_request, ~
+SignedHeaders=host;x-amz-content-sha256;x-amz-date, ~
+Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
+                 (multigr8::sigv4-authorization "PUT" "http://s3.example:9000/mg8-x" empty "20261204T120000Z"
+                                                '("ACCESS" . "SECRET") "s3"))))
+  (is (string= "20261204T120000Z" (multigr8::amz-date (encode-universal-time 0 0 12 4 12 2026 0))))
+  ;; A session's key reaches its project's bucket alone.
+  (let ((policy (multigr8::parse-json (multigr8::bucket-policy "mg8-atgreen-x"))))
+    (is (equalp #("arn:aws:s3:::mg8-atgreen-x" "arn:aws:s3:::mg8-atgreen-x/*")
+                (multigr8::jget policy "Statement" 0 "Resource"))))
+  (is (string= "AKID" (multigr8::xml-text "<R><AccessKeyId>AKID</AccessKeyId></R>" "AccessKeyId")))
+  (is (null (multigr8::xml-text "<R/>" "AccessKeyId"))))
+
+(test sessions-in-a-project-get-its-bucket
+  (with-config (:egress :gr8s :hook-url "http://gui:8081" :s3-endpoint "http://rustfs:9000")
+    (let* ((spec (multigr8::obj "agent" "claude" "project" "atgreen-x"))
+           (env (multigr8::jget (multigr8::build-pod "s-x" spec) "spec" "containers" 0 "env")))
+      (is (equal "mg8-atgreen-x" (multigr8::jget (find-named "MULTIGR8_BUCKET" env) "value")))
+      (is (equal "http://s3.gr8s.internal:9000" (multigr8::jget (find-named "AWS_ENDPOINT_URL" env) "value")))
+      (is (equal "/home/agent/.multigr8/aws-config" (multigr8::jget (find-named "AWS_CONFIG_FILE" env) "value")))
+      (is (null (find-named "AWS_SECRET_ACCESS_KEY" env)) "no key in the Pod: credential_process asks for one")
+      (is (member "s3.gr8s.internal" (multigr8::session-hosts spec) :test #'string=)))
+    ;; Without a project there is no bucket, and no host for it.
+    (let ((spec (multigr8::obj "agent" "claude")))
+      (is (null (find-named "MULTIGR8_BUCKET" (multigr8::jget (multigr8::build-pod "s-x" spec) "spec" "containers" 0 "env"))))
+      (is (not (member "s3.gr8s.internal" (multigr8::session-hosts spec) :test #'string=))))))
+
 (test hosts-for-every-session
   (is (equal '("pypi.org" "proxy.golang.org")
              (multigr8::parse-host-lines (format nil "PyPI.org~%  # a comment~%~%proxy.golang.org  # Go~%"))))

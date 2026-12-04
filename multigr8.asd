@@ -21,6 +21,7 @@
                (:file "egress")
                (:file "state")
                (:file "builds")
+               (:file "s3")
                (:file "usage")
                (:file "capacity")
                (:file "agentsessions")

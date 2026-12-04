@@ -85,6 +85,16 @@ Every session starts from an image: the one New session names, else its project'
 default, else the GUI's; its claim keeps the digest it ran. *Archive* stops a project's sessions and scales its
 workloads to zero; *Delete* lists what is in the namespace, then removes it.
 
+**Buckets.** With `MULTIGR8_S3_ENDPOINT` set to the cluster's S3 service (RustFS,
+MinIO or another with STS), each project also gets a bucket named as its
+namespace. Its sessions get keys for that bucket alone, minted by the service's
+STS `AssumeRole` with a policy for the bucket, for at most 12 hours: `aws`, the
+AWS SDKs and `rclone` (remote `s3:`) find the endpoint and ask the GUI for keys
+themselves (`credential_process`), so no key stays in a session. The admin key
+is `s3-access-key` and `s3-secret-key` in the credentials Secret. Sessions reach
+the service as `s3.gr8s.internal:9000`, the Service labelled `gr8s.io/s3: "true"`
+(gr8s v1.37.2-gr8s.27 and later).
+
 **Container images.** Agents build images with `multigr8-build -t NAME[:TAG]
 [DIR]`, which they're told of when `MULTIGR8_BUILD_REGISTRY` is set. A build runs in
 a Pod of its own beside the session (gr8's sandbox forbids the mounts a `RUN` step

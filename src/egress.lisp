@@ -204,6 +204,9 @@ for the whole host."
              (and repo-host (list repo-host))
              (and (equal repo-host "github.com") '("api.github.com" "codeload.github.com"))
              (jlist spec "hosts")
+             ;; Its project's bucket (multigr8-kdw.12).
+             (and (plusp (length (or (jget spec "project") ""))) (s3-session-host)
+                  (list (s3-session-host)))
              (global-hosts)
              approved)
      :test #'string-equal :from-end t)))

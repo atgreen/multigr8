@@ -53,6 +53,8 @@ since running session Pods hold tokens made from it."
                                (error "MULTIGR8_PROJECT_PREFIX must be at most 20 lowercase letters, digits and dashes, starting with a letter, not ~S" prefix))
                              prefix)
            :build-registry (env "MULTIGR8_BUILD_REGISTRY")
+           :s3-endpoint (env "MULTIGR8_S3_ENDPOINT")
+           :s3-session-endpoint (env "MULTIGR8_S3_SESSION_ENDPOINT" (config-s3-session-endpoint (make-config)))
            :builder-image (env "MULTIGR8_BUILDER_IMAGE" (config-builder-image (make-config)))
            :storage (env "MULTIGR8_STORAGE" "10Gi")
            :storage-class (env "MULTIGR8_STORAGE_CLASS")

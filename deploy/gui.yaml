@@ -49,6 +49,11 @@ spec:
             # own path; empty, builds are off. Needs deploy/seccomp on every node. A
             # registry in the cluster: registry.gr8s.internal:PORT (see README).
             - {name: MULTIGR8_BUILD_REGISTRY, value: ""}
+            # The cluster's S3 service, for a bucket per project; empty, none. Its
+            # admin key is s3-access-key and s3-secret-key in multigr8-credentials.
+            # Sessions reach it as MULTIGR8_S3_SESSION_ENDPOINT (by default
+            # http://s3.gr8s.internal:9000; see README).
+            - {name: MULTIGR8_S3_ENDPOINT, value: ""}
             - name: MULTIGR8_SECRET
               valueFrom: {secretKeyRef: {name: multigr8, key: secret}}
             - name: MULTIGR8_PASSWORD_HASH

@@ -80,7 +80,22 @@ if [ -n "${MULTIGR8_BUILDS:-}" ]; then
   build_context="
 - Building container images: use multigr8-build, which builds a Containerfile (or Dockerfile) from a directory in your home and pushes the image to this project's registry path: multigr8-build -t NAME[:TAG] [-f FILE] [--build-arg KEY=VALUE]... [DIR]. podman, docker and buildah are not installed and can't run here. The build runs in a separate builder with this session's network access: a RUN step that needs a new host (a package mirror, say) waits for the user to allow it, like your own requests, so a slow build may be waiting on that. The builder sees only DIR, read-only, and none of your credentials. multigr8-build streams the build's log and exits 0 once the image is pushed; its last line is the image by digest (REGISTRY/PATH/NAME:TAG@sha256:...), which Pods in your project's namespace can run."
 fi
-context="${GR8_AGENT_CONTEXT:-}${project_context:-}${build_context:-}"
+# Its project's bucket (multigr8-kdw.12): keys come from the GUI as aws, the SDKs
+# and rclone ask for them, through credential_process.
+if [ -n "${MULTIGR8_BUCKET:-}" ]; then
+  mkdir -p "$state"
+  cat > "$state/aws-config" <<AWSCONFIG
+[default]
+region = us-east-1
+endpoint_url = $MULTIGR8_S3_ENDPOINT
+credential_process = multigr8-s3-credentials
+s3 =
+  addressing_style = path
+AWSCONFIG
+  s3_context="
+- Object storage: this session's project has its own S3 bucket, $MULTIGR8_BUCKET, on the user's cluster, shared with the project's other sessions, at $MULTIGR8_S3_ENDPOINT. aws s3, the AWS SDKs and rclone (remote s3:) use it with no setup: the endpoint and keys are configured, and keys renew themselves. The key reaches this bucket only; you can't make or see other buckets. Keep what the project needs between sessions there: data sets, build outputs, results."
+fi
+context="${GR8_AGENT_CONTEXT:-}${project_context:-}${build_context:-}${s3_context:-}"
 
 # Under gr8 --in-pod (multigr8-1uy.7), gr8 says what its sandbox allows in
 # GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself, with

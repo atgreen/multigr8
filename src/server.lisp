@@ -178,6 +178,8 @@ configured one, or names the host it was sent to."
          (handle-hook request (second parts)))
         ((and (<= 3 (length parts) 5) (string= (first parts) "hook") (string= (third parts) "builds"))
          (handle-build-hook request (second parts) (fourth parts) (fifth parts)))
+        ((and (= 3 (length parts)) (string= (first parts) "hook") (string= (third parts) "s3"))
+         (handle-s3-hook request (second parts)))
         ((route "GET" "static" '*) (serve-static request (second parts)))
         ((route "GET" "manifest.webmanifest") (serve-static request "manifest.webmanifest"))
         ((route "POST" "login") (handle-login request))
@@ -407,6 +409,9 @@ configured one, or names the host it was sent to."
           ;; multigr8-build (multigr8-9ko): start a build, follow its log, ask how it ended.
           ((and (<= 3 (length parts) 5) (string= (first parts) "hook") (string= (third parts) "builds"))
            (handle-build-hook request (second parts) (fourth parts) (fifth parts)))
+          ;; A key for the session's project bucket, as credential_process (multigr8-kdw.12).
+          ((and (= 3 (length parts)) (string= (first parts) "hook") (string= (third parts) "s3"))
+           (handle-s3-hook request (second parts)))
           ((and (string= (request-method request) "GET") (equal parts '("healthz")))
            (respond request 200 :body "ok"))
           (t (respond request 404 :body "not found")))))
@@ -433,6 +438,12 @@ configured one, or names the host it was sent to."
          (token (and (starts-with-p "Bearer " authorization) (subseq authorization 7))))
     (and token (constant-time-equal token (hook-token name))
          (with-state (gethash name *sessions*)))))
+
+(defun handle-s3-hook (request name)
+  (cond ((not (hook-authorized-p request name)) (note-hook-refused) (respond request 403 :body "no"))
+        ((not (string= (request-method request) "GET")) (respond request 404 :body "not found"))
+        ((not (s3-enabled-p)) (respond-error request 404 "no S3 service: MULTIGR8_S3_ENDPOINT isn't set"))
+        (t (respond-json request (session-s3-key name)))))
 
 (defun handle-build-hook (request name build what)
   (if (hook-authorized-p request name)

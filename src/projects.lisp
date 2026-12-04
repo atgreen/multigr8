@@ -237,6 +237,10 @@ many each had; back to that when not."
                                                    (coerce (cons +project-finalizer+ (project-finalizers object)) 'vector)))))
           (loop for (path object) in (project-objects object)
                 do (kube-apply path object))
+          ;; Its bucket in the cluster's S3 service, when there is one (multigr8-kdw.12).
+          (when (s3-enabled-p)
+            (handler-case (ensure-project-bucket name)
+              (error (e) (log-warn "project ~A: no bucket: ~A" name e))))
           (scale-project-workloads namespace archived)
           (when archived
             (dolist (session (project-session-names name))
