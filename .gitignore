@@ -13,3 +13,8 @@
 /vendor/
 /.dev-data/
 /build/
+
+# Local secrets and scratch
+/.claude-token
+/p
+/p~

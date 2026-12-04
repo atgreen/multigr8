@@ -304,7 +304,7 @@ Decided (2026-12-01):
 - **Sessions stay** in the GUI's sessions namespace. The project namespace is the agents' to use; a session there could exec into its siblings, delete them, or read the stored logins.
 - **One ServiceAccount per project**, which every session of the project acts as in its namespace.
 - **Builds by a multigr8 controller**, in the GUI.
-- **The registry is zot** (the lab's, `registry.lab.labdroid.net:30500`), for now.
+- **The registry is zot** (a lab registry), for now.
 
 - **Projects become real:** the first session on a repository creates its project; "New project" makes one without a repository. Each project has a namespace (`mg8-PROJECT`) with Pod Security `restricted`, a quota, default-deny networking, and a ServiceAccount with namespace-admin rights less RBAC and less reading Secrets it didn't make. Archive scales the namespace's workloads to zero and stops the project's sessions; Delete removes the namespace after listing what goes.
 - **Agents are told:** the agent's context names its namespace, says `kubectl` works there without `-n`, and says how to build an image. The session reaches the API server as a gr8 run does (`kubernetes.gr8s.internal`), the project's token injected by the egress proxy: the Pod holds no ServiceAccount token.

@@ -581,8 +581,8 @@
     ;; The same owner and name on another host is another repository, with a name of its own.
     (setf (gethash "atgreen-dirq" multigr8::*projects*) (gethash "dirq" multigr8::*projects*))
     (remhash "dirq" multigr8::*projects*)
-    (is (equal "cave-lab-labdroid-net-atgreen-dirq"
-               (multigr8::project-name-for-repo "https://cave.lab.labdroid.net/atgreen/dirq"))))
+    (is (equal "git-example-net-atgreen-dirq"
+               (multigr8::project-name-for-repo "https://git.example.net/atgreen/dirq"))))
   (is (multigr8::validate-project-name "notes")))
 
 (test project-objects
@@ -662,7 +662,7 @@
     (is (equal "registry.fedoraproject.org/fedora-toolbox:44" (multigr8::session-image (multigr8::obj)))))
   (with-config ()
     (signals multigr8::bad-request (multigr8::validate-spec (multigr8::obj "agent" "bash" "image" "has space:1")))
-    (is (multigr8::validate-spec (multigr8::obj "agent" "bash" "image" "registry.lab.labdroid.net:30500/x/y@sha256:abc"))))
+    (is (multigr8::validate-spec (multigr8::obj "agent" "bash" "image" "registry.example.net:30500/x/y@sha256:abc"))))
   (is (equal "registry.example/x@sha256:0123"
              (multigr8::pod-image-digest
               (multigr8::obj "status" (multigr8::obj "containerStatuses"
