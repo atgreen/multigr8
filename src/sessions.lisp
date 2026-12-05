@@ -32,6 +32,11 @@
   (s3-endpoint nil)
   (s3-session-endpoint "http://s3.gr8s.internal:9000")
   (builder-image "quay.io/buildah/stable:v1.38.0")
+  ;; Secrets in the sessions' namespace its Pods pull images with; and ECR, a
+  ;; plist (:secret :region :endpoint), whose short-lived pull Secret the GUI keeps
+  ;; fresh (registries.lisp; multigr8-fa1).
+  (image-pull-secrets '())
+  (ecr nil)
   (storage "10Gi")
   (storage-class nil)
   (cpu-request "500m") (memory-request "1Gi")
@@ -465,6 +470,7 @@ file with placeholders for the session to start with (logins.lisp)."
                          "annotations" (obj (note "title") (or (jget spec "title") "")))
          "spec"
          (obj "restartPolicy" "Never"
+              "imagePullSecrets" (image-pull-secrets)
               "nodeSelector" (or (and size (size-node-selector size)) :omit)
               "automountServiceAccountToken" nil
               "enableServiceLinks" nil
@@ -532,6 +538,13 @@ file with placeholders for the session to start with (logins.lisp)."
 ;;; Operations
 
 (defun sessions-namespace () (config-namespace *config*))
+
+(defun image-pull-secrets ()
+  "What a Pod made on the cluster bound now pulls its images with, as its spec takes
+them; :OMIT for nothing (multigr8-fa1)."
+  (let ((names (append (config-image-pull-secrets *config*)
+                       (let ((ecr (config-ecr *config*))) (and ecr (list (getf ecr :secret)))))))
+    (if names (map 'vector (lambda (name) (obj "name" name)) names) :omit)))
 
 (defun get-claim (name)
   (kube-request "GET" (ns-path (sessions-namespace) "persistentvolumeclaims" name) :not-found nil))
@@ -975,6 +988,7 @@ parent's claim read-only."
          "metadata" (obj "name" (format nil "~A-copy" fork)
                          "labels" (obj "app.kubernetes.io/managed-by" "multigr8" "multigr8.gr8s.io/fork-of" parent))
          "spec" (obj "restartPolicy" "Never"
+                     "imagePullSecrets" (image-pull-secrets)
                      "automountServiceAccountToken" nil
                      "enableServiceLinks" nil
                      "securityContext" (obj "runAsNonRoot" t "runAsUser" 1000 "runAsGroup" 1000 "fsGroup" 1000

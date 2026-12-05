@@ -21,6 +21,7 @@
                (:file "egress")
                (:file "state")
                (:file "clusters")
+               (:file "registries")
                (:file "builds")
                (:file "s3")
                (:file "usage")

@@ -80,6 +80,11 @@ the GUI doesn't set."
          (let ((host (subseq key 4)))
            (list :label (if (equal host "github.com") "GitHub" (format nil "git on ~A" host))
                  :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host)))))
+        ;; ACCESS_KEY_ID:SECRET_ACCESS_KEY the GUI asks a cluster's ECR for pull
+        ;; tokens with; never a session's (multigr8-fa1).
+        ((and (starts-with-p "ecr-" key) (cluster-name-p (subseq key 4)))
+         (list :label (format nil "AWS key for cluster ~A's ECR pulls (ACCESS_KEY_ID:SECRET)" (subseq key 4))
+               :hosts '()))
         ;; USER:PASSWORD multigr8-build pushes with (multigr8-9ko).
         ((and (starts-with-p "registry-" key) (valid-hostname-p (subseq key 9)))
          (list :label (format nil "image registry ~A (USER:PASSWORD)" (subseq key 9))

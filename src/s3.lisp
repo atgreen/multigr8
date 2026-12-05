@@ -40,9 +40,10 @@ is asked again minutes before the end.")
   (multiple-value-bind (s m h d mo y) (decode-universal-time time 0)
     (format nil "~4,'0D~2,'0D~2,'0DT~2,'0D~2,'0D~2,'0DZ" y mo d h m s)))
 
-(defun sigv4-authorization (method url payload-hash date keys service)
+(defun sigv4-authorization (method url payload-hash date keys service &key (region +s3-region+))
   "The Authorization header of AWS Signature V4 for METHOD on URL, signing its host,
-x-amz-content-sha256 (PAYLOAD-HASH) and x-amz-date (DATE) headers with KEYS."
+x-amz-content-sha256 (PAYLOAD-HASH) and x-amz-date (DATE) headers with KEYS, for
+REGION."
   (multiple-value-bind (scheme host port path) (parse-url url)
     (declare (ignore scheme host port))
     (let* ((query (position #\? path))
@@ -51,10 +52,10 @@ x-amz-content-sha256 (PAYLOAD-HASH) and x-amz-date (DATE) headers with KEYS."
                               (host-header url) payload-hash date
                               "host;x-amz-content-sha256;x-amz-date" payload-hash))
            (day (subseq date 0 8))
-           (scope (format nil "~A/~A/~A/aws4_request" day +s3-region+ service))
+           (scope (format nil "~A/~A/~A/aws4_request" day region service))
            (to-sign (format nil "AWS4-HMAC-SHA256~%~A~%~A~%~A" date scope (hex (sha256 canonical))))
            (key (reduce (lambda (key part) (hmac-sha256 key part))
-                        (list day +s3-region+ service "aws4_request")
+                        (list day region service "aws4_request")
                         :initial-value (concatenate 'string "AWS4" (cdr keys)))))
       (format nil "AWS4-HMAC-SHA256 Credential=~A/~A, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=~A"
               (car keys) scope (hex (hmac-sha256 key to-sign))))))

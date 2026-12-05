@@ -2372,3 +2372,73 @@ CALLS as (server method path)."
       (signals error (multigr8::parse-clusters bad multigr8::*config*
                                                :kube-of (lambda (file) (multigr8::make-kube :server file)))
         "~A" bad))))
+
+(test clusters-pull-images-as-their-entries-say
+  ;; A cluster's Pods pull with its Secrets, and its ECR Secret (multigr8-fa1).
+  (with-config ()
+    (let* ((cluster (first (multigr8::parse-clusters
+                            "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"image\":\"123.dkr.ecr.eu-west-1.amazonaws.com/agent:1\",\"imagePullSecrets\":[\"ghcr-pull\"],\"ecr\":{\"secret\":\"ecr-pull\",\"region\":\"eu-west-1\"}}]"
+                            multigr8::*config* :kube-of (lambda (file) (multigr8::make-kube :server file)))))
+           (multigr8::*config* (multigr8::cluster-config cluster))
+           (pod (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))))
+      (is (equalp #("ghcr-pull" "ecr-pull")
+                  (map 'vector (lambda (s) (multigr8::jget s "name")) (multigr8::jget pod "spec" "imagePullSecrets"))))
+      (is (equal "123.dkr.ecr.eu-west-1.amazonaws.com/agent:1" (multigr8::jget pod "spec" "containers" 0 "image")))))
+  (with-config ()
+    (is (null (multigr8::jget (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude")) "spec" "imagePullSecrets"))
+        "none at home unless set")
+    (dolist (bad '("[{\"name\":\"c\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"imagePullSecrets\":\"x\"}]"
+                   "[{\"name\":\"c\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"imagePullSecrets\":[\"Bad Name\"]}]"
+                   "[{\"name\":\"c\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"ecr\":{\"secret\":\"s\"}}]"
+                   "[{\"name\":\"c\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"ecr\":{\"secret\":\"s\",\"region\":\"r\",\"role\":\"x\"}}]"))
+      (signals error (multigr8::parse-clusters bad multigr8::*config*
+                                               :kube-of (lambda (file) (multigr8::make-kube :server file)))
+        "~A" bad))))
+
+(test ecr-pull-secrets-are-kept-fresh
+  ;; The GUI asks ECR for a token with the cluster's key, writes it as a
+  ;; dockerconfigjson Secret there, refreshes it six hours before it ends, and says
+  ;; when it couldn't (multigr8-fa1).
+  (with-two-clusters ()
+    (setf (multigr8::config-ecr (multigr8::cluster-config cloud)) (list :secret "ecr-pull" :region "eu-west-1"))
+    (let ((multigr8::*pull-secrets* (make-hash-table :test 'equal))
+          (asked '())
+          (answer 200)
+          (expires (+ (- (get-universal-time) (encode-universal-time 0 0 0 1 1 1970 0)) 43200)))
+      (with-functions ((multigr8::read-credentials
+                        (lambda () (let ((table (make-hash-table :test 'equal)))
+                                     (setf (gethash "ecr-cloud" table) "AKIDEXAMPLE:SECRET")
+                                     table)))
+                       (multigr8::http-request
+                        (lambda (method url &key headers body tls timeout)
+                          (declare (ignore body tls timeout))
+                          (push (list method url (cdr (assoc "Authorization" headers :test #'string=))
+                                      (cdr (assoc "X-Amz-Target" headers :test #'string=)))
+                                asked)
+                          (values answer nil
+                                  (multigr8::utf8
+                                   (if (= answer 200)
+                                       (format nil "{\"authorizationData\":[{\"authorizationToken\":\"QVdTOnBhc3M=\",\"expiresAt\":~D,\"proxyEndpoint\":\"https://123.dkr.ecr.eu-west-1.amazonaws.com\"}]}" expires)
+                                       "{\"message\":\"denied\"}"))))))
+        (multigr8::refresh-pull-secrets)
+        (destructuring-bind (method url authorization target) (first asked)
+          (is (equal "POST" method))
+          (is (equal "https://api.ecr.eu-west-1.amazonaws.com/" url))
+          (is (search "Credential=AKIDEXAMPLE/" authorization))
+          (is (search "/eu-west-1/ecr/aws4_request" authorization))
+          (is (search "GetAuthorizationToken" target)))
+        (let* ((secret (gethash (list "https://cloud" "/api/v1/namespaces/agents/secrets/ecr-pull") objects))
+               (config (multigr8::parse-json (multigr8::from-utf8 (multigr8::base64-decode
+                                                                   (multigr8::jget secret "data" ".dockerconfigjson"))))))
+          (is (equal "kubernetes.io/dockerconfigjson" (multigr8::jget secret "type")))
+          (is (equal "QVdTOnBhc3M=" (multigr8::jget config "auths" "123.dkr.ecr.eu-west-1.amazonaws.com" "auth"))))
+        (is (null (remove "https://home" calls :key #'first :test-not #'string=)) "nothing for the home cluster")
+        (let ((due (car (gethash "cloud" multigr8::*pull-secrets*))))
+          (is (< (abs (- due (+ (get-universal-time) (* 6 3600)))) 120) "due six hours before it ends"))
+        (multigr8::refresh-pull-secrets)
+        (is (= 1 (length asked)) "not again before then")
+        (setf (car (gethash "cloud" multigr8::*pull-secrets*)) 0
+              answer 403)
+        (multigr8::refresh-pull-secrets)
+        (is (search "denied" (multigr8::pull-failure cloud)))
+        (is (<= (- (car (gethash "cloud" multigr8::*pull-secrets*)) (get-universal-time)) 60) "tried again within a minute")))))

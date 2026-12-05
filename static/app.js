@@ -2329,6 +2329,9 @@ async function showHealth() {
     row("Hooks refused, last minute", String(h.hookRefusedPerMinute), h.hookRefusedPerMinute >= 30),
     row("Event files followed", String(h.hookStreams)),
     row("Event lines dropped", String(h.hookLinesDropped), h.hookLinesDropped > 0),
+    ...(h.clusters?.length > 1 ? h.clusters.map((c) => row(`Cluster ${c.name}`,
+      [c.failure ? `can't be reached: ${c.failure}` : "answers", c.pullFailure ? `pull Secret not refreshed: ${c.pullFailure}` : null].filter(Boolean).join("; "),
+      !!(c.failure || c.pullFailure))) : []),
     ...h.watches.map((w) => row(`Watch ${w.path.split("/").slice(-1)[0]}`, `heard from ${ago(w.lag)} ago`, w.lag > 600)))));
 }
 

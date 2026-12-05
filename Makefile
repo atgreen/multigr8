@@ -1,4 +1,4 @@
-.PHONY: deps test build toolkit e2e images check-image clean
+.PHONY: deps test build toolkit e2e images push-images check-image clean
 
 deps:
 	scripts/fetch-deps.sh
@@ -21,13 +21,20 @@ toolkit:
 e2e:
 	node tests/e2e.mjs
 
+# REGISTRY is where the images go: a cluster's own registry, or its cloud
+# provider's (ECR, Artifact Registry, ACR) for a cluster that can't reach this one's.
+REGISTRY ?= ghcr.io/atgreen
 images:
-	podman build -t ghcr.io/atgreen/multigr8:latest .
-	podman build -t ghcr.io/atgreen/multigr8-agent:latest image
+	podman build -t $(REGISTRY)/multigr8:latest .
+	podman build -t $(REGISTRY)/multigr8-agent:latest image
+
+push-images: images
+	podman push $(REGISTRY)/multigr8:latest
+	podman push $(REGISTRY)/multigr8-agent:latest
 
 # The session image runs what it promises.
 check-image:
-	scripts/check-image.sh ghcr.io/atgreen/multigr8-agent:latest
+	scripts/check-image.sh $(REGISTRY)/multigr8-agent:latest
 
 clean:
 	rm -rf build

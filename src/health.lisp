@@ -42,11 +42,14 @@
          "sessions" (with-state (hash-table-count *sessions*))
          "hookRefusedPerMinute" (bt:with-lock-held (*health-lock*) (count-since *hook-refusals* (- now 60)))
          "hookStreams" (hash-table-count *hook-streams*)
+         ;; Each cluster, whether it answers and whether its pull Secret is fresh (multigr8-j31, -fa1).
+         "clusters" (clusters-json)
          "hookLinesDropped" (bt:with-lock-held (*health-lock*) *hook-lines-dropped*))))
 
 (defun health-alerts (figures refusals-limit lag-limit)
   "What is wrong in FIGURES, as (kind . text): too many refused hooks, a heap
-nearly full, a watch that has heard nothing for too long."
+nearly full, a cluster's pull Secret that couldn't be refreshed, a watch that has
+heard nothing for too long."
   (append
    (let ((refused (jget figures "hookRefusedPerMinute")))
      (and (>= refused refusals-limit)
@@ -54,6 +57,11 @@ nearly full, a watch that has heard nothing for too long."
    (let ((used (jget figures "heapUsed")) (size (jget figures "heapSize")))
      (and (> used (* 0.9 size))
           (list (cons "memory" (format nil "The GUI's heap is ~D% full." (round (* 100 used) size))))))
+   (loop for cluster across (or (jget figures "clusters") #())
+         when (stringp (jget cluster "pullFailure"))
+           collect (cons (format nil "pulls on ~A" (jget cluster "name"))
+                         (format nil "Cluster ~A's image pull Secret couldn't be refreshed: ~A. Its new sessions may not start."
+                                 (jget cluster "name") (jget cluster "pullFailure"))))
    (loop for watch across (jget figures "watches")
          when (> (jget watch "lag") lag-limit)
            collect (cons (format nil "watch ~A" (jget watch "path"))

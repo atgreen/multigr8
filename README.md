@@ -199,6 +199,16 @@ Each entry needs `name`, `kubeconfig` (its current context is used) and
 `cpuLimit` and `memoryLimit`. Anything it leaves out is as the GUI's own
 cluster has it. An unknown key stops the GUI.
 
+A cluster that can't reach the GUI's own registry pulls from one it can:
+`make push-images REGISTRY=...` builds and pushes the images there, and its
+entry names them. A registry that needs credentials takes `imagePullSecrets`,
+Secrets in that namespace that you keep. For Amazon ECR, whose pull tokens last
+12 hours, `"ecr": {"secret": "ecr-pull", "region": "eu-west-1"}` has the GUI
+keep that Secret itself: every six hours it asks ECR for a token, with the AWS
+key `ecr-NAME` (`ACCESS_KEY_ID:SECRET_ACCESS_KEY`) in the credentials Secret.
+Give that IAM user nothing but `ecr:GetAuthorizationToken` and pulls. The key
+stays with the GUI. A refresh that fails shows on the health page.
+
 The GUI's own state stays on its own cluster: missions, projects, templates,
 lessons, logins, passkeys, notifications, credentials and the hosts every
 session may reach. Each session is listed with its cluster. A cluster that

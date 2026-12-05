@@ -102,6 +102,12 @@ claims no other cluster can take."
        (alpha-char-p (char name 0))
        (every (lambda (c) (or (char<= #\a c #\z) (digit-char-p c) (char= c #\-))) name)))
 
+(defun cluster-object-name-p (name)
+  "NAME as a Kubernetes object may be named: a DNS subdomain."
+  (and (< 0 (length name) 254)
+       (alphanumericp (char name 0)) (alphanumericp (char name (1- (length name))))
+       (every (lambda (c) (or (char<= #\a c #\z) (digit-char-p c) (find c "-."))) name)))
+
 (defparameter +cluster-settings+
   '(("namespace" . namespace) ("image" . image) ("toolkit" . toolkit)
     ("toolkitImage" . toolkit-image) ("gr8Image" . gr8-image) ("gr8Mount" . gr8-mount)
@@ -117,6 +123,27 @@ claims no other cluster can take."
 there connects to the GUI."
   (let ((config (copy-config home)))
     (setf (config-hook-url config) nil)
+    ;; How its Pods pull images (multigr8-fa1).
+    (let ((secrets (jget entry "imagePullSecrets")))
+      (when secrets
+        (unless (and (vectorp secrets) (every (lambda (s) (and (stringp s) (cluster-object-name-p s))) secrets))
+          (error "imagePullSecrets is a list of Secret names"))
+        (setf (config-image-pull-secrets config) (coerce secrets 'list))))
+    (let ((ecr (jget entry "ecr")))
+      (when ecr
+        (unless (hash-table-p ecr) (error "ecr is an object: secret, region, and optionally endpoint"))
+        (loop for key being the hash-keys of ecr
+              unless (member key '("secret" "region" "endpoint") :test #'string=)
+                do (error "unknown ecr setting ~S" key))
+        (let ((secret (jget ecr "secret")) (region (jget ecr "region")) (endpoint (jget ecr "endpoint")))
+          (unless (and (stringp secret) (cluster-object-name-p secret))
+            (error "ecr's secret is the name of the pull Secret to keep"))
+          (unless (and (stringp region) (plusp (length region))
+                       (every (lambda (c) (or (char<= #\a c #\z) (digit-char-p c) (char= c #\-))) region))
+            (error "ecr's region is an AWS region, us-east-1 say"))
+          (unless (or (null endpoint) (and (stringp endpoint) (starts-with-p "http" endpoint)))
+            (error "ecr's endpoint is a URL"))
+          (setf (config-ecr config) (list :secret secret :region region :endpoint endpoint)))))
     (maphash (lambda (key value)
                (let ((slot (cdr (assoc key +cluster-settings+ :test #'string=))))
                  (when slot
@@ -147,7 +174,8 @@ missing."
           collect (progn
                     (unless (hash-table-p entry) (error "each cluster is a JSON object"))
                     (loop for key being the hash-keys of entry
-                          unless (or (member key '("name" "kubeconfig" "projects") :test #'string=)
+                          unless (or (member key '("name" "kubeconfig" "projects" "imagePullSecrets" "ecr")
+                                             :test #'string=)
                                      (assoc key +cluster-settings+ :test #'string=))
                             do (error "unknown cluster setting ~S" key))
                     (let ((name (jget entry "name"))
@@ -180,5 +208,7 @@ missing."
   (coerce (loop for cluster in *clusters*
                 collect (obj "name" (cluster-name cluster)
                              "home" (eq cluster (home-cluster))
-                             "failure" (or (cluster-failure cluster) :null)))
+                             "failure" (or (cluster-failure cluster) :null)
+                             ;; Its pull Secret's last refresh, when it failed (multigr8-fa1).
+                             "pullFailure" (or (pull-failure cluster) :null)))
           'vector))

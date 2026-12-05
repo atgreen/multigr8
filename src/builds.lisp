@@ -183,6 +183,7 @@ ENV, the registry's stand-in."
                          "annotations" (obj (note "image") image))
          "spec"
          (obj "restartPolicy" "Never"
+              "imagePullSecrets" (image-pull-secrets)
               "hostUsers" nil
               "automountServiceAccountToken" nil
               "enableServiceLinks" nil
