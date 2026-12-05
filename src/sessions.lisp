@@ -374,9 +374,9 @@ file with placeholders for the session to start with (logins.lisp)."
                                   ;; the node's disk under it (multigr8-dmy.23).
                                   (env-var "MULTIGR8_HOME_SIZE" (config-storage *config*))
                                   (env-var "MULTIGR8_HOOK_TOKEN" (hook-token name)))
-                            ;; multigr8-build works here, which takes reaching the GUI: the
-                            ;; agent is told of it (multigr8-9ko).
-                            (and fenced (config-build-registry *config*) (config-hook-url *config*)
+                            ;; multigr8-build works here: the agent is told of it
+                            ;; (multigr8-9ko).
+                            (and fenced (config-build-registry *config*)
                                  (list (env-var "MULTIGR8_BUILDS" "1")))
                             ;; Its project's bucket, with keys the GUI writes in
                             ;; (multigr8-kdw.12, multigr8-7p3).

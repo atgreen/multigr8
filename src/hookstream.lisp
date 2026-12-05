@@ -12,8 +12,9 @@
 (in-package #:multigr8)
 
 (defparameter +hook-event-states+
-  (append +hook-states+ '("activity" "doing" "screen" "spend" "usage"))
-  "What a line's STATE may be: the hook port's states.")
+  (append +hook-states+ '("activity" "doing" "screen" "spend" "usage" "build"))
+  "What a line's STATE may be: the hook port's states, and build, a request the
+hook port takes at its own path (multigr8-9j9.1).")
 
 (defparameter +hook-line-max+ 32768
   "The longest line read: a 16 KiB body in Base64, with room to spare.")
@@ -111,8 +112,13 @@ find what it missed, by id, so nothing is applied twice."
                                              (cond ((null id) (note-hook-line-dropped))
                                                    ((> id last-id)
                                                     (setf last-id id pause 1)
-                                                    (handler-case (apply-hook-event name state body)
-                                                      (error () (note-hook-line-dropped))))))))
+                                                    (if (string= state "build")
+                                                        (bt:make-thread (lambda ()
+                                                                          (handler-case (build-from-events name body)
+                                                                            (error (e) (log-warn "session ~A: a build: ~A" name e))))
+                                                                        :name (format nil "build for ~A" name))
+                                                        (handler-case (apply-hook-event name state body)
+                                                          (error () (note-hook-line-dropped)))))))))
                                         :idle-seconds 5
                                         :on-idle (lambda ()
                                                    (unless (and *running* (session-running-p name))

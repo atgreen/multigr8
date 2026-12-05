@@ -14,8 +14,8 @@
 ;;;;
 ;;;; The cluster is the record: the Pod (named SESSION-build-XXXXX, labelled with the
 ;;;; session) and its Gr8Run. The agent asks through the hook port, with its
-;;;; session's token, and follows the Pod's log; the image pushed is the container's
-;;;; termination message.
+;;;; session's token, or in its event file when it has no hook URL, and follows the
+;;;; Pod's log; the image pushed is the container's termination message.
 
 (in-package #:multigr8)
 
@@ -306,35 +306,111 @@ timeline says what it made."
                               (format nil "built ~A (~A)" (jget outcome "image") build)
                               (format nil "build ~A failed" build)))))))))
 
-(defun serve-build-log (request session build)
-  "Stream BUILD's log to the agent's multigr8-build until the build ends."
+(defun follow-build-log (session build on-line)
+  "Call ON-LINE with each line of BUILD's log, a string with its newline, until the
+build ends."
   (build-pod-of session build)
   ;; The log is there once the container has started, after its image is pulled.
   (loop repeat 1800
         for pod = (get-pod build)
         until (or (null pod) (not (equal (jget pod "status" "phase") "Pending")))
         do (sleep 1))
+  (multiple-value-bind (stream socket)
+      (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
+    (unwind-protect
+         (progn
+           (write-head stream (format nil "GET ~A?follow=true&container=build HTTP/1.1"
+                                      (ns-path (sessions-namespace) "pods" build "log"))
+                       (append `(("Host" . ,(host-header (kube-server *kube*))))
+                               (kube-headers *kube*)))
+           (force-output stream)
+           (multiple-value-bind (status headers) (read-status stream)
+             (if (= status 200)
+                 (loop with next = (make-line-reader stream headers)
+                       for line = (funcall next)
+                       while line
+                       do (funcall on-line (format nil "~A~%" line)))
+                 (funcall on-line (format nil "multigr8-build: no log (~D)~%" status)))))
+      (ignore-errors (close stream))
+      (ignore-errors (usocket:socket-close socket)))))
+
+(defun serve-build-log (request session build)
+  "Stream BUILD's log to the agent's multigr8-build until the build ends."
+  (build-pod-of session build)
   (let ((out (request-stream request)))
     (write-head out "HTTP/1.1 200 OK" '(("Content-Type" . "text/plain; charset=utf-8")
                                         ("Cache-Control" . "no-store") ("Connection" . "close")))
     (force-output out)
-    (multiple-value-bind (stream socket)
-        (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
-      (unwind-protect
-           (progn
-             (write-head stream (format nil "GET ~A?follow=true&container=build HTTP/1.1"
-                                        (ns-path (sessions-namespace) "pods" build "log"))
-                         (append `(("Host" . ,(host-header (kube-server *kube*))))
-                                 (kube-headers *kube*)))
-             (force-output stream)
-             (multiple-value-bind (status headers) (read-status stream)
-               (if (= status 200)
-                   (loop with next = (make-line-reader stream headers)
-                         for line = (funcall next)
-                         while line
-                         do (write-sequence (utf8 (format nil "~A~%" line)) out)
-                            (force-output out))
-                   (write-sequence (utf8 (format nil "multigr8-build: no log (~D)~%" status)) out))))
-        (ignore-errors (close stream))
-        (ignore-errors (usocket:socket-close socket))))
+    (follow-build-log session build (lambda (line)
+                                      (write-sequence (utf8 line) out)
+                                      (force-output out)))
     (force-output out)))
+
+;;; Builds asked for in a session's event file (multigr8-9j9.1), for a session with
+;;; no hook URL: the request is a "build" line, and the answer, the log and the
+;;; outcome are written back into its container under /tmp/multigr8-builds/ID,
+;;; through the cluster's API, as the hook port would answer them.
+
+(defparameter +build-replies+ "/tmp/multigr8-builds/")
+
+(defparameter +build-wait-seconds+ (* 6 3600) "How long a build may run before it is given up on.")
+
+(defun build-id-p (id)
+  (and (stringp id) (<= 8 (length id) 40)
+       (every (lambda (c) (or (char<= #\a c #\z) (char<= #\0 c #\9))) id)))
+
+(defun write-session-file (session path text)
+  "Write TEXT to PATH in SESSION's container, whole or not at all."
+  (multiple-value-bind (output failure)
+      (exec-run (sessions-namespace) session "agent"
+                (list "sh" "-c" "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\""
+                      "write" path)
+                :input (utf8 text) :max 4096)
+    (when failure (error "writing ~A in ~A: ~A ~A" path session failure output))))
+
+(defun copy-build-log (session build path)
+  "Append BUILD's log to PATH in SESSION's container as it comes, until it ends."
+  (let ((exec (open-exec (sessions-namespace) session "agent"
+                         (list "sh" "-c" "cat >> \"$1\"" "log" path))))
+    (unwind-protect
+         (progn
+           (follow-build-log session build (lambda (line) (exec-write exec (utf8 line))))
+           (exec-close-stdin exec)
+           ;; Until cat has written the last of it.
+           (exec-pump exec (lambda (output) (declare (ignore output)))))
+      (exec-close exec))))
+
+(defun build-from-events (session body)
+  "Run the build session SESSION's event BODY asks for, answering in its container."
+  (let* ((request (ignore-errors (parse-json body)))
+         (id (and (hash-table-p request) (jget request "id"))))
+    (if (not (build-id-p id))
+        (note-hook-line-dropped)
+        (let ((reply (concatenate 'string +build-replies+ id))
+              (started nil))
+          (handler-case
+              (multiple-value-bind (build image) (start-build session request)
+                (write-session-file session (concatenate 'string reply ".json")
+                                    (to-json (obj "build" build "image" image)))
+                (setf started t)
+                (copy-build-log session build (concatenate 'string reply ".log"))
+                (let ((pod (loop repeat (floor +build-wait-seconds+ 2)
+                                 for pod = (get-pod build)
+                                 until (or (null pod)
+                                           (member (jget pod "status" "phase") '("Succeeded" "Failed")
+                                                   :test #'equal))
+                                 do (sleep 2)
+                                 finally (return pod))))
+                  (write-session-file session (concatenate 'string reply ".outcome")
+                                      (to-json (if pod (build-outcome pod) (obj "phase" "Failed"))))))
+            (bad-request (e)
+              (write-session-file session (concatenate 'string reply ".json")
+                                  (to-json (obj "error" (bad-request-message e)))))
+            ;; Whatever else went wrong, multigr8-build hears that it did.
+            (error (e)
+              (log-warn "session ~A: build ~A: ~A" session id e)
+              (ignore-errors
+               (write-session-file session (concatenate 'string reply (if started ".outcome" ".json"))
+                                   (to-json (if started
+                                                (obj "phase" "Failed")
+                                                (obj "error" "multigr8 couldn't start the build")))))))))))

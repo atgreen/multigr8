@@ -35,7 +35,7 @@ ${1#--build-arg=}"; shift ;;
   esac
 done
 [ -n "$name" ] || usage
-[ -n "${MULTIGR8_HOOK_URL:-}" ] && [ -n "${MULTIGR8_SESSION:-}" ] && [ -n "${MULTIGR8_HOOK_TOKEN:-}" ] ||
+[ -n "${MULTIGR8_SESSION:-}" ] && { [ -n "${MULTIGR8_HOOK_URL:-}" ] || [ -n "${MULTIGR8_HOOK_FILE:-}" ]; } ||
   fail "this isn't a multigr8 session"
 case $name in *:*) tag=${name##*:}; name=${name%:*} ;; *) tag=latest ;; esac
 
@@ -62,15 +62,44 @@ else
   esac
 fi
 
-hook=$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION/builds
-auth="Authorization: Bearer $MULTIGR8_HOOK_TOKEN"
+id=$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')
 body=$(printf '%s' "$args" | python3 -c '
 import json, sys
-context, file, name, tag = sys.argv[1:5]
+context, file, name, tag, id = sys.argv[1:6]
 args = [a for a in sys.stdin.read().split("\n") if a]
-print(json.dumps({"context": context, "file": file, "name": name, "tag": tag, "args": args}))
-' "$relative" "$file" "$name" "$tag")
+print(json.dumps({"context": context, "file": file, "name": name, "tag": tag, "args": args, "id": id}))
+' "$relative" "$file" "$name" "$tag" "$id")
 field() { python3 -c 'import json, sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$1"; }
+
+# With no hook URL, the request goes in the session's event file, and the GUI
+# writes its answer, the build's log and how it ended under /tmp/multigr8-builds
+# (multigr8-9j9.1).
+if [ -z "${MULTIGR8_HOOK_URL:-}" ]; then
+  reply=/tmp/multigr8-builds/$id
+  printf '%s' "$body" | multigr8-hook build
+  waited=0
+  until [ -s "$reply.json" ]; do
+    [ "$waited" -lt 600 ] || fail "multigr8 didn't answer"
+    sleep 1; waited=$((waited + 1))
+  done
+  answer=$(cat "$reply.json")
+  error=$(printf '%s' "$answer" | field error)
+  [ -z "$error" ] || fail "$error"
+  echo "multigr8-build: building $(printf '%s' "$answer" | field image) in $(printf '%s' "$answer" | field build)"
+  tail -n +1 -F "$reply.log" 2>/dev/null &
+  follower=$!
+  until [ -s "$reply.outcome" ]; do sleep 2; done
+  sleep 1
+  kill "$follower" 2>/dev/null || true
+  outcome=$(cat "$reply.outcome")
+  case $(printf '%s' "$outcome" | field phase) in
+    Succeeded) printf '%s' "$outcome" | field image; exit 0 ;;
+    *) echo "multigr8-build: the build failed" >&2; exit 1 ;;
+  esac
+fi
+
+hook=$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION/builds
+auth="Authorization: Bearer $MULTIGR8_HOOK_TOKEN"
 
 answer=$(printf '%s' "$body" | curl -sS -X POST -H "$auth" -H 'Content-Type: application/json' \
   --data-binary @- -w '\n%{http_code}' "$hook") || fail "the GUI didn't answer"

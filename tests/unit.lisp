@@ -2107,6 +2107,45 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
                        (multigr8::obj "context" "." "name" "a" "args" (multigr8::arr "noequals"))))
       (signals multigr8::bad-request (multigr8::build-request bad)))))
 
+(test builds-from-event-files
+  ;; A build asked for in a session's event file (multigr8-9j9.1): the answer, the
+  ;; log and the outcome are written back into the session; a bad request is
+  ;; answered with why; a line without a proper id is dropped.
+  (let ((writes '()) (logs '())
+        (multigr8::*hook-lines-dropped* 0))
+    (with-functions ((multigr8::write-session-file
+                      (lambda (session path text) (push (list session path text) writes)))
+                     (multigr8::copy-build-log
+                      (lambda (session build path) (push (list session build path) logs)))
+                     (multigr8::get-pod
+                      (lambda (name)
+                        (declare (ignore name))
+                        (multigr8::obj "status" (multigr8::obj "phase" "Succeeded" "containerStatuses"
+                                                               (vector (multigr8::obj "name" "build" "state"
+                                                                                      (multigr8::obj "terminated" (multigr8::obj "message" "r/p/app@sha256:ab" "exitCode" 0))))))))
+                     (multigr8::start-build
+                      (lambda (session request)
+                        (if (equal (multigr8::jget request "name") "bad")
+                            (multigr8::bad-request "an image's name is lowercase")
+                            (values (format nil "~A-build-xyzab" session) "r/p/app:latest")))))
+      (multigr8::build-from-events "s-a" "{\"id\":\"0123456789abcdef\",\"context\":\".\",\"name\":\"app\"}")
+      (setf writes (reverse writes))
+      (is (equal '("/tmp/multigr8-builds/0123456789abcdef.json" "/tmp/multigr8-builds/0123456789abcdef.outcome")
+                 (mapcar #'second writes)))
+      (is (every (lambda (w) (equal "s-a" (first w))) writes) "into the session that asked, only")
+      (is (search "s-a-build-xyzab" (third (first writes))))
+      (is (equal '(("s-a" "s-a-build-xyzab" "/tmp/multigr8-builds/0123456789abcdef.log")) logs))
+      (is (search "r/p/app@sha256:ab" (third (second writes))))
+      (setf writes '())
+      (multigr8::build-from-events "s-a" "{\"id\":\"fedcba9876543210\",\"name\":\"bad\"}")
+      (is (equal "/tmp/multigr8-builds/fedcba9876543210.json" (second (first writes))))
+      (is (search "lowercase" (third (first writes))))
+      (setf writes '())
+      (dolist (body '("{\"id\":\"../../etc/x\",\"name\":\"app\"}" "{\"name\":\"app\"}" "not json"))
+        (multigr8::build-from-events "s-a" body))
+      (is (null writes) "nothing written for a request without a proper id")
+      (is (= 3 multigr8::*hook-lines-dropped*)))))
+
 (test builds-belong-to-their-session
   (with-builds ()
     (let ((name (multigr8::build-name "s-a")))
@@ -2203,8 +2242,8 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
   (flet ((env (pod) (mapcar (lambda (e) (multigr8::jget e "name"))
                             (coerce (multigr8::jget pod "spec" "containers" 0 "env") 'list))))
     (with-config (:egress :gr8s :build-registry "registry.example:5000")
-      (is (not (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal))
-          "not when the session can't reach the GUI"))
+      (is (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal)
+          "also when the session can't reach the GUI: it asks in its event file (multigr8-9j9.1)"))
     (with-config (:egress :gr8s :build-registry "registry.example:5000" :hook-url "http://gui:8081")
       (is (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal)))
     (with-config (:egress :gr8s)
