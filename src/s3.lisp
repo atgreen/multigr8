@@ -16,9 +16,6 @@
 
 (defparameter +s3-region+ "us-east-1" "The region S3 requests are signed for; RustFS takes any.")
 
-(defparameter +s3-key-seconds+ 43200
-  "How long a session's key is asked to last: RustFS gives at most 12 hours.")
-
 (defparameter +s3-key-renew-seconds+ 7200
   "How long before a session's key ends a new one is written: credential_process
 is asked again minutes before the end.")
@@ -26,15 +23,29 @@ is asked again minutes before the end.")
 (defun s3-enabled-p () (and (config-s3-endpoint *config*) t))
 
 (defun s3-admin-keys ()
-  "The S3 service's admin key, (access . secret), from the credentials Secret."
-  (let* ((tokens (read-credentials))
-         (access (gethash "s3-access-key" tokens))
-         (secret (gethash "s3-secret-key" tokens)))
-    (unless (and (plusp (length (or access ""))) (plusp (length (or secret ""))))
-      (error "no S3 admin key: set s3-access-key and s3-secret-key in the credentials Secret"))
-    (cons access secret)))
+  "The S3 service's admin key, (access . secret), from the credentials Secret: for
+another cluster's, s3-admin-NAME as ACCESS:SECRET (multigr8-7g0)."
+  (let ((tokens (read-credentials)))
+    (if (home-bound-p)
+        (let ((access (gethash "s3-access-key" tokens))
+              (secret (gethash "s3-secret-key" tokens)))
+          (unless (and (plusp (length (or access ""))) (plusp (length (or secret ""))))
+            (error "no S3 admin key: set s3-access-key and s3-secret-key in the credentials Secret"))
+          (cons access secret))
+        (let* ((value (gethash (format nil "s3-admin-~A" (current-cluster-name)) tokens))
+               (colon (and value (position #\: value))))
+          (unless colon
+            (error "no S3 key for cluster ~A: set s3-admin-~:*~A in the credentials Secret as ACCESS:SECRET"
+                   (current-cluster-name)))
+          (cons (subseq value 0 colon) (subseq value (1+ colon)))))))
 
-(defun project-bucket (project) (project-namespace project))
+(defun project-bucket (project)
+  "PROJECT's bucket: its namespace's name, after the cluster's bucket prefix, which
+makes it its own where bucket names are global; past 63, cut short with a digest."
+  (let ((bucket (concatenate 'string (config-s3-bucket-prefix *config*) (project-namespace project))))
+    (if (<= (length bucket) 63)
+        bucket
+        (format nil "~A-~A" (string-right-trim "-" (subseq bucket 0 54)) (subseq (hex (sha256 bucket)) 0 8)))))
 
 (defun amz-date (&optional (time (get-universal-time)))
   (multiple-value-bind (s m h d mo y) (decode-universal-time time 0)
@@ -60,16 +71,18 @@ REGION."
       (format nil "AWS4-HMAC-SHA256 Credential=~A/~A, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=~A"
               (car keys) scope (hex (hmac-sha256 key to-sign))))))
 
-(defun s3-request (method path &key body content-type (service "s3") (keys (s3-admin-keys)))
-  "Send one signed request to the S3 service; (values status body-string)."
-  (let* ((url (concatenate 'string (string-right-trim "/" (config-s3-endpoint *config*)) path))
+(defun s3-request (method path &key body content-type (service "s3") (keys (s3-admin-keys))
+                                    (endpoint (config-s3-endpoint *config*)))
+  "Send one signed request to the S3 service, or to ENDPOINT; (values status body-string)."
+  (let* ((url (concatenate 'string (string-right-trim "/" endpoint) path))
          (body (and body (octets body)))
          (hash (hex (sha256 (or body (make-array 0 :element-type '(unsigned-byte 8))))))
          (date (amz-date)))
     (multiple-value-bind (status headers response)
         (http-request method url :body body :timeout 15
                       :headers (append `(("x-amz-date" . ,date) ("x-amz-content-sha256" . ,hash)
-                                         ("Authorization" . ,(sigv4-authorization method url hash date keys service)))
+                                         ("Authorization" . ,(sigv4-authorization method url hash date keys service
+                                                                                  :region (config-s3-region *config*))))
                                        (and content-type `(("Content-Type" . ,content-type)))))
       (declare (ignore headers))
       (values status (from-utf8 response)))))
@@ -82,7 +95,12 @@ ask again.")
   "Make PROJECT's bucket unless it is there; its name."
   (let ((bucket (project-bucket project)))
     (unless (gethash (list (current-cluster-name) bucket) *s3-buckets-made*)
-      (multiple-value-bind (status body) (s3-request "PUT" (format nil "/~A" bucket))
+      (multiple-value-bind (status body)
+          ;; Outside us-east-1, AWS wants the region the bucket is in.
+          (s3-request "PUT" (format nil "/~A" bucket)
+                      :body (and (not (equal (config-s3-region *config*) "us-east-1"))
+                                 (format nil "<CreateBucketConfiguration><LocationConstraint>~A</LocationConstraint></CreateBucketConfiguration>"
+                                         (config-s3-region *config*))))
         (unless (or (= status 200) (search "BucketAlreadyOwnedByYou" body))
           (error "S3 refused to make the bucket ~A (~D): ~A" bucket status (xml-text body "Message"))))
       (setf (gethash (list (current-cluster-name) bucket) *s3-buckets-made*) t)
@@ -106,10 +124,11 @@ ask again.")
   "A key for BUCKET alone, from the S3 service's STS, as credential_process wants it."
   (multiple-value-bind (status body)
       (s3-request "POST" "/" :service "sts" :content-type "application/x-www-form-urlencoded"
+                  :endpoint (or (config-s3-sts-endpoint *config*) (config-s3-endpoint *config*))
                   :body (query-string `(("Action" . "AssumeRole") ("Version" . "2011-06-15")
-                                        ("RoleArn" . "arn:aws:iam::multigr8:role/session")
+                                        ("RoleArn" . ,(config-s3-role-arn *config*))
                                         ("RoleSessionName" . ,session)
-                                        ("DurationSeconds" . ,+s3-key-seconds+)
+                                        ("DurationSeconds" . ,(config-s3-key-seconds *config*))
                                         ("Policy" . ,(bucket-policy bucket)))))
     (let ((access (xml-text body "AccessKeyId")))
       (unless (and (= status 200) access)
@@ -148,7 +167,9 @@ to write a new one.")
                     (list "sh" "-c" "umask 077 && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\"" "s3" +s3-key-file+)
                     :input (utf8 (to-json key)) :max 4096)
         (when failure (error "writing its key: ~A ~A" failure output)))
-      (- (or expires (+ (get-universal-time) +s3-key-seconds+)) +s3-key-renew-seconds+))))
+      ;; Short keys, as a role may allow only an hour, are renewed halfway.
+    (- (or expires (+ (get-universal-time) (config-s3-key-seconds *config*)))
+       (min +s3-key-renew-seconds+ (floor (config-s3-key-seconds *config*) 2))))))
 
 (defun deliver-s3-keys ()
   "Write a key into each running session with a bucket that has none, a new Pod, or

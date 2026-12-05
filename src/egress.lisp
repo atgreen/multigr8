@@ -80,6 +80,11 @@ the GUI doesn't set."
          (let ((host (subseq key 4)))
            (list :label (if (equal host "github.com") "GitHub" (format nil "git on ~A" host))
                  :hosts (if (equal host "github.com") '("github.com" "api.github.com") (list host)))))
+        ;; ACCESS:SECRET the GUI makes another cluster's buckets and keys with
+        ;; (multigr8-7g0); never a session's.
+        ((and (starts-with-p "s3-admin-" key) (cluster-name-p (subseq key 9)))
+         (list :label (format nil "S3 admin key for cluster ~A (ACCESS:SECRET)" (subseq key 9))
+               :hosts '()))
         ;; ACCESS_KEY_ID:SECRET_ACCESS_KEY the GUI asks a cluster's ECR for pull
         ;; tokens with; never a session's (multigr8-fa1).
         ((and (starts-with-p "ecr-" key) (cluster-name-p (subseq key 4)))

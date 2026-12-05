@@ -209,6 +209,27 @@ key `ecr-NAME` (`ACCESS_KEY_ID:SECRET_ACCESS_KEY`) in the credentials Secret.
 Give that IAM user nothing but `ecr:GetAuthorizationToken` and pulls. The key
 stays with the GUI. A refresh that fails shows on the health page.
 
+Another cluster has no buckets unless its entry names an S3 service. It never
+uses the GUI's own cluster's, and it doesn't use the GUI's own registry for
+builds either. It can use a store of its own, RustFS behind
+`s3.gr8s.internal`: set `s3Endpoint` and the admin key `s3-admin-NAME`
+(`ACCESS:SECRET`) in the credentials Secret. It can also use its cloud
+provider's, if that has AWS's STS `AssumeRole`. For AWS that means:
+
+```json
+"s3Endpoint": "https://s3.eu-west-1.amazonaws.com", "s3SessionEndpoint": "https://s3.eu-west-1.amazonaws.com",
+"s3StsEndpoint": "https://sts.eu-west-1.amazonaws.com", "s3Region": "eu-west-1",
+"s3RoleArn": "arn:aws:iam::ACCOUNT:role/multigr8-session", "s3BucketPrefix": "acme-", "s3KeySeconds": 3600
+```
+
+The admin key's IAM user may create `acme-mg8-*` buckets and assume that role.
+The role may use those buckets. Each session's key is that role, narrowed by a
+session policy to its project's bucket alone, for `s3KeySeconds`, and renewed
+before it ends. The prefix makes the bucket names your own, since AWS bucket
+names are global. Providers without STS (Google Cloud Storage's HMAC keys, R2)
+can't narrow a key to one bucket, so they aren't offered. Leave S3 out for such
+a cluster.
+
 The GUI's own state stays on its own cluster: missions, projects, templates,
 lessons, logins, passkeys, notifications, credentials and the hosts every
 session may reach. Each session is listed with its cluster. A cluster that

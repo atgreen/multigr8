@@ -2442,3 +2442,55 @@ CALLS as (server method path)."
         (multigr8::refresh-pull-secrets)
         (is (search "denied" (multigr8::pull-failure cloud)))
         (is (<= (- (car (gethash "cloud" multigr8::*pull-secrets*)) (get-universal-time)) 60) "tried again within a minute")))))
+
+(test each-cluster-has-its-own-s3
+  ;; Another cluster has no S3 unless its entry names one: never the GUI's own
+  ;; cluster's; nor its registry (multigr8-7g0).
+  (with-config (:s3-endpoint "http://rustfs:9000" :build-registry "registry.lab:5000")
+    (let ((config (multigr8::cluster-config
+                   (first (multigr8::parse-clusters "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\"}]"
+                                                    multigr8::*config* :kube-of (lambda (f) (multigr8::make-kube :server f)))))))
+      (is (null (multigr8::config-s3-endpoint config)))
+      (is (null (multigr8::config-build-registry config)))))
+  ;; A cloud provider's: its region, STS, role, a prefix for global bucket names,
+  ;; and short keys renewed halfway.
+  (with-two-clusters ()
+    (setf (multigr8::cluster-config cloud)
+          (multigr8::cluster-config
+           (first (multigr8::parse-clusters
+                   "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"agents\",\"s3Endpoint\":\"https://s3.eu-west-1.amazonaws.com\",\"s3SessionEndpoint\":\"https://s3.eu-west-1.amazonaws.com\",\"s3StsEndpoint\":\"https://sts.eu-west-1.amazonaws.com\",\"s3Region\":\"eu-west-1\",\"s3RoleArn\":\"arn:aws:iam::123:role/multigr8-session\",\"s3BucketPrefix\":\"acme-\",\"s3KeySeconds\":3600}]"
+                   multigr8::*config* :kube-of (lambda (f) (multigr8::make-kube :server f))))))
+    (let ((asked '())
+          (multigr8::*s3-buckets-made* (make-hash-table :test 'equal))
+          (expiration (multigr8::iso-time (+ (get-universal-time) 3600))))
+      (with-functions ((multigr8::read-credentials
+                        (lambda () (let ((table (make-hash-table :test 'equal)))
+                                     (setf (gethash "s3-admin-cloud" table) "AKIDCLOUD:SECRET"
+                                           (gethash "s3-access-key" table) "HOMEKEY"
+                                           (gethash "s3-secret-key" table) "HOMESECRET")
+                                     table)))
+                       (multigr8::http-request
+                        (lambda (method url &key headers body tls timeout)
+                          (declare (ignore tls timeout))
+                          (push (list method url (cdr (assoc "Authorization" headers :test #'string=))
+                                      (and body (multigr8::from-utf8 body)))
+                                asked)
+                          (values 200 nil
+                                  (multigr8::utf8
+                                   (if (search "sts" url)
+                                       (format nil "<AssumeRoleResponse><AccessKeyId>ASIA1</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>~A</Expiration></AssumeRoleResponse>" expiration)
+                                       ""))))))
+        (multigr8::with-cluster (cloud)
+          (is (equal "acme-mg8-p" (multigr8::project-bucket "p")))
+          (let ((key (multigr8::mint-bucket-key (multigr8::ensure-project-bucket "p") "s-up")))
+            (is (equal "ASIA1" (multigr8::jget key "AccessKeyId")))))
+        (destructuring-bind (create mint) (reverse asked)
+          (is (equal "https://s3.eu-west-1.amazonaws.com/acme-mg8-p" (second create)))
+          (is (search "<LocationConstraint>eu-west-1</LocationConstraint>" (fourth create)))
+          (is (search "Credential=AKIDCLOUD/" (third create)) "with the cluster's own key")
+          (is (search "/eu-west-1/s3/aws4_request" (third create)))
+          (is (equal "https://sts.eu-west-1.amazonaws.com/" (second mint)))
+          (is (search "/eu-west-1/sts/aws4_request" (third mint)))
+          (is (search "RoleArn=arn%3Aaws%3Aiam%3A%3A123%3Arole%2Fmultigr8-session" (fourth mint)))
+          (is (search "DurationSeconds=3600" (fourth mint)))
+          (is (search "acme-mg8-p" (multigr8::from-utf8 (multigr8::utf8 (fourth mint))))))))))

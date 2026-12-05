@@ -31,6 +31,14 @@
   ;; sessions do; NIL, no buckets (multigr8-kdw.12).
   (s3-endpoint nil)
   (s3-session-endpoint "http://s3.gr8s.internal:9000")
+  ;; An S3 service's STS and how keys are asked of it: RustFS's own, or a cloud
+  ;; provider's, AWS's say, with its region, the role keys are for, a prefix that
+  ;; makes bucket names its own, and how long its keys may last (multigr8-7g0).
+  (s3-sts-endpoint nil)
+  (s3-region "us-east-1")
+  (s3-role-arn "arn:aws:iam::multigr8:role/session")
+  (s3-bucket-prefix "")
+  (s3-key-seconds 43200)
   (builder-image "quay.io/buildah/stable:v1.38.0")
   ;; Secrets in the sessions' namespace its Pods pull images with; and ECR, a
   ;; plist (:secret :region :endpoint), whose short-lived pull Secret the GUI keeps
@@ -421,10 +429,10 @@ file with placeholders for the session to start with (logins.lisp)."
                             (and fenced (config-s3-endpoint *config*)
                                  (plusp (length (or (jget spec "project") "")))
                                  (list (env-var "MULTIGR8_S3_ENDPOINT" (config-s3-session-endpoint *config*))
-                                       (env-var "MULTIGR8_BUCKET" (project-namespace (jget spec "project")))
+                                       (env-var "MULTIGR8_BUCKET" (project-bucket (jget spec "project")))
                                        (env-var "AWS_CONFIG_FILE" (concatenate 'string +home+ "/.multigr8/aws-config"))
                                        (env-var "AWS_ENDPOINT_URL" (config-s3-session-endpoint *config*))
-                                       (env-var "AWS_REGION" "us-east-1")
+                                       (env-var "AWS_REGION" (config-s3-region *config*))
                                        (env-var "RCLONE_CONFIG_S3_TYPE" "s3")
                                        (env-var "RCLONE_CONFIG_S3_PROVIDER" "Other")
                                        (env-var "RCLONE_CONFIG_S3_ENV_AUTH" "true")

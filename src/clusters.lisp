@@ -112,7 +112,9 @@ claims no other cluster can take."
   '(("namespace" . namespace) ("image" . image) ("toolkit" . toolkit)
     ("toolkitImage" . toolkit-image) ("gr8Image" . gr8-image) ("gr8Mount" . gr8-mount)
     ("egress" . egress) ("buildRegistry" . build-registry) ("s3Endpoint" . s3-endpoint)
-    ("s3SessionEndpoint" . s3-session-endpoint) ("builderImage" . builder-image)
+    ("s3SessionEndpoint" . s3-session-endpoint) ("s3StsEndpoint" . s3-sts-endpoint)
+    ("s3Region" . s3-region) ("s3RoleArn" . s3-role-arn) ("s3BucketPrefix" . s3-bucket-prefix)
+    ("builderImage" . builder-image)
     ("storage" . storage) ("storageClass" . storage-class)
     ("cpuRequest" . cpu-request) ("memoryRequest" . memory-request)
     ("cpuLimit" . cpu-limit) ("memoryLimit" . memory-limit))
@@ -122,7 +124,20 @@ claims no other cluster can take."
   "HOME's config as cluster ENTRY changes it. Its sessions have no hook URL: nothing
 there connects to the GUI."
   (let ((config (copy-config home)))
-    (setf (config-hook-url config) nil)
+    ;; Nothing there connects back: no hook URL, and neither the GUI's own cluster's
+    ;; S3 service nor its registry unless the entry names them (multigr8-7g0).
+    (setf (config-hook-url config) nil
+          (config-s3-endpoint config) nil
+          (config-build-registry config) nil)
+    (let ((seconds (jget entry "s3KeySeconds")))
+      (when seconds
+        (unless (and (integerp seconds) (<= 900 seconds 43200))
+          (error "s3KeySeconds is how long a session's S3 key lasts, 900 to 43200"))
+        (setf (config-s3-key-seconds config) seconds)))
+    (let ((prefix (jget entry "s3BucketPrefix")))
+      (when (and prefix (not (and (stringp prefix) (<= (length prefix) 20)
+                                  (every (lambda (c) (or (char<= #\a c #\z) (digit-char-p c) (char= c #\-))) prefix))))
+        (error "s3BucketPrefix is at most 20 lowercase letters, digits and dashes")))
     ;; How its Pods pull images (multigr8-fa1).
     (let ((secrets (jget entry "imagePullSecrets")))
       (when secrets
@@ -174,7 +189,8 @@ missing."
           collect (progn
                     (unless (hash-table-p entry) (error "each cluster is a JSON object"))
                     (loop for key being the hash-keys of entry
-                          unless (or (member key '("name" "kubeconfig" "projects" "imagePullSecrets" "ecr")
+                          unless (or (member key '("name" "kubeconfig" "projects" "imagePullSecrets" "ecr"
+                                                   "s3KeySeconds")
                                              :test #'string=)
                                      (assoc key +cluster-settings+ :test #'string=))
                             do (error "unknown cluster setting ~S" key))

@@ -86,7 +86,7 @@ if [ -n "${MULTIGR8_BUCKET:-}" ]; then
   mkdir -p "$state"
   cat > "$state/aws-config" <<AWSCONFIG
 [default]
-region = us-east-1
+region = ${AWS_REGION:-us-east-1}
 endpoint_url = $MULTIGR8_S3_ENDPOINT
 credential_process = multigr8-s3-credentials
 s3 =
