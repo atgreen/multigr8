@@ -567,14 +567,22 @@ the GUI meant to make, missed by its watch: it is taken as made."
   (let ((at (and (jget spec "startAt") (parse-iso-time (jget spec "startAt")))))
     (or (null at) (<= at now))))
 
-(defun create-session (spec &key name owner (start t))
+(defun create-session (spec &key name owner (start t) cluster)
   "Make a session from SPEC; its name. It waits in the queue when it should start
-later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped."
+later, or when MAX-RUNNING sessions already run. Unless START, it is made stopped.
+It is made on CLUSTER, else on its project's (multigr8-j31.2); OWNER, a home
+object, owns it only there, as no other cluster's garbage collector can see it."
   (validate-spec spec)
   (let ((project (spec-project spec)))
     (unless (equal project (or (jget spec "project") ""))
       (setf spec (alexandria:copy-hash-table spec)
             (gethash "project" spec) (or project ""))))
+  (let ((cluster (or cluster (project-cluster (jget spec "project")))))
+    (with-cluster (cluster)
+      (make-session-claim spec name (and (eq cluster (home-cluster)) owner) start))))
+
+(defun make-session-claim (spec name owner start)
+  "CREATE-SESSION's work, on the cluster bound now."
   (let* ((name (or name (session-name-for spec)))
          (queued (and start (or (not (start-due-p spec)) (not (room-to-run-p (jget spec "mission")))
                                 (not (take-room spec)))))
@@ -626,12 +634,13 @@ is room; one whose mission is at its cap waits for it. Returns the names started
                              #'mission-priority))
         (started '()))
     (dolist (claim queued)
-      ;; Only where it fits a node (TAKE-ROOM), multigr8-666.3.
-      (when (and (room-to-run-p (annotation claim (note "mission"))) (take-room (claim-spec claim)))
-        (set-desired (object-name claim) "running")
-        (create-pod-for claim)
-        (note-started (object-name claim))
-        (push (object-name claim) started)))
+      ;; Only where it fits a node of its cluster (TAKE-ROOM), multigr8-666.3.
+      (with-session-cluster ((object-name claim))
+        (when (and (room-to-run-p (annotation claim (note "mission"))) (take-room (claim-spec claim)))
+          (set-desired (object-name claim) "running")
+          (create-pod-for claim)
+          (note-started (object-name claim))
+          (push (object-name claim) started))))
     (nreverse started)))
 
 (defparameter +max-tags+ 10)
@@ -968,7 +977,9 @@ name at once; it starts when the copy is done."
       (unless (and (snapshot-stamp-p snapshot) (member snapshot (session-snapshots parent) :test #'equal))
         (bad-request "~A has no snapshot ~A" parent snapshot)))
     (let* ((claim (or (get-claim parent) (bad-request "no session ~A" parent)))
-           (fork (create-session (fork-spec (claim-spec claim) parent :snapshot snapshot) :start nil)))
+           ;; Beside its parent, whose workspace it copies.
+           (fork (create-session (fork-spec (claim-spec claim) parent :snapshot snapshot) :start nil
+                                 :cluster (cluster-of parent))))
       (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" fork)
                         (obj "metadata" (obj "annotations" (obj (note "forked-from") parent))))
       (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent :snapshot snapshot))

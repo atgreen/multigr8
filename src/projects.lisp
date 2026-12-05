@@ -213,16 +213,18 @@ many each had; back to that when not."
          (archived (jget object "spec" "archived")))
     (if (jget object "metadata" "deletionTimestamp")
         (when (member +project-finalizer+ (project-finalizers object) :test #'equal)
-          (if (project-namespace-mine-p namespace)
-              (ignore-errors (kube-request "DELETE" (format nil "/api/v1/namespaces/~A" namespace) :not-found nil))
-              (log-warn "project ~A: namespace ~A is another install's; leaving it" name namespace))
+          (with-cluster ((project-cluster name))
+            (if (project-namespace-mine-p namespace)
+                (ignore-errors (kube-request "DELETE" (format nil "/api/v1/namespaces/~A" namespace) :not-found nil))
+                (log-warn "project ~A: namespace ~A is another install's; leaving it" name namespace)))
           (kube-merge-patch (projects-path name)
                             (obj "metadata" (obj "finalizers"
                                                  (coerce (remove +project-finalizer+ (project-finalizers object)
                                                                  :test #'equal)
                                                          'vector))))
           (log-info "project ~A: namespace ~A goes with it" name namespace))
-        (if (not (project-namespace-mine-p namespace))
+        ;; Its namespace is on the cluster its sessions start on (multigr8-j31.2).
+        (if (not (with-cluster ((project-cluster name)) (project-namespace-mine-p namespace)))
             (progn
               (log-warn "project ~A: namespace ~A is another install's" name namespace)
               (ignore-errors
@@ -235,13 +237,14 @@ many each had; back to that when not."
             (kube-merge-patch (projects-path name)
                               (obj "metadata" (obj "finalizers"
                                                    (coerce (cons +project-finalizer+ (project-finalizers object)) 'vector)))))
-          (loop for (path object) in (project-objects object)
-                do (kube-apply path object))
-          ;; Its bucket in the cluster's S3 service, when there is one (multigr8-kdw.12).
-          (when (s3-enabled-p)
-            (handler-case (ensure-project-bucket name)
-              (error (e) (log-warn "project ~A: no bucket: ~A" name e))))
-          (scale-project-workloads namespace archived)
+          (with-cluster ((project-cluster name))
+            (loop for (path object) in (project-objects object)
+                  do (kube-apply path object))
+            ;; Its bucket in the cluster's S3 service, when there is one (multigr8-kdw.12).
+            (when (s3-enabled-p)
+              (handler-case (ensure-project-bucket name)
+                (error (e) (log-warn "project ~A: no bucket: ~A" name e))))
+            (scale-project-workloads namespace archived))
           (when archived
             (dolist (session (project-session-names name))
               (unless (member (ignore-errors (session-state (session-record session))) '("stopped" "failed") :test #'equal)
@@ -362,18 +365,19 @@ for none."
 
 (defun project-contents (name)
   "What project NAME's namespace holds, kind by kind, for Delete to list before it goes."
-  (let ((namespace (project-namespace name)))
-    (obj "namespace" namespace
-         "objects" (coerce
-                    (loop for (label path) in `(("Pods" ,(ns-path namespace "pods"))
-                                                ("Deployments" ,(group-path "apps" "v1" namespace "deployments"))
-                                                ("StatefulSets" ,(group-path "apps" "v1" namespace "statefulsets"))
-                                                ("Jobs" ,(group-path "batch" "v1" namespace "jobs"))
-                                                ("Services" ,(ns-path namespace "services"))
-                                                ("Volumes" ,(ns-path namespace "persistentvolumeclaims")))
-                          for items = (ignore-errors (jget (kube-request "GET" path :not-found nil) "items"))
-                          when (and items (plusp (length items)))
-                            collect (obj "kind" label
-                                         "names" (map 'vector #'object-name items)))
-                    'vector)
-         "sessions" (coerce (project-session-names name) 'vector))))
+  (with-cluster ((project-cluster name))
+    (let ((namespace (project-namespace name)))
+      (obj "namespace" namespace
+           "objects" (coerce
+                      (loop for (label path) in `(("Pods" ,(ns-path namespace "pods"))
+                                                  ("Deployments" ,(group-path "apps" "v1" namespace "deployments"))
+                                                  ("StatefulSets" ,(group-path "apps" "v1" namespace "statefulsets"))
+                                                  ("Jobs" ,(group-path "batch" "v1" namespace "jobs"))
+                                                  ("Services" ,(ns-path namespace "services"))
+                                                  ("Volumes" ,(ns-path namespace "persistentvolumeclaims")))
+                            for items = (ignore-errors (jget (kube-request "GET" path :not-found nil) "items"))
+                            when (and items (plusp (length items)))
+                              collect (obj "kind" label
+                                           "names" (map 'vector #'object-name items)))
+                      'vector)
+           "sessions" (coerce (project-session-names name) 'vector)))))

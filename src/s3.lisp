@@ -74,16 +74,17 @@ x-amz-content-sha256 (PAYLOAD-HASH) and x-amz-date (DATE) headers with KEYS."
       (values status (from-utf8 response)))))
 
 (defvar *s3-buckets-made* (make-hash-table :test 'equal :synchronized t)
-  "Buckets this GUI made or found, so a session's key doesn't ask again.")
+  "Buckets this GUI made or found, by cluster and name, so a session's key doesn't
+ask again.")
 
 (defun ensure-project-bucket (project)
   "Make PROJECT's bucket unless it is there; its name."
   (let ((bucket (project-bucket project)))
-    (unless (gethash bucket *s3-buckets-made*)
+    (unless (gethash (list (current-cluster-name) bucket) *s3-buckets-made*)
       (multiple-value-bind (status body) (s3-request "PUT" (format nil "/~A" bucket))
         (unless (or (= status 200) (search "BucketAlreadyOwnedByYou" body))
           (error "S3 refused to make the bucket ~A (~D): ~A" bucket status (xml-text body "Message"))))
-      (setf (gethash bucket *s3-buckets-made*) t)
+      (setf (gethash (list (current-cluster-name) bucket) *s3-buckets-made*) t)
       (log-info "project ~A: bucket ~A" project bucket))
     bucket))
 

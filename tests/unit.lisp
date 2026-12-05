@@ -2249,3 +2249,90 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
     (with-config (:egress :gr8s)
       (is (not (member "MULTIGR8_BUILDS" (env (multigr8::build-pod "s-x" (multigr8::obj "agent" "claude"))) :test #'equal))
           "not without a registry"))))
+
+;;; Clusters (multigr8-j31)
+
+(defmacro with-two-clusters ((&key (cloud-toolkit nil) (egress :gr8s)) &body body)
+  "BODY with a home cluster and a cloud one, each its own kube, and KUBE-REQUEST
+answering from OBJECTS, a table of (server path) to object, recording each call in
+CALLS as (server method path)."
+  `(with-config (:egress ,egress :toolkit ,cloud-toolkit)
+     (let* ((home (multigr8::make-cluster :name "home" :kube (multigr8::make-kube :server "https://home")
+                                          :config multigr8::*config*))
+            (cloud (multigr8::make-cluster :name "cloud" :kube (multigr8::make-kube :server "https://cloud")
+                                           :config (multigr8::copy-config multigr8::*config*)
+                                           :projects '("placed")))
+            (multigr8::*clusters* (list home cloud))
+            (multigr8::*kube* (multigr8::cluster-kube home))
+            (multigr8::*sessions* (make-hash-table :test 'equal))
+            (multigr8::*logins-seen* (make-hash-table :test 'equal))
+            (objects (make-hash-table :test 'equal))
+            (calls '()))
+       (declare (ignorable home cloud))
+       (with-functions ((multigr8::kube-request
+                         (lambda (method path &key body query content-type kube not-found)
+                           (declare (ignore query content-type kube not-found))
+                           (let ((key (list (multigr8::kube-server multigr8::*kube*) path)))
+                             (push (list (multigr8::kube-server multigr8::*kube*) method path) calls)
+                             (cond ((string= method "GET") (gethash key objects))
+                                   ((string= method "POST")
+                                    (setf (gethash (list (first key) (format nil "~A/~A" path (multigr8::object-name body)))
+                                                   objects)
+                                          body))
+                                   ((string= method "DELETE") (remhash key objects) nil))))))
+         ,@body))))
+
+(test projects-are-placed-on-their-cluster
+  (with-two-clusters ()
+    (is (eq cloud (multigr8::project-cluster "placed")))
+    (is (eq home (multigr8::project-cluster "other")))
+    (is (eq home (multigr8::project-cluster "")))
+    (is (eq home (multigr8::project-cluster nil)))))
+
+(test sessions-belong-to-the-cluster-that-reported-them
+  (with-two-clusters ()
+    (multigr8::with-cluster (cloud)
+      (multigr8::claim-event "ADDED" (multigr8::obj "metadata" (multigr8::obj "name" "s-up" "annotations" (multigr8::obj)))))
+    (is (equal "cloud" (multigr8::session-cluster (gethash "s-up" multigr8::*sessions*))))
+    (is (eq cloud (multigr8::cluster-of "s-up")))
+    (is (eq home (multigr8::cluster-of "s-unknown")) "one it doesn't know: the GUI's own")
+    (multigr8::with-cluster (cloud)
+      (is (eq cloud (multigr8::cluster-of "s-up-build-abcde")) "but the bound one's, while bound"))
+    ;; The cloud can't take a home session over; home takes its own back from the cloud.
+    (multigr8::claim-event "ADDED" (multigr8::obj "metadata" (multigr8::obj "name" "s-home" "annotations" (multigr8::obj))))
+    (multigr8::with-cluster (cloud)
+      (multigr8::claim-event "ADDED" (multigr8::obj "metadata" (multigr8::obj "name" "s-home" "annotations" (multigr8::obj "multigr8.gr8s.io/title" "x"))))
+      (multigr8::claim-event "DELETED" (multigr8::obj "metadata" (multigr8::obj "name" "s-home" "annotations" (multigr8::obj)))))
+    (is (equal "home" (multigr8::session-cluster (gethash "s-home" multigr8::*sessions*))))
+    ;; A relist on the cloud forgets only the cloud's.
+    (multigr8::with-cluster (cloud) (multigr8::reset-kind :claim '()))
+    (is (null (gethash "s-up" multigr8::*sessions*)))
+    (is (gethash "s-home" multigr8::*sessions*))
+    ;; While the cloud can't be reached, its sessions are unknown.
+    (multigr8::with-cluster (cloud)
+      (multigr8::claim-event "ADDED" (multigr8::obj "metadata" (multigr8::obj "name" "s-up" "annotations" (multigr8::obj)))))
+    (setf (multigr8::cluster-failure cloud) "refused")
+    (is (equal "unknown" (multigr8::workspace-state (gethash "s-up" multigr8::*sessions*))))
+    (is (not (equal "unknown" (multigr8::workspace-state (gethash "s-home" multigr8::*sessions*)))))))
+
+(test clusters-files-are-read-strictly
+  (with-config ()
+    (let ((clusters (multigr8::parse-clusters
+                     "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"egress\":\"none\",\"image\":\"i\",\"projects\":[\"p\"]}]"
+                     multigr8::*config* :kube-of (lambda (file) (multigr8::make-kube :server file)))))
+      (is (= 1 (length clusters)))
+      (let ((config (multigr8::cluster-config (first clusters))))
+        (is (equal "ns" (multigr8::config-namespace config)))
+        (is (eq :none (multigr8::config-egress config)))
+        (is (equal "i" (multigr8::config-image config)))
+        (is (null (multigr8::config-hook-url config)) "nothing there connects back"))
+      (is (equal '("p") (multigr8::cluster-projects (first clusters)))))
+    (dolist (bad '("{}" "[{\"name\":\"Cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\"}]"
+                   "[{\"name\":\"cloud\",\"namespace\":\"ns\"}]"
+                   "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\"}]"
+                   "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"hookUrl\":\"x\"}]"
+                   "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\",\"egress\":\"open\"}]"
+                   "[{\"name\":\"a\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\"},{\"name\":\"a\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\"}]"))
+      (signals error (multigr8::parse-clusters bad multigr8::*config*
+                                               :kube-of (lambda (file) (multigr8::make-kube :server file)))
+        "~A" bad))))

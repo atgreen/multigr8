@@ -956,7 +956,9 @@ descriptor was reused, reading another connection's bytes."
   "Start the queued sessions there is room for, on the nodes as they are now."
   (handler-case
       (progn
-        (when (queued-sessions-p) (current-capacity :max-age 0))
+        (when (queued-sessions-p)
+          (dolist (cluster (or *clusters* (list nil)))
+            (with-cluster (cluster) (current-capacity :max-age 0))))
         (dolist (name (start-queued (with-state (loop for r being the hash-values of *sessions*
                                                     when (session-claim r) collect (session-claim r)))))
           (log-info "session ~A: started from the queue" name)

@@ -77,8 +77,9 @@ MEMORY, the one with least CPU to spare; NIL when none has room."
 
 ;;; What the GUI last read
 
-(defvar *capacity* nil "NODE-CAPACITY when last read, or :UNKNOWN when nodes can't be read.")
-(defvar *capacity-time* 0)
+(defvar *capacities* (make-hash-table :test 'equal)
+  "Each cluster's NODE-CAPACITY when last read, or :UNKNOWN when its nodes can't be
+read, and when: (capacity . time), by cluster name (multigr8-j31.2).")
 (defvar *capacity-lock* (bt:make-lock "capacity"))
 
 (defun read-capacity ()
@@ -89,20 +90,24 @@ to list every Pod, only the sessions' own count against the nodes."
             (pods (handler-case (jlist (kube-request "GET" "/api/v1/pods") "items")
                     (kube-error ()
                       (with-state (loop for record being the hash-values of *sessions*
-                                        when (session-pod record) collect (session-pod record)))))))
+                                        when (and (session-pod record) (session-here-p record))
+                                          collect (session-pod record)))))))
         (node-capacity nodes pods))
     (kube-error (e)
-      (unless (eq *capacity* :unknown)
-        (log-info "capacity unknown, so not limiting the queue: ~A" (kube-error-message e)))
+      (unless (eq (car (gethash (current-cluster-name) *capacities*)) :unknown)
+        (log-info "capacity~@[ on ~A~] unknown, so not limiting the queue: ~A"
+                  (current-cluster-name) (kube-error-message e)))
       :unknown)))
 
 (defun current-capacity (&key (max-age 5))
-  "The capacity, read again when older than MAX-AGE seconds."
+  "The capacity of the cluster bound now, read again when older than MAX-AGE seconds."
   (bt:with-lock-held (*capacity-lock*)
-    ;; Seconds are coarse: a MAX-AGE of 0 always reads again.
-    (when (or (null *capacity*) (zerop max-age) (> (- (get-universal-time) *capacity-time*) max-age))
-      (setf *capacity* (read-capacity) *capacity-time* (get-universal-time)))
-    *capacity*))
+    (let ((cached (gethash (current-cluster-name) *capacities*)))
+      ;; Seconds are coarse: a MAX-AGE of 0 always reads again.
+      (if (or (null cached) (zerop max-age) (> (- (get-universal-time) (cdr cached)) max-age))
+          (car (setf (gethash (current-cluster-name) *capacities*)
+                     (cons (read-capacity) (get-universal-time))))
+          (car cached)))))
 
 (defun spec-requests (spec)
   "What a session of SPEC requests: (values cpu memory node-selector)."
@@ -120,7 +125,7 @@ it until capacity is read again; true too when capacity is unknown."
           (let ((node (fit-node capacity (or cpu 0) (or memory 0) selector)))
             (when node
               (bt:with-lock-held (*capacity-lock*)
-                (let ((entry (find node (if (listp *capacity*) *capacity* '())
+                (let ((entry (find node (if (listp capacity) capacity '())
                                    :key (lambda (n) (jget n "name")) :test #'equal)))
                   (when entry
                     (decf (gethash "freeCpu" entry) (or cpu 0))

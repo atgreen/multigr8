@@ -15,6 +15,13 @@
 
 (in-package #:multigr8)
 
+(defun project-cluster (project)
+  "The cluster PROJECT's sessions start on: the one listing it, else the GUI's own."
+  (or (and (plusp (length (or project "")))
+           (find-if (lambda (cluster) (member project (cluster-projects cluster) :test #'equal))
+                    (rest *clusters*)))
+      (home-cluster)))
+
 (defun watch-key (path)
   "PATH as the health page lists it: with its cluster's name, unless it is the GUI's own."
   (if (and *cluster* (not (eq *cluster* (home-cluster))))
