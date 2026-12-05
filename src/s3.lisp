@@ -5,9 +5,11 @@
 ;;;; admin key, kept in the credentials Secret as s3-access-key and s3-secret-key and
 ;;;; never shown. A session's key is the service's STS AssumeRole with a policy for its
 ;;;; project's bucket alone: it reaches that bucket and nothing else, lists no other,
-;;;; makes no bucket, and lasts at most 12 hours. The session asks for one through
-;;;; its hook token as AWS's credential_process (multigr8-s3-credentials), so aws, the
-;;;; SDKs and rclone renew it themselves and no key is kept in the session. The
+;;;; makes no bucket, and lasts at most 12 hours. The GUI writes it into the
+;;;; running session through the cluster's API, to a file outside its home, and
+;;;; again before it ends (multigr8-7p3); AWS's credential_process
+;;;; (multigr8-s3-credentials) reads that file, so aws, the SDKs and rclone take the
+;;;; new one themselves, and the session never connects to the GUI for it. The
 ;;;; operator chose a real, narrow key over gr8s re-signing requests (2026-12-04).
 
 (in-package #:multigr8)
@@ -17,8 +19,9 @@
 (defparameter +s3-key-seconds+ 43200
   "How long a session's key is asked to last: RustFS gives at most 12 hours.")
 
-(defparameter +s3-key-renew-seconds+ 3600
-  "A cached key with less than this left is replaced rather than handed out.")
+(defparameter +s3-key-renew-seconds+ 7200
+  "How long before a session's key ends a new one is written: credential_process
+is asked again minutes before the end.")
 
 (defun s3-enabled-p () (and (config-s3-endpoint *config*) t))
 
@@ -114,20 +117,61 @@ x-amz-content-sha256 (PAYLOAD-HASH) and x-amz-date (DATE) headers with KEYS."
            "SessionToken" (xml-text body "SessionToken")
            "Expiration" (xml-text body "Expiration")))))
 
-(defvar *s3-keys* (make-hash-table :test 'equal :synchronized t)
-  "Each bucket's key, as last minted, by bucket: a project's sessions share it.")
+(defparameter +s3-key-file+ "/tmp/multigr8-s3-key.json"
+  "Where a session's key is written: in the container, not on its volume.")
 
 (defun session-s3-key (session)
-  "A key for session SESSION's project bucket, minted or cached."
-  (let* ((claim (or (get-claim session) (bad-request "no session ~A" session)))
+  "A new key for session SESSION's project bucket."
+  (let* ((claim (or (get-claim session) (error "no session ~A" session)))
          (project (session-project-name claim)))
-    (unless (and project (plusp (length project))) (bad-request "session ~A has no project, so no bucket" session))
-    (let* ((bucket (ensure-project-bucket project))
-           (cached (gethash bucket *s3-keys*))
-           (expires (and cached (parse-iso-time (jget cached "Expiration")))))
-      (if (and expires (> (- expires (get-universal-time)) +s3-key-renew-seconds+))
-          cached
-          (setf (gethash bucket *s3-keys*) (mint-bucket-key bucket session))))))
+    (unless (and project (plusp (length project))) (error "session ~A has no project, so no bucket" session))
+    (mint-bucket-key (ensure-project-bucket project) session)))
+
+(defvar *s3-delivered* (make-hash-table :test 'equal :synchronized t)
+  "Each session's key as written, by name: (pod-uid . due), DUE the universal time
+to write a new one.")
+
+(defun pod-env-value (pod name)
+  (let ((variable (find name (jget pod "spec" "containers" 0 "env")
+                        :key (lambda (v) (jget v "name")) :test #'equal)))
+    (and variable (jget variable "value"))))
+
+(defun deliver-s3-key (name)
+  "Mint session NAME's key and write it into its Pod; when to write the next."
+  (let* ((key (session-s3-key name))
+         (expires (parse-iso-time (jget key "Expiration"))))
+    (multiple-value-bind (output failure)
+        (exec-run (sessions-namespace) name "agent"
+                  (list "sh" "-c" "umask 077 && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\"" "s3" +s3-key-file+)
+                  :input (utf8 (to-json key)) :max 4096)
+      (when failure (error "writing its key: ~A ~A" failure output)))
+    (- (or expires (+ (get-universal-time) +s3-key-seconds+)) +s3-key-renew-seconds+)))
+
+(defun deliver-s3-keys ()
+  "Write a key into each running session with a bucket that has none, a new Pod, or
+one ending within +S3-KEY-RENEW-SECONDS+ (from housekeeping). Nothing is asked of a session
+otherwise, so this is one exec per session every ten hours or so."
+  (let ((running '())
+        (now (get-universal-time)))
+    (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
+      (let* ((pod (session-pod record))
+             (name (session-name record))
+             (uid (jget pod "metadata" "uid")))
+        (when (and (session-claim record) uid
+                   (equal "Running" (jget pod "status" "phase"))
+                   (pod-env-value pod "MULTIGR8_BUCKET"))
+          (push name running)
+          (let ((delivered (gethash name *s3-delivered*)))
+            (when (or (not (equal uid (car delivered))) (>= now (cdr delivered)))
+              (setf (gethash name *s3-delivered*)
+                    (cons uid (handler-case (deliver-s3-key name)
+                                (error (e)
+                                  (log-warn "session ~A: its S3 key: ~A" name e)
+                                  (+ now 60))))))))))
+    ;; A session gone has no key to renew; the one it had ends by itself.
+    (loop for name in (alexandria:hash-table-keys *s3-delivered*)
+          unless (member name running :test #'equal)
+            do (remhash name *s3-delivered*))))
 
 (defun s3-session-host ()
   "The host sessions reach the S3 service at, when it is on."

@@ -1707,18 +1707,77 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
   (is (null (multigr8::xml-text "<R/>" "AccessKeyId"))))
 
 (test sessions-in-a-project-get-its-bucket
-  (with-config (:egress :gr8s :hook-url "http://gui:8081" :s3-endpoint "http://rustfs:9000")
+  (with-config (:egress :gr8s :s3-endpoint "http://rustfs:9000")
     (let* ((spec (multigr8::obj "agent" "claude" "project" "atgreen-x"))
            (env (multigr8::jget (multigr8::build-pod "s-x" spec) "spec" "containers" 0 "env")))
       (is (equal "mg8-atgreen-x" (multigr8::jget (find-named "MULTIGR8_BUCKET" env) "value")))
       (is (equal "http://s3.gr8s.internal:9000" (multigr8::jget (find-named "AWS_ENDPOINT_URL" env) "value")))
       (is (equal "/home/agent/.multigr8/aws-config" (multigr8::jget (find-named "AWS_CONFIG_FILE" env) "value")))
-      (is (null (find-named "AWS_SECRET_ACCESS_KEY" env)) "no key in the Pod: credential_process asks for one")
+      (is (null (find-named "AWS_SECRET_ACCESS_KEY" env)) "no key in the Pod spec: the GUI writes one in")
       (is (member "s3.gr8s.internal" (multigr8::session-hosts spec) :test #'string=)))
     ;; Without a project there is no bucket, and no host for it.
     (let ((spec (multigr8::obj "agent" "claude")))
       (is (null (find-named "MULTIGR8_BUCKET" (multigr8::jget (multigr8::build-pod "s-x" spec) "spec" "containers" 0 "env"))))
       (is (not (member "s3.gr8s.internal" (multigr8::session-hosts spec) :test #'string=))))))
+
+(defmacro with-functions ((&rest bindings) &body body)
+  "BODY with each (NAME FUNCTION) of BINDINGS standing in for the global function NAME."
+  (let ((saved (loop repeat (length bindings) collect (gensym))))
+    `(let ,(loop for (name) in bindings for g in saved collect `(,g (fdefinition ',name)))
+       (unwind-protect
+            (progn ,@(loop for (name function) in bindings collect `(setf (fdefinition ',name) ,function))
+                   ,@body)
+         ,@(loop for (name) in bindings for g in saved collect `(setf (fdefinition ',name) ,g))))))
+
+(test s3-keys-are-written-into-sessions
+  ;; The GUI writes each session's key into its Pod through the API, and again only
+  ;; for a new Pod or before the key ends; a session that can't be written is tried
+  ;; again within a minute (multigr8-7p3).
+  (let ((multigr8::*sessions* (make-hash-table :test 'equal))
+        (multigr8::*s3-delivered* (make-hash-table :test 'equal))
+        (writes '())
+        (fail nil)
+        (expiration (multigr8::iso-time (+ (get-universal-time) 43200))))
+    (flet ((session (name uid &optional (bucket "mg8-p"))
+             (setf (gethash name multigr8::*sessions*)
+                   (multigr8::make-session
+                    :name name :claim (multigr8::obj "metadata" (multigr8::obj "name" name))
+                    :pod (multigr8::obj "metadata" (multigr8::obj "uid" uid)
+                                        "status" (multigr8::obj "phase" "Running")
+                                        "spec" (multigr8::obj "containers"
+                                                              (vector (multigr8::obj "name" "agent" "env"
+                                                                                     (if bucket
+                                                                                         (vector (multigr8::obj "name" "MULTIGR8_BUCKET" "value" bucket))
+                                                                                         #())))))))))
+      (with-functions ((multigr8::session-s3-key
+                        (lambda (name) (multigr8::obj "AccessKeyId" (format nil "K-~A" name) "Expiration" expiration)))
+                       (multigr8::exec-run
+                        (lambda (namespace pod container command &key input max)
+                          (declare (ignore namespace container max))
+                          (push (list pod (multigr8::from-utf8 input) command) writes)
+                          (if fail (values "denied" "Failure") (values "" nil)))))
+        (session "s-a" "u1")
+        (session "s-b" "u2" nil)
+        (multigr8::deliver-s3-keys)
+        (is (equal '("s-a") (mapcar #'first writes)) "only a session with a bucket")
+        (is (search "K-s-a" (second (first writes))) "its own key")
+        (is (search "/tmp/multigr8-s3-key.json" (format nil "~{~A ~}" (third (first writes)))) "outside its home")
+        (multigr8::deliver-s3-keys)
+        (is (= 1 (length writes)) "not again while it lasts")
+        (session "s-a" "u3")
+        (multigr8::deliver-s3-keys)
+        (is (= 2 (length writes)) "again for a new Pod")
+        (setf (cdr (gethash "s-a" multigr8::*s3-delivered*)) (get-universal-time))
+        (multigr8::deliver-s3-keys)
+        (is (= 3 (length writes)) "again before it ends")
+        (setf fail t)
+        (session "s-c" "u4")
+        (multigr8::deliver-s3-keys)
+        (is (<= (- (cdr (gethash "s-c" multigr8::*s3-delivered*)) (get-universal-time)) 60)
+            "a failed write is tried again within a minute")
+        (remhash "s-a" multigr8::*sessions*)
+        (multigr8::deliver-s3-keys)
+        (is (null (gethash "s-a" multigr8::*s3-delivered*)) "a session gone is forgotten")))))
 
 (test hosts-for-every-session
   (is (equal '("pypi.org" "proxy.golang.org")

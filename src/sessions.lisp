@@ -378,9 +378,9 @@ file with placeholders for the session to start with (logins.lisp)."
                             ;; agent is told of it (multigr8-9ko).
                             (and fenced (config-build-registry *config*) (config-hook-url *config*)
                                  (list (env-var "MULTIGR8_BUILDS" "1")))
-                            ;; Its project's bucket, with keys from the GUI as it needs
-                            ;; them (multigr8-kdw.12).
-                            (and fenced (config-s3-endpoint *config*) (config-hook-url *config*)
+                            ;; Its project's bucket, with keys the GUI writes in
+                            ;; (multigr8-kdw.12, multigr8-7p3).
+                            (and fenced (config-s3-endpoint *config*)
                                  (plusp (length (or (jget spec "project") "")))
                                  (list (env-var "MULTIGR8_S3_ENDPOINT" (config-s3-session-endpoint *config*))
                                        (env-var "MULTIGR8_BUCKET" (project-namespace (jget spec "project")))

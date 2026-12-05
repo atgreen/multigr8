@@ -88,9 +88,11 @@ workloads to zero; *Delete* lists what is in the namespace, then removes it.
 **Buckets.** With `MULTIGR8_S3_ENDPOINT` set to the cluster's S3 service (RustFS,
 MinIO or another with STS), each project also gets a bucket named as its
 namespace. Its sessions get keys for that bucket alone, minted by the service's
-STS `AssumeRole` with a policy for the bucket, for at most 12 hours: `aws`, the
-AWS SDKs and `rclone` (remote `s3:`) find the endpoint and ask the GUI for keys
-themselves (`credential_process`), so no key stays in a session. The admin key
+STS `AssumeRole` with a policy for the bucket, for at most 12 hours. The GUI
+writes each session's key into its container through the cluster's API, outside
+its home, and a new one two hours before it ends; `aws`, the AWS SDKs and
+`rclone` (remote `s3:`) find the endpoint and read the key themselves
+(`credential_process`). A session never connects to the GUI for it. The admin key
 is `s3-access-key` and `s3-secret-key` in the credentials Secret. Sessions reach
 the service as `s3.gr8s.internal:9000`, the Service labelled `gr8s.io/s3: "true"`
 (gr8s v1.37.2-gr8s.27 and later).
@@ -162,7 +164,7 @@ The GUI reads its environment.
 | `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
 | `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
 | `MULTIGR8_ORIGIN` | the request's Host | The GUI's own origin, for the cross-origin checks |
-| `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state. Without a URL, sessions append their events to a file in their home and the GUI follows it through the cluster's API: nothing in the cluster connects to the GUI, at the cost of one exec stream per running session. Builds and S3 keys still need the URL |
+| `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state. Without a URL, sessions append their events to a file in their home and the GUI follows it through the cluster's API: nothing in the cluster connects to the GUI, at the cost of one exec stream per running session. `multigr8-build` still needs the URL |
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
 | `MULTIGR8_USAGE_CEILING` | `90` | While the subscription's 5-hour usage is at or above this percent, queued sessions wait; a mission may set a lower `usageCeiling` |

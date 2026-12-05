@@ -954,6 +954,8 @@ descriptor was reused, reading another connection's bytes."
   ;; followed through the API instead (multigr8-ten).
   (unless (config-hook-url *config*)
     (follow-hook-streams))
+  (when (s3-enabled-p)
+    (deliver-s3-keys))
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
