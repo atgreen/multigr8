@@ -238,6 +238,9 @@ Whatever a cluster says is treated as untrusted. A session belongs to the
 cluster that first reported it, and no other cluster can take over one of the
 GUI's own cluster's sessions by naming it. Give the GUI the rights there that
 `deploy/rbac.yaml` gives it at home, not cluster-admin.
+[docs/remote-clusters.md](docs/remote-clusters.md) shows how to reach a cloud
+cluster over an outbound `ssh -L` tunnel, and what a compromised one could and
+couldn't do.
 
 An AgentSession:
 
