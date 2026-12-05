@@ -932,26 +932,6 @@ descriptor was reused, reading another connection's bytes."
 
 ;;; The housekeeping loop
 
-(defun parse-tmux-report (text)
-  "From tmux's \"#{window_activity} #{@multigr8-exit} #{@multigr8-oom}\": when the
-window last had output (universal time); finished or failed once the agent has
-exited, by the exit status multigr8-exited set; and what that exit says. NIL for
-what isn't there."
-  (let* ((fields (uiop:split-string (string-trim '(#\Space #\Newline) (or text "")) :separator " "))
-         (seconds (ignore-errors (parse-integer (first fields))))
-         (status (ignore-errors (parse-integer (second fields))))
-         (oom (equal (third fields) "1")))
-    (values (and seconds (+ seconds (encode-universal-time 0 0 0 1 1 1970 0)))
-            (and status (if (zerop status) "finished" "failed"))
-            (and status (exit-detail status oom)))))
-
-(defun tmux-report (name)
-  "Ask session NAME's tmux what PARSE-TMUX-REPORT reads."
-  (parse-tmux-report
-   (ignore-errors
-    (exec-run (sessions-namespace) name "agent"
-              (append (session-tmux) '("display-message" "-p" "#{window_activity} #{@multigr8-exit} #{@multigr8-oom}"))))))
-
 (defun run-queue ()
   "Start the queued sessions there is room for, on the nodes as they are now."
   (handler-case
@@ -970,6 +950,10 @@ what isn't there."
 (defun housekeeping ()
   (run-queue)
   (ignore-errors (adopt-sessions-into-projects))
+  ;; Sessions that can't reach the GUI, with no hook URL, have their events
+  ;; followed through the API instead (multigr8-ten).
+  (unless (config-hook-url *config*)
+    (follow-hook-streams))
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
@@ -979,26 +963,6 @@ what isn't there."
             (when-let (action (reconcile-session claim pod))
               (log-info "session ~A: pod ~(~A~)" name action))
           (error (e) (log-warn "session ~A: ~A" name e)))
-        ;; Sessions that can reach the GUI report their activity and their agent's
-        ;; exit themselves. Ones that can't, with no hook URL (a development GUI on
-        ;; a laptop), are asked.
-        (when (and (null (config-hook-url *config*))
-                   pod (equal (jget pod "status" "phase") "Running"))
-          ;; Its screen too, as its own process would push it.
-          (let ((screen (ignore-errors
-                         (exec-run (sessions-namespace) name "agent"
-                                   (append (session-tmux) '("capture-pane" "-p" "-t" "main"))))))
-            (when screen (record-screen name screen)))
-          (multiple-value-bind (activity exit detail) (tmux-report name)
-            (when (and exit (not (equal exit (session-hook-state record))))
-              (timeline-add record "hook" (format nil "~A: ~A" exit detail)))
-            (when (or (and activity (not (agent-has-hooks-p (annotation claim (note "agent")))))
-                      (and exit (not (equal exit (session-hook-state record)))))
-              (updating (r name)
-                (when activity (setf (session-activity r) activity))
-                (when exit
-                  (setf (session-hook-state r) exit
-                        (session-hook-detail r) detail))))))
         (let ((cutoff (- (get-universal-time) +approval-seconds+)))
           (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))
             (updating (r name)

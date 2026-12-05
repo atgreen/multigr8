@@ -463,21 +463,9 @@ configured one, or names the host it was sent to."
 
 (defun handle-hook (request name)
   (if (hook-authorized-p request name)
-      (let ((state (or (query-param request "state") "")))
-        (cond ((string= state "activity") (record-activity name))
-              ((string= state "doing") (record-doing name (from-utf8 (or (request-body request) #()))))
-              ((string= state "screen") (record-screen name (from-utf8 (or (request-body request) #()))))
-              ((string= state "spend")
-               (let ((report (from-utf8 (or (request-body request) #()))))
-                 (record-spend name report)
-                 (note-usage report)))
-              ;; Codex's account usage, from its notify hook (multigr8-dmy.15).
-              ((string= state "usage")
-               (note-usage (from-utf8 (or (request-body request) #()))
-                           (let ((claim (with-state (session-claim (gethash name *sessions*)))))
-                             (or (and claim (annotation claim (note "agent"))) "claude"))))
-              (t
-               (record-hook name state (hook-detail state (from-utf8 (or (request-body request) #()))))))
+      (progn
+        (apply-hook-event name (or (query-param request "state") "")
+                          (from-utf8 (or (request-body request) #())))
         (respond request 204))
       (progn (note-hook-refused)
              (respond request 403 :body "no"))))

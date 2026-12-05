@@ -9,10 +9,14 @@
 # token_count event, sent with its finished turn. An agent's hook may pipe its event
 # (JSON) on stdin; it goes to the GUI as the body, for the notification's text.
 # Codex's notify passes its event as an argument instead, after STATE. The token
-# is this session's own, so a session can report only for itself.
+# is this session's own, so a session can report only for itself. With no
+# MULTIGR8_HOOK_URL the event is appended to MULTIGR8_HOOK_FILE instead, which the
+# GUI follows through the cluster's API (multigr8-ten): one line, "ID STATE BODY",
+# ID the clock in nanoseconds and BODY in Base64.
 # Never fails the agent: a GUI that is down just misses the update.
 state=${1:?usage: multigr8-hook STATE}
-[ -n "${MULTIGR8_HOOK_URL:-}" ] && [ -n "${MULTIGR8_SESSION:-}" ] || exit 0
+[ -n "${MULTIGR8_SESSION:-}" ] || exit 0
+[ -n "${MULTIGR8_HOOK_URL:-}" ] || [ -n "${MULTIGR8_HOOK_FILE:-}" ] || exit 0
 if [ -n "${2:-}" ]; then
   body=$(printf '%s' "$2" | head -c 16384)   # Codex notify (multigr8-jin)
 elif [ -t 0 ]; then
@@ -56,11 +60,28 @@ sys.stdout.write(json.dumps(event))
 ' 2>/dev/null || printf '%s' "$body")
 fi
 post() {
+  if [ -z "${MULTIGR8_HOOK_URL:-}" ]; then
+    append
+    return
+  fi
   printf '%s' "$body" | curl -fsS -m 5 -X POST \
     -H "Authorization: Bearer ${MULTIGR8_HOOK_TOKEN:-}" \
     -H 'Content-Type: application/json' \
     --data-binary @- \
     "$MULTIGR8_HOOK_URL/hook/$MULTIGR8_SESSION?state=$state" >/dev/null 2>&1 || true
+}
+# The id is taken under the lock, so the file's lines are in order; past 4 MiB the
+# file starts again, and the GUI's tail follows it by name.
+append() {
+  mkdir -p "$(dirname "$MULTIGR8_HOOK_FILE")" 2>/dev/null
+  encoded=$(printf '%s' "$body" | base64 -w0)
+  {
+    flock 9
+    printf '%s %s %s\n' "$(date +%s%N)" "$state" "$encoded" >>"$MULTIGR8_HOOK_FILE"
+    if [ "$(stat -c %s "$MULTIGR8_HOOK_FILE" 2>/dev/null || echo 0)" -gt 4194304 ]; then
+      mv -f "$MULTIGR8_HOOK_FILE" "$MULTIGR8_HOOK_FILE.1"
+    fi
+  } 9>>"$MULTIGR8_HOOK_FILE.lock" 2>/dev/null || true
 }
 # doing runs before every tool call and activity every few seconds: neither may
 # hold up the agent, so they go in the background.

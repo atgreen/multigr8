@@ -2319,6 +2319,8 @@ async function showHealth() {
     row("Heap", `${mib(h.heapUsed)} of ${mib(h.heapSize)}`, h.heapUsed > 0.9 * h.heapSize),
     row("Threads", String(h.threads)),
     row("Hooks refused, last minute", String(h.hookRefusedPerMinute), h.hookRefusedPerMinute >= 30),
+    row("Event files followed", String(h.hookStreams)),
+    row("Event lines dropped", String(h.hookLinesDropped), h.hookLinesDropped > 0),
     ...h.watches.map((w) => row(`Watch ${w.path.split("/").slice(-1)[0]}`, `heard from ${ago(w.lag)} ago`, w.lag > 600)))));
 }
 

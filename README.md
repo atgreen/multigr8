@@ -162,7 +162,7 @@ The GUI reads its environment.
 | `MULTIGR8_SECRET` | | Key for hook tokens and cookies; must outlive the Pod |
 | `MULTIGR8_PASSWORD_HASH` | | From `multigr8 hash-password` |
 | `MULTIGR8_ORIGIN` | the request's Host | The GUI's own origin, for the cross-origin checks |
-| `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state |
+| `MULTIGR8_HOOK_PORT`, `MULTIGR8_HOOK_URL` | | Where sessions post their state. Without a URL, sessions append their events to a file in their home and the GUI follows it through the cluster's API: nothing in the cluster connects to the GUI, at the cost of one exec stream per running session. Builds and S3 keys still need the URL |
 | `MULTIGR8_NOTIFY_URL`, `MULTIGR8_PUBLIC_URL` | | Webhook for notifications, and where they link |
 | `MULTIGR8_MAX_RUNNING` | no limit | Sessions beyond this wait in a queue |
 | `MULTIGR8_USAGE_CEILING` | `90` | While the subscription's 5-hour usage is at or above this percent, queued sessions wait; a mission may set a lower `usageCeiling` |

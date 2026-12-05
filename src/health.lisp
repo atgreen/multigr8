@@ -37,7 +37,9 @@
          "heapSize" (sb-ext:dynamic-space-size)
          "threads" (length (bt:all-threads))
          "sessions" (with-state (hash-table-count *sessions*))
-         "hookRefusedPerMinute" (bt:with-lock-held (*health-lock*) (count-since *hook-refusals* (- now 60))))))
+         "hookRefusedPerMinute" (bt:with-lock-held (*health-lock*) (count-since *hook-refusals* (- now 60)))
+         "hookStreams" (hash-table-count *hook-streams*)
+         "hookLinesDropped" (bt:with-lock-held (*health-lock*) *hook-lines-dropped*))))
 
 (defun health-alerts (figures refusals-limit lag-limit)
   "What is wrong in FIGURES, as (kind . text): too many refused hooks, a heap

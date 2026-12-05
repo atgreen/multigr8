@@ -36,6 +36,7 @@
                (:file "passkeys")
                (:file "webpush")
                (:file "health")
+               (:file "hookstream")
                (:file "server")
                (:file "main"))
   :in-order-to ((test-op (test-op "multigr8/tests"))))

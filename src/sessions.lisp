@@ -287,6 +287,8 @@ GitHub, group/repo elsewhere), or NIL for none (multigr8-bl1.1)."
   (obj "name" name "value" value))
 
 (defparameter +home+ "/home/agent")
+(defparameter +hook-events-file+ (concatenate 'string +home+ "/.multigr8/events")
+  "Where a session's multigr8-hook appends its events when no hook URL is set (multigr8-ten).")
 (defparameter +tmux-socket+ "/tmp/multigr8.tmux")
 (defparameter +toolkit-bin+ "/home/agent/.multigr8/toolkit/bin/")
 
@@ -367,6 +369,7 @@ file with placeholders for the session to start with (logins.lisp)."
                                            (prompt-with-lessons (jget spec "prompt") (jget spec "repo")
                                                                 (project-lessons (repo-project (jget spec "repo")))))
                                   (env-var "MULTIGR8_HOOK_URL" (or (config-hook-url *config*) ""))
+                                  (env-var "MULTIGR8_HOOK_FILE" +hook-events-file+)
                                   ;; Its volume's size, as claimed: df in the Pod may show
                                   ;; the node's disk under it (multigr8-dmy.23).
                                   (env-var "MULTIGR8_HOME_SIZE" (config-storage *config*))

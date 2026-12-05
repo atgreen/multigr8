@@ -1,19 +1,15 @@
 #!/bin/sh
 # multigr8-exited AGENT STATUS OOM_KILLS_BEFORE: AGENT exited with STATUS
-# (multigr8-session). Tell the GUI, and keep it as tmux options for a GUI the
-# session can't reach: @multigr8-exit, the status, and @multigr8-oom, 1 when the
-# container's cgroup counted an out-of-memory kill while the agent ran. The kill
-# count is the evidence; a status of 137 alone is any SIGKILL (multigr8-jlb).
+# (multigr8-session). Tell the GUI, with oomKill true when the container's cgroup
+# counted an out-of-memory kill while the agent ran. The kill count is the
+# evidence; a status of 137 alone is any SIGKILL (multigr8-jlb).
 agent=${1:?usage: multigr8-exited AGENT STATUS OOM_KILLS_BEFORE}
 status=${2:?usage: multigr8-exited AGENT STATUS OOM_KILLS_BEFORE}
 before=${3:-}
-socket=${MULTIGR8_TMUX_SOCKET:-/tmp/multigr8.tmux}
 events=${MULTIGR8_MEMORY_EVENTS:-/sys/fs/cgroup/memory.events}
 after=$(sed -n 's/^oom_kill //p' "$events" 2>/dev/null)
 oom=0
 if [ -n "$before" ] && [ -n "$after" ] && [ "$after" -gt "$before" ]; then oom=1; fi
-tmux -S "$socket" set-option -g @multigr8-oom "$oom" 2>/dev/null
-tmux -S "$socket" set-option -g @multigr8-exit "$status" 2>/dev/null
 if [ "$oom" = 1 ]; then oomkill=true; else oomkill=false; fi
 if [ "$status" = 0 ]; then state=finished; else state=failed; fi
 printf '{"exit":%s,"oomKill":%s}' "$status" "$oomkill" | multigr8-hook "$state"

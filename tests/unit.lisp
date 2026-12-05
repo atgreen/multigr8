@@ -1449,20 +1449,38 @@
   (let ((multigr8::*sessions* (make-hash-table :test 'equal)))
     (setf (gethash "s-x" multigr8::*sessions*) (record :hook "failed"))
     (is (= 1 (multigr8::running-count))))
-  ;; What a GUI the session can't reach reads from tmux: activity, and the exit status.
-  (multiple-value-bind (activity exit) (multigr8::parse-tmux-report "1764550000 3")
-    (is (= activity (+ 1764550000 (encode-universal-time 0 0 0 1 1 1970 0))))
-    (is (string= "failed" exit)))
-  (is (string= "finished" (nth-value 1 (multigr8::parse-tmux-report "1764550000 0"))))
-  (is (null (nth-value 1 (multigr8::parse-tmux-report "1764550000 "))))
-  (is (null (multigr8::parse-tmux-report "")))
   ;; What the exit says, and out of memory only on the cgroup's evidence (multigr8-jlb).
-  (is (string= "Agent exited · 137" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 0"))))
-  (is (search "out of memory" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 1"))))
-  (is (string= "Agent exited · 137" (nth-value 2 (multigr8::parse-tmux-report "1764550000 137 "))))
+  (is (string= "Agent exited · 137" (multigr8::exit-detail 137 nil)))
+  (is (search "out of memory" (multigr8::exit-detail 137 t)))
   (is (string= "Agent exited · 137" (multigr8::hook-detail "failed" "{\"exit\":137,\"oomKill\":false}")))
   (is (search "out of memory" (multigr8::hook-detail "failed" "{\"exit\":137,\"oomKill\":true}")))
   (is (string= "finished its turn" (multigr8::hook-detail "finished" ""))))
+
+(test hook-event-lines
+  ;; A line of a session's event file (multigr8-ten): its id, state and body, and
+  ;; nothing from a line that isn't exactly one.
+  (multiple-value-bind (id state body)
+      (multigr8::parse-hook-line (format nil "1764550000123456789 finished ~A"
+                                         (multigr8::base64-encode (multigr8::utf8 "{\"exit\":0}"))))
+    (is (= 1764550000123456789 id))
+    (is (string= "finished" state))
+    (is (string= "{\"exit\":0}" body)))
+  (is (string= "" (nth-value 2 (multigr8::parse-hook-line "12 working "))))
+  (dolist (bad '("" "12" "12 working" "x12 working " "12 rm-rf " "12 working !!!!"
+                 "12 working abc" "12  working " "123456789012345678901 working "))
+    (is (null (multigr8::parse-hook-line bad)) "~S" bad))
+  ;; Lines are cut at newlines across reads; one too long is dropped, and the next
+  ;; line still read.
+  (let ((lines '())
+        (multigr8::*hook-lines-dropped* 0))
+    (let ((reader (multigr8::hook-line-reader (lambda (line) (push line lines)))))
+      (funcall reader (multigr8::utf8 (format nil "1 activity ~%2 act")))
+      (funcall reader (multigr8::utf8 (format nil "ivity ~%")))
+      (funcall reader (make-array (+ multigr8::+hook-line-max+ 10) :element-type '(unsigned-byte 8)
+                                                                    :initial-element 65))
+      (funcall reader (multigr8::utf8 (format nil "~%3 doing ~%"))))
+    (is (equal '("1 activity " "2 activity " "3 doing ") (reverse lines)))
+    (is (= 1 multigr8::*hook-lines-dropped*))))
 
 (test activity-reports
   ;; A session's own report of output, for agents without hooks (multigr8-20k.3):
