@@ -280,7 +280,10 @@ configured one, or names the host it was sent to."
          (respond-json request (remove-credential (third parts))))
         ((route "GET" "api" "logins") (respond-json request (logins-json)))
         ((route "POST" "api" "logins" '* "start")
-         (respond-json request (obj "session" (start-login (third parts))) :status 201))
+         ;; On the cluster the body names, if any (multigr8-j31.3).
+         (let ((cluster (let ((body (ignore-errors (parse-json (or (request-body request) #())))))
+                          (and (hash-table-p body) (stringp (jget body "cluster")) (jget body "cluster")))))
+           (respond-json request (obj "session" (start-login (third parts) cluster)) :status 201)))
         ((route "POST" "api" "logins" '* "save")
          (respond-json request (save-login (third parts) (jget (body-json request) "session"))))
         ((route "DELETE" "api" "logins" '*)

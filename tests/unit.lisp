@@ -2315,6 +2315,42 @@ CALLS as (server method path)."
     (is (equal "unknown" (multigr8::workspace-state (gethash "s-up" multigr8::*sessions*))))
     (is (not (equal "unknown" (multigr8::workspace-state (gethash "s-home" multigr8::*sessions*)))))))
 
+(test logins-are-each-clusters-own
+  (with-two-clusters ()
+    (with-functions ((multigr8::read-login-files
+                      (lambda () (let ((files (make-hash-table :test 'equal)))
+                                   (setf (gethash "claude" files) "{\"placeholder\":true}")
+                                   files))))
+      (let ((spec (multigr8::obj "agent" "claude")))
+        (is (multigr8::session-login spec) "at home, the stored login")
+        (multigr8::with-cluster (cloud)
+          (is (null (multigr8::session-login spec)) "on a cluster without its own, none")
+          (setf (gethash (list "https://cloud" "/api/v1/namespaces/agents/secrets/multigr8-login-claude") objects)
+                (multigr8::obj "metadata" (multigr8::obj "name" "multigr8-login-claude")))
+          (clrhash multigr8::*logins-seen*)
+          (is (multigr8::session-login spec) "on one holding its own, that"))
+        (is (notany (lambda (call) (and (string= (second call) "POST") (search "secrets" (third call)))) calls)
+            "no login is copied anywhere")))))
+
+(test the-toolkit-is-copied-to-other-clusters
+  (with-two-clusters (:cloud-toolkit "multigr8-toolkit")
+    (setf (gethash (list "https://home" "/api/v1/namespaces/agents/configmaps/multigr8-toolkit") objects)
+          (multigr8::obj "metadata" (multigr8::obj "name" "multigr8-toolkit")
+                         "binaryData" (multigr8::obj "toolkit.txz" "AAAA")))
+    (multigr8::ensure-toolkit-here)
+    (is (null (remove "POST" calls :key #'second :test-not #'string=)) "nothing to copy at home")
+    (multigr8::with-cluster (cloud) (multigr8::ensure-toolkit-here))
+    (let ((copy (gethash (list "https://cloud" "/api/v1/namespaces/agents/configmaps/multigr8-toolkit") objects)))
+      (is (equal "AAAA" (multigr8::jget copy "binaryData" "toolkit.txz")))
+      (setf calls '())
+      (multigr8::with-cluster (cloud) (multigr8::ensure-toolkit-here))
+      (is (null (remove "POST" calls :key #'second :test-not #'string=)) "not again while it is the same"))
+    (setf (gethash "toolkit.txz" (multigr8::jget (gethash (list "https://home" "/api/v1/namespaces/agents/configmaps/multigr8-toolkit") objects) "binaryData")) "BBBB")
+    (multigr8::with-cluster (cloud) (multigr8::ensure-toolkit-here))
+    (is (equal "BBBB" (multigr8::jget (gethash (list "https://cloud" "/api/v1/namespaces/agents/configmaps/multigr8-toolkit") objects)
+                                      "binaryData" "toolkit.txz"))
+        "again once it changed")))
+
 (test clusters-files-are-read-strictly
   (with-config ()
     (let ((clusters (multigr8::parse-clusters

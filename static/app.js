@@ -167,9 +167,9 @@ const loadTemplates = () => api("GET", "/api/templates").then((list) => { templa
 let logins = [];
 const loadLogins = () => api("GET", "/api/logins").then((list) => { logins = list; }).catch(() => {});
 
-async function startLogin(agent) {
+async function startLogin(agent, cluster) {
   try {
-    const {session} = await api("POST", `/api/logins/${encodeURIComponent(agent)}/start`);
+    const {session} = await api("POST", `/api/logins/${encodeURIComponent(agent)}/start`, cluster ? {cluster} : undefined);
     toast(`Log ${agent} in, in ${session}: multigr8 keeps the login for every session once it's there`);
     showView("panes"); openInPane(session);
   } catch (error) { toast(error.message, "error"); }
@@ -332,9 +332,13 @@ async function showSettings() {
   await loadLogins();
   const section = (title, text, ...actions) => el("section", {class: "settings-section"},
     el("h3", {}, title), el("p", {class: "muted"}, text), el("div", {class: "settings-actions"}, ...actions));
+  // Each other cluster keeps its own login, logged in there (multigr8-j31.3).
+  const others = (app.config?.clusters || []).filter((c) => !c.home).map((c) => c.name);
   const loginRows = logins.map((l) => el("div", {class: "settings-login", "data-login": l.agent},
-    el("span", {}, `${l.agent}: ${l.stored ? "stored, shared by every session" : "not stored"}`),
+    el("span", {}, `${l.agent}: ${l.stored ? "stored, shared by every session" : "not stored"}` +
+                   (others.length ? ` · on ${others.map((c) => `${c} ${(l.clusters || []).includes(c) ? "too" : "not yet"}`).join(", ")}` : "")),
     l.available ? el("button", {onclick: () => { $("#drawer").close(); startLogin(l.agent); }}, l.stored ? "Log in again" : "Log in once") : "",
+    ...(l.available && l.stored ? others.map((c) => el("button", {onclick: () => { $("#drawer").close(); startLogin(l.agent, c); }}, `Log in on ${c}`)) : []),
     l.stored ? el("button", {class: "danger", onclick: async () => { await forgetLogin(l.agent); showSettings(); }}, "Forget") : ""));
   openDrawer("Settings", [
     section("Credentials", "Tokens sessions use without holding them: GitHub (GH_TOKEN), other git hosts, a Claude subscription token.",

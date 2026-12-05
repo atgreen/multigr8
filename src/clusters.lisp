@@ -15,6 +15,10 @@
 
 (in-package #:multigr8)
 
+(defun home-bound-p ()
+  "True when requests go to the GUI's own cluster now."
+  (or (null *cluster*) (eq *cluster* (home-cluster))))
+
 (defun project-cluster (project)
   "The cluster PROJECT's sessions start on: the one listing it, else the GUI's own."
   (or (and (plusp (length (or project "")))

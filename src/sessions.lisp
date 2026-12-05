@@ -548,6 +548,30 @@ queued, so the queue looks within a second (RUN-QUEUE).")
 once, not when the watch catches up, which a dead watch never does (multigr8-fx2)."
   (when pod (pod-event "ADDED" pod)))
 
+(defun toolkit-digest (config-map)
+  (hex (sha256 (to-json (obj "data" (or (jget config-map "data") (obj))
+                             "binaryData" (or (jget config-map "binaryData") (obj)))))))
+
+(defun ensure-toolkit-here ()
+  "The development toolkit's ConfigMap on the cluster bound now, as the GUI's own
+cluster has it: copied there when it is missing or differs (multigr8-j31.3). It
+holds tools, never a credential."
+  (let ((name (config-toolkit *config*)))
+    (unless (or (null name) (home-bound-p))
+      (let* ((path (ns-path (sessions-namespace) "configmaps" name))
+             (home (with-home (kube-request "GET" (ns-path (sessions-namespace) "configmaps" name) :not-found nil)))
+             (digest (and home (toolkit-digest home)))
+             (here (kube-request "GET" path :not-found nil)))
+        (when (and home (not (equal digest (and here (annotation here (note "toolkit-digest"))))))
+          (let ((copy (obj "apiVersion" "v1" "kind" "ConfigMap"
+                           "metadata" (obj "name" name "labels" (obj +label-managed+ "multigr8")
+                                           "annotations" (obj (note "toolkit-digest") digest)))))
+            (when (jget home "data") (setf (gethash "data" copy) (jget home "data")))
+            (when (jget home "binaryData") (setf (gethash "binaryData" copy) (jget home "binaryData")))
+            (when here (kube-request "DELETE" path :not-found nil))
+            (kube-request "POST" (ns-path (sessions-namespace) "configmaps") :body copy)
+            (log-info "cluster ~A: toolkit ~A copied from the GUI's own" (current-cluster-name) name)))))))
+
 (defun create-pod-for (claim)
   "Make the Pod of the session CLAIM records. One that already exists is the one
 the GUI meant to make, missed by its watch: it is taken as made."
@@ -555,6 +579,7 @@ the GUI meant to make, missed by its watch: it is taken as made."
     (let* ((name (object-name claim))
            (spec (claim-spec claim))
            (credentials (prepare-egress name spec)))
+      (ensure-toolkit-here)
       (pod-made (handler-case
                     (kube-request "POST" (ns-path (sessions-namespace) "pods")
                                   :body (build-pod name spec :credentials credentials :login (session-login spec)

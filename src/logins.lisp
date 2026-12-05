@@ -93,23 +93,49 @@ makes the sandbox's copy; Codex is told it refreshed now, so it doesn't at once.
                                                    "labels" (obj +label-managed+ "multigr8"))
                                    "data" data)))))))
 
+(defvar *logins-seen* (make-hash-table :test 'equal :synchronized t)
+  "Whether each cluster holds each agent's login Secret, and when that was read: by
+(cluster agent), (held . time).")
+
+(defun login-held-here-p (agent)
+  "True when the cluster bound now holds AGENT's login Secret, read at most every
+30 s. Each cluster keeps its own login (multigr8-j31.3): the GUI never copies one,
+so another cluster holds no token of the GUI's own, and no two clusters' gr8s
+refresh one login and spend each other's refresh token."
+  (let* ((key (list (current-cluster-name) agent))
+         (seen (gethash key *logins-seen*)))
+    (if (and seen (< (- (get-universal-time) (cdr seen)) 30))
+        (car seen)
+        (car (setf (gethash key *logins-seen*)
+                   (cons (and (ignore-errors
+                               (kube-request "GET" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
+                                             :not-found nil))
+                              t)
+                         (get-universal-time)))))))
+
 (defun session-login (spec)
   "The stored login SPEC's session uses, (path . placeholder file), or NIL: with gr8s
-egress, for an agent whose login is stored, unless the session is the one logging in."
+egress, for an agent whose login is stored, on another cluster only when it holds
+one, unless the session is the one logging in."
   (when (and (eq (config-egress *config*) :gr8s)
              (zerop (length (or (jget spec "login") ""))))
     (let* ((agent (jget spec "agent"))
            (login (login-spec agent))
            (file (and login (gethash agent (read-login-files)))))
-      (and file (cons (getf login :file) file)))))
+      (and file (or (home-bound-p) (login-held-here-p agent))
+           (cons (getf login :file) file)))))
 
-(defun start-login (agent)
-  "Start a session in which the operator logs AGENT in, to save afterwards; its name."
-  (unless (eq (config-egress *config*) :gr8s)
-    (bad-request "logging in once needs gr8s egress (MULTIGR8_EGRESS=gr8s): it is gr8s that stands in for the tokens"))
-  (unless (login-spec agent) (bad-request "multigr8 knows no login for ~A" agent))
-  (create-session (obj "agent" agent "title" (format nil "Log in to ~A" agent) "repo" "" "prompt" ""
-                       "login" agent)))
+(defun start-login (agent &optional cluster)
+  "Start a session in which the operator logs AGENT in, to save afterwards, on the
+cluster named CLUSTER or the GUI's own; its name."
+  (let ((cluster (if cluster (or (find-cluster cluster) (bad-request "no cluster ~A" cluster)) (home-cluster))))
+    (with-cluster (cluster)
+      (unless (eq (config-egress *config*) :gr8s)
+        (bad-request "logging in once needs gr8s egress (MULTIGR8_EGRESS=gr8s): it is gr8s that stands in for the tokens"))
+      (unless (login-spec agent) (bad-request "multigr8 knows no login for ~A" agent))
+      (create-session (obj "agent" agent "title" (format nil "Log in to ~A" agent) "repo" "" "prompt" ""
+                           "login" agent)
+                      :cluster cluster))))
 
 (defun save-login (agent session)
   "Keep the login AGENT holds in SESSION: its tokens in the login's Secret, its file,
@@ -133,6 +159,7 @@ with placeholders, for later sessions."
                                  "stringData" (obj "accessToken" access "refreshToken" refresh
                                                    "expiresAt" (or expires :omit))))
         (write-login-file agent (login-placeholder-file agent text))
+        (remhash (list (current-cluster-name) agent) *logins-seen*)
         (audit session "login" (format nil "stored ~A's login for every session" agent))
         (log-info "stored ~A's login, from session ~A" agent session)
         (obj "agent" agent "stored" t)))))
@@ -140,8 +167,12 @@ with placeholders, for later sessions."
 (defun remove-login (agent)
   "Forget AGENT's stored login: later sessions log in for themselves again."
   (unless (login-spec agent) (bad-request "multigr8 knows no login for ~A" agent))
-  (ignore-errors (kube-request "DELETE" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
-                               :not-found nil))
+  ;; From every cluster that holds one (multigr8-j31.3).
+  (dolist (cluster (or *clusters* (list nil)))
+    (with-cluster (cluster)
+      (ignore-errors (kube-request "DELETE" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
+                                   :not-found nil))
+      (remhash (list (current-cluster-name) agent) *logins-seen*)))
   (ignore-errors (kube-merge-patch (logins-path) (obj "data" (obj agent :null))))
   (log-info "removed ~A's stored login" agent)
   (obj "agent" agent "stored" nil))
@@ -150,5 +181,12 @@ with placeholders, for later sessions."
   (let ((files (read-login-files)))
     (coerce (loop for (agent) in *agent-logins*
                   collect (obj "agent" agent "stored" (and (gethash agent files) t)
-                               "available" (eq (config-egress *config*) :gr8s)))
+                               "available" (eq (config-egress *config*) :gr8s)
+                               ;; The other clusters that hold it, each its own (multigr8-j31.3).
+                               "clusters" (coerce (loop for cluster in (rest *clusters*)
+                                                        when (with-cluster (cluster)
+                                                               (and (eq (config-egress *config*) :gr8s)
+                                                                    (login-held-here-p agent)))
+                                                          collect (cluster-name cluster))
+                                                  'vector)))
             'vector)))
