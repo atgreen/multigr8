@@ -20,7 +20,7 @@ const agentStateWhy = {
   exited: "the agent exited; the workspace is still open", unknown: "it has reported nothing, and its terminal is quiet",
 };
 const workspaceStateLabels = {queued: "Queued", starting: "Starting", online: "Online", stopping: "Stopping",
-                              stopped: "Stopped", failed: "Failed"};
+                              stopped: "Stopped", failed: "Failed", unknown: "Unknown"};
 const agentStateClass = {working: "working", idle: "idle", awaiting: "needs-you", blocked: "stuck",
                          exited: "failed", unknown: "unknown"};
 function stateBadge(s) {
@@ -31,7 +31,9 @@ function stateBadge(s) {
                        title: `Workspace ${workspace.toLowerCase()} · agent ${agentStateLabels[s.agentState].toLowerCase()}: ${agentStateWhy[s.agentState]}`},
               agentStateLabels[s.agentState] || s.agentState);
   }
-  return el("span", {class: `badge ${s.workspaceState}`, "data-workspace-state": s.workspaceState, title: `Workspace ${workspace.toLowerCase()}`},
+  // Its cluster can't be reached: nothing is known of it (multigr8-j31).
+  const why = s.clusterFailure ? `: cluster ${s.cluster} can't be reached (${s.clusterFailure})` : "";
+  return el("span", {class: `badge ${s.workspaceState}`, "data-workspace-state": s.workspaceState, title: `Workspace ${workspace.toLowerCase()}${why}`},
             workspace);
 }
 
@@ -1389,6 +1391,8 @@ function railRowContent(session) {
     stateBadge(session),
     el("span", {class: "session-title"}, titleOf(session)),
     el("span", {class: "session-meta"}, [session.title ? null : session.name, session.agent,
+                                         // Its cluster, when there is more than one (multigr8-j31).
+                                         (app.config?.clusters?.length ?? 0) > 1 ? `on ${session.cluster}` : null,
                                          // Its mission by title, unless that is the session's own.
                                          session.mission ? (missionTitle(session.mission) === titleOf(session) ? null : missionTitle(session.mission)) : session.branch,
                                          session.spend ? dollars(session.spend.usd) : null,

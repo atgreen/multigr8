@@ -53,18 +53,19 @@ A git token is keyed git-HOST; see GIT-CREDENTIAL.")
 
 (defun read-credentials ()
   "The credentials Secret's entries, as a hash table of key to token string."
-  (let ((table (make-hash-table :test 'equal)))
-    (when *credentials-source*
-      (when-let (secret (kube-request "GET" (ns-path (car *credentials-source*) "secrets"
-                                                     (cdr *credentials-source*))
-                                      :not-found nil))
-        (when-let (data (jget secret "data"))
-          (maphash (lambda (key value)
-                     (setf (gethash key table)
-                           (string-trim '(#\Newline #\Space #\Return)
-                                        (from-utf8 (base64-decode value)))))
-                   data))))
-    table))
+  (with-home
+    (let ((table (make-hash-table :test 'equal)))
+      (when *credentials-source*
+        (when-let (secret (kube-request "GET" (ns-path (car *credentials-source*) "secrets"
+                                                       (cdr *credentials-source*))
+                                        :not-found nil))
+          (when-let (data (jget secret "data"))
+            (maphash (lambda (key value)
+                       (setf (gethash key table)
+                             (string-trim '(#\Newline #\Space #\Return)
+                                          (from-utf8 (base64-decode value)))))
+                     data))))
+      table)))
 
 ;;; Setting credentials (multigr8-k2a): the operator writes a token once, from the
 ;;; browser; it goes into the credentials Secret and never comes back out. Sessions get
@@ -112,37 +113,40 @@ set, and whether sessions ignore it; never a value."
   (and *credentials-source* (ns-path (car *credentials-source*) "secrets" (cdr *credentials-source*))))
 
 (defun credentials-json ()
-  (let ((secret (and (credentials-path) (kube-request "GET" (credentials-path) :not-found nil))))
-    (obj "secret" (if *credentials-source*
-                      (format nil "~A/~A" (car *credentials-source*) (cdr *credentials-source*))
-                      :null)
-         "brokered" (eq (config-egress *config*) :gr8s)
-         "credentials" (if secret (credentials-from-secret secret) #()))))
+  (with-home
+    (let ((secret (and (credentials-path) (kube-request "GET" (credentials-path) :not-found nil))))
+      (obj "secret" (if *credentials-source*
+                        (format nil "~A/~A" (car *credentials-source*) (cdr *credentials-source*))
+                        :null)
+           "brokered" (eq (config-egress *config*) :gr8s)
+           "credentials" (if secret (credentials-from-secret secret) #())))))
 
 (defun set-credential (key token)
   "Write TOKEN as credential KEY, making the credentials Secret if it isn't there."
-  (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
-  (let ((patch (credential-patch key token (iso-time))))
-    (handler-case (kube-merge-patch (credentials-path) patch)
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (car *credentials-source*) "secrets")
-                      :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
-                                 "metadata" (obj "name" (cdr *credentials-source*)
-                                                 "labels" (obj +label-managed+ "multigr8")
-                                                 "annotations" (jget patch "metadata" "annotations"))
-                                 "data" (jget patch "data")))))
-    (log-info "credential ~A set from the browser" key)
-    (obj "key" key "set" t)))
+  (with-home
+    (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
+    (let ((patch (credential-patch key token (iso-time))))
+      (handler-case (kube-merge-patch (credentials-path) patch)
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (car *credentials-source*) "secrets")
+                        :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
+                                   "metadata" (obj "name" (cdr *credentials-source*)
+                                                   "labels" (obj +label-managed+ "multigr8")
+                                                   "annotations" (jget patch "metadata" "annotations"))
+                                   "data" (jget patch "data")))))
+      (log-info "credential ~A set from the browser" key)
+      (obj "key" key "set" t))))
 
 (defun remove-credential (key)
-  (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
-  (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
-  (kube-merge-patch (credentials-path)
-                    (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) :null))
-                         "data" (obj key :null)))
-  (log-info "credential ~A removed from the browser" key)
-  (obj "key" key "set" nil))
+  (with-home
+    (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
+    (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
+    (kube-merge-patch (credentials-path)
+                      (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) :null))
+                           "data" (obj key :null)))
+    (log-info "credential ~A removed from the browser" key)
+    (obj "key" key "set" nil)))
 
 (defun github-repo-path (repo)
   "OWNER/REPO of a github.com URL, or NIL."
@@ -302,46 +306,50 @@ labelled with them too, and a replayed request isn't asked about again."
 
 (defun wait-for-stand-ins (session)
   "The stand-in environment of SESSION's Gr8Run, once gr8s has published it."
-  (let ((deadline (+ (get-internal-real-time) (* +stand-in-seconds+ internal-time-units-per-second)))
-        (run nil))
-    (loop
-      (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
-      ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
-      (when (plusp (length (or (jget run "status" "refused") #())))
-        (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
-      (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
-        (when ready (return env)))
-      (when (> (get-internal-real-time) deadline)
-        (error "gr8s published no stand-ins for ~A in ~D s~@[: ~{~A~^; ~}~]" session +stand-in-seconds+
-               (and run (coerce (or (jget run "status" "refused") #()) 'list))))
-      (sleep 0.25))))
+  (with-session-cluster (session)
+    (let ((deadline (+ (get-internal-real-time) (* +stand-in-seconds+ internal-time-units-per-second)))
+          (run nil))
+      (loop
+        (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
+        ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
+        (when (plusp (length (or (jget run "status" "refused") #())))
+          (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
+        (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
+          (when ready (return env)))
+        (when (> (get-internal-real-time) deadline)
+          (error "gr8s published no stand-ins for ~A in ~D s~@[: ~{~A~^; ~}~]" session +stand-in-seconds+
+                 (and run (coerce (or (jget run "status" "refused") #()) 'list))))
+        (sleep 0.25)))))
 
 (defun prepare-egress (session spec)
   "Declare SESSION's Gr8Run, with its credentials' Secrets, before its Pod starts;
 the environment variables that carry its stand-ins (and how git finds them)."
-  (when (eq (config-egress *config*) :gr8s)
-    (let* ((claim (get-claim session))
-           (hosts (session-hosts spec (approved-hosts claim)))
-           (credentials (session-credentials spec)))
-      (release-credentials session)
-      (dolist (credential credentials)
-        ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
-        (unless (getf credential :login)
-          (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                        :body (credential-secret session credential claim))))
-      (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
-      (wait-for-stand-ins session))))
+  (with-session-cluster (session)
+    (when (eq (config-egress *config*) :gr8s)
+      (let* ((claim (get-claim session))
+             (hosts (session-hosts spec (approved-hosts claim)))
+             (credentials (session-credentials spec)))
+        (release-credentials session)
+        (dolist (credential credentials)
+          ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
+          (unless (getf credential :login)
+            (kube-request "POST" (ns-path (sessions-namespace) "secrets")
+                          :body (credential-secret session credential claim))))
+        (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
+        (wait-for-stand-ins session)))))
 
 (defun release-credentials (session)
-  (ignore-errors
-   (kube-request "DELETE" (ns-path (sessions-namespace) "secrets")
-                 :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session))))))
+  (with-session-cluster (session)
+    (ignore-errors
+     (kube-request "DELETE" (ns-path (sessions-namespace) "secrets")
+                   :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session)))))))
 
 (defun release-egress (session)
   "Remove SESSION's Gr8Run, so gr8s takes what it built, and its credentials, as its Pod goes."
-  (when (eq (config-egress *config*) :gr8s)
-    (ignore-errors (kube-request "DELETE" (gr8run-path session) :not-found nil))
-    (release-credentials session)))
+  (with-session-cluster (session)
+    (when (eq (config-egress *config*) :gr8s)
+      (ignore-errors (kube-request "DELETE" (gr8run-path session) :not-found nil))
+      (release-credentials session))))
 
 ;;; Approvals
 ;;;
@@ -354,63 +362,67 @@ the environment variables that carry its stand-ins (and how git finds them)."
   (format nil "gr8s.io/refuse-~A" (subseq (hex (sha256 (string-downcase host))) 0 16)))
 
 (defun allow-host (session host)
-  (let* ((claim (or (get-claim session) (bad-request "no session ~A" session)))
-         (approved (remove-duplicates (append (approved-hosts claim) (list (string-downcase host)))
-                                      :test #'string=)))
-    (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host))
-    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
-                      (obj "metadata" (obj "annotations" (obj (note "approved")
-                                                              (to-json (coerce approved 'vector))
-                                                              (note "refused")
-                                                              (to-json (coerce (remove host (refused-hosts claim)
-                                                                                       :test #'string-equal)
-                                                                               'vector))))))
-    (apply-session-hosts session (claim-spec claim) approved host)
-    approved))
+  (with-session-cluster (session)
+    (let* ((claim (or (get-claim session) (bad-request "no session ~A" session)))
+           (approved (remove-duplicates (append (approved-hosts claim) (list (string-downcase host)))
+                                        :test #'string=)))
+      (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host))
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
+                        (obj "metadata" (obj "annotations" (obj (note "approved")
+                                                                (to-json (coerce approved 'vector))
+                                                                (note "refused")
+                                                                (to-json (coerce (remove host (refused-hosts claim)
+                                                                                         :test #'string-equal)
+                                                                                 'vector))))))
+      (apply-session-hosts session (claim-spec claim) approved host)
+      approved)))
 
 (defun apply-session-hosts (session spec approved &optional new-host)
   "Put the hosts SESSION may reach, from SPEC and APPROVED, in its Gr8Run; and
 NEW-HOST in its builds', which wait on the same answer (multigr8-9ko)."
-  (when (eq (config-egress *config*) :gr8s)
-    (kube-request "PATCH" (gr8run-path session) :not-found nil
-                  :content-type "application/merge-patch+json"
-                  :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts spec approved) 'vector)))))
-    (when new-host
-      (dolist (run (session-build-runs session))
-        (ignore-errors
-         (kube-merge-patch (gr8run-path (object-name run))
-                           (obj "spec" (obj "policy" (obj "hosts" (coerce (remove-duplicates
-                                                                           (append (coerce (or (jget run "spec" "policy" "hosts") #()) 'list)
-                                                                                   (list (string-downcase new-host)))
-                                                                           :test #'string-equal :from-end t)
-                                                                          'vector))))))))))
+  (with-session-cluster (session)
+    (when (eq (config-egress *config*) :gr8s)
+      (kube-request "PATCH" (gr8run-path session) :not-found nil
+                    :content-type "application/merge-patch+json"
+                    :body (obj "spec" (obj "policy" (obj "hosts" (coerce (session-hosts spec approved) 'vector)))))
+      (when new-host
+        (dolist (run (session-build-runs session))
+          (ignore-errors
+           (kube-merge-patch (gr8run-path (object-name run))
+                             (obj "spec" (obj "policy" (obj "hosts" (coerce (remove-duplicates
+                                                                             (append (coerce (or (jget run "spec" "policy" "hosts") #()) 'list)
+                                                                                     (list (string-downcase new-host)))
+                                                                             :test #'string-equal :from-end t)
+                                                                            'vector)))))))))))
 
 (defun session-build-runs (session)
   "The Gr8Runs of SESSION's builds."
-  (jlist (ignore-errors
-          (kube-request "GET" (gr8run-path) :not-found nil
-                        :query `(("labelSelector" . ,(format nil "~A=~A" +label-build-of+ session)))))
-         "items"))
+  (with-session-cluster (session)
+    (jlist (ignore-errors
+            (kube-request "GET" (gr8run-path) :not-found nil
+                          :query `(("labelSelector" . ,(format nil "~A=~A" +label-build-of+ session)))))
+           "items")))
 
 (defun refuse-host (session host)
-  (when (starts-with-p "*." host)
-    (bad-request "refuse ~A host by host: a refusal names one host" host))
-  (when-let (claim (get-claim session))
-    (unless (member host (refused-hosts claim) :test #'string-equal)
-      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
-                        (obj "metadata" (obj "annotations"
-                                             (obj (note "refused")
-                                                  (to-json (coerce (append (refused-hosts claim)
-                                                                           (list (string-downcase host)))
-                                                                   'vector))))))))
-  (when (get-pod session)
-    (kube-merge-patch (ns-path (sessions-namespace) "pods" session)
-                      (obj "metadata" (obj "labels" (obj (refuse-label host) "true")))))
-  (when (eq (config-egress *config*) :gr8s)
-    (dolist (run (session-build-runs session))
-      (ignore-errors
-       (kube-merge-patch (ns-path (sessions-namespace) "pods" (object-name run))
-                         (obj "metadata" (obj "labels" (obj (refuse-label host) "true"))))))))
+  (with-session-cluster (session)
+    (when (starts-with-p "*." host)
+      (bad-request "refuse ~A host by host: a refusal names one host" host))
+    (when-let (claim (get-claim session))
+      (unless (member host (refused-hosts claim) :test #'string-equal)
+        (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" session)
+                          (obj "metadata" (obj "annotations"
+                                               (obj (note "refused")
+                                                    (to-json (coerce (append (refused-hosts claim)
+                                                                             (list (string-downcase host)))
+                                                                     'vector))))))))
+    (when (get-pod session)
+      (kube-merge-patch (ns-path (sessions-namespace) "pods" session)
+                        (obj "metadata" (obj "labels" (obj (refuse-label host) "true")))))
+    (when (eq (config-egress *config*) :gr8s)
+      (dolist (run (session-build-runs session))
+        (ignore-errors
+         (kube-merge-patch (ns-path (sessions-namespace) "pods" (object-name run))
+                           (obj "metadata" (obj "labels" (obj (refuse-label host) "true")))))))))
 
 (defun flow-host (flow)
   (or (jget flow "l7" "host") (jget flow "peerName")))
@@ -439,30 +451,32 @@ NEW-HOST in its builds', which wait on the same answer (multigr8-9ko)."
 
 (defun global-hosts (&key fresh)
   "The hosts every session may reach, read at most every 30 s unless FRESH."
-  (let ((cached *global-hosts-cache*))
-    (if (and cached (not fresh) (< (- (get-universal-time) (cdr cached)) 30))
-        (car cached)
-        (let ((hosts (parse-host-lines
-                      (ignore-errors
-                       (handler-case (jget (kube-request "GET" (hosts-path)) "data" "allowed")
-                         (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))))
-          (setf *global-hosts-cache* (cons hosts (get-universal-time)))
-          hosts))))
+  (with-home
+    (let ((cached *global-hosts-cache*))
+      (if (and cached (not fresh) (< (- (get-universal-time) (cdr cached)) 30))
+          (car cached)
+          (let ((hosts (parse-host-lines
+                        (ignore-errors
+                         (handler-case (jget (kube-request "GET" (hosts-path)) "data" "allowed")
+                           (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))))
+            (setf *global-hosts-cache* (cons hosts (get-universal-time)))
+            hosts)))))
 
 (defun set-global-hosts (hosts)
   "Make HOSTS the ones every session may reach (SET-HOSTS-EVERYWHERE also tells the
 running sessions)."
-  (let* ((hosts (remove-duplicates (mapcar #'string-downcase hosts) :test #'string= :from-end t))
-         (data (obj "allowed" (format nil "~{~A~%~}" hosts))))
-    (dolist (host hosts)
-      (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host)))
-    (handler-case (kube-merge-patch (hosts-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +hosts-config-map+
-                                                 "labels" (obj +label-managed+ "multigr8"))
-                                 "data" data))))
-    (setf *global-hosts-cache* (cons hosts (get-universal-time)))
-    hosts))
+  (with-home
+    (let* ((hosts (remove-duplicates (mapcar #'string-downcase hosts) :test #'string= :from-end t))
+           (data (obj "allowed" (format nil "~{~A~%~}" hosts))))
+      (dolist (host hosts)
+        (unless (valid-hostname-p host) (bad-request "~S is not a hostname" host)))
+      (handler-case (kube-merge-patch (hosts-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +hosts-config-map+
+                                                   "labels" (obj +label-managed+ "multigr8"))
+                                   "data" data))))
+      (setf *global-hosts-cache* (cons hosts (get-universal-time)))
+      hosts)))

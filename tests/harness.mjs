@@ -32,7 +32,7 @@ export async function until(test, seconds, every = 250) {
     with its hook port given to sessions as an install does. Resolves once the GUI
     lists every session. stop() ends both and removes their files. */
 export async function startGuiOnFake({sessions, running = sessions, missions = 0, nodes = null, repos = 17, password = null, env = {},
-                                      missionsInstalled = true, codex = []}) {
+                                      missionsInstalled = true, codex = [], listed = sessions}) {
   const fake = await startFakeKube({sessions, running, missions, nodes, repos, missionsInstalled, codex});
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "multigr8-test-"));
   const kubeconfig = path.join(work, "kubeconfig");
@@ -76,9 +76,9 @@ export async function startGuiOnFake({sessions, running = sessions, missions = 0
   const loaded = await until(async () => {
     if (password) return (await fetch(`${it.base}/healthz`)).ok;
     const response = await fetch(`${it.base}/api/sessions`);
-    return response.ok && (await response.json()).length === sessions;
+    return response.ok && (await response.json()).length === listed;
   }, 600);
-  if (!loaded) throw new Error(`the GUI never listed ${sessions} sessions; its log ends:\n${it.log}`);
+  if (!loaded) throw new Error(`the GUI never listed ${listed} sessions; its log ends:\n${it.log}`);
   return it;
 }
 

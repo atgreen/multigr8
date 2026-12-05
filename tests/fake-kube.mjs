@@ -28,7 +28,7 @@ export const missionSpecFields = missionSchema.fields;
 const NOTE = "multigr8.gr8s.io/";
 
 export function startFakeKube({sessions = 100, running = sessions, port = 0, namespace = "fake", missions = 0, nodes = null, repos = 17,
-                               missionsInstalled = true, codex = []} = {}) {
+                               missionsInstalled = true, codex = [], prefix = "s-load-"} = {}) {
   let version = 1;
   // Whether the Mission resource is installed: a test can install it later.
   let missionsRoute = missionsInstalled;
@@ -123,7 +123,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       status: {made: [`s-mission-${m}`]}});
   }
   for (let i = 0; i < sessions; i++) {
-    const name = `s-load-${String(i).padStart(4, "0")}`;
+    const name = `${prefix}${String(i).padStart(4, "0")}`;
     const isRunning = i < running;
     store.persistentvolumeclaims.set(name, claim(name, i, isRunning ? "running" : "stopped"));
     if (isRunning) store.pods.set(name, pod(name));
@@ -398,6 +398,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     return Buffer.concat([head, payload]);
   };
   server.on("upgrade", (request, socket) => {
+    socket.on("error", () => {});   // a client gone before the answer
     const url = new URL(request.url, "http://fake");
     const match = /^\/api\/v1\/namespaces\/[^/]+\/pods\/([^/]+)\/exec$/.exec(url.pathname);
     if (!match || !store.pods.has(match[1])) { socket.end("HTTP/1.1 404 Not Found\r\n\r\n"); return; }
@@ -431,6 +432,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         // GUI's watch hasn't delivered yet; and what a store holds now.
         refuseGr8Runs: (reason) => { gr8runRefusal = reason; },
         putUnseen: (resource, object) => { store[resource].set(object.metadata.name, object); },
+        // An object made by someone else, as the watch delivers it.
+        put: (resource, object) => put(resource, object, store[resource].has(object.metadata.name) ? "MODIFIED" : "ADDED"),
         get: (resource, name) => store[resource].get(name),
         // A Secret in the fake namespace, its DATA as strings.
         secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),

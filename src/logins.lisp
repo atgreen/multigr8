@@ -76,20 +76,22 @@ makes the sandbox's copy; Codex is told it refreshed now, so it doesn't at once.
 
 (defun read-login-files ()
   "Each stored login's placeholder file, by agent."
-  (let ((data (handler-case (jget (kube-request "GET" (logins-path)) "data")
-                (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
-    (if (hash-table-p data) data (obj))))
+  (with-home
+    (let ((data (handler-case (jget (kube-request "GET" (logins-path)) "data")
+                  (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
+      (if (hash-table-p data) data (obj)))))
 
 (defun write-login-file (agent text)
-  (let ((data (obj agent text)))
-    (handler-case (kube-merge-patch (logins-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +logins-config-map+
-                                                 "labels" (obj +label-managed+ "multigr8"))
-                                 "data" data))))))
+  (with-home
+    (let ((data (obj agent text)))
+      (handler-case (kube-merge-patch (logins-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +logins-config-map+
+                                                   "labels" (obj +label-managed+ "multigr8"))
+                                   "data" data)))))))
 
 (defun session-login (spec)
   "The stored login SPEC's session uses, (path . placeholder file), or NIL: with gr8s
@@ -112,27 +114,28 @@ egress, for an agent whose login is stored, unless the session is the one loggin
 (defun save-login (agent session)
   "Keep the login AGENT holds in SESSION: its tokens in the login's Secret, its file,
 with placeholders, for later sessions."
-  (unless (session-record session) (bad-request "no session ~A" session))
-  (let* ((login (or (login-spec agent) (bad-request "multigr8 knows no login for ~A" agent)))
-         (text (multiple-value-bind (output failure)
-                   (exec-run (sessions-namespace) session "agent"
-                             (list "cat" (format nil "~A/~A" +home+ (getf login :file))) :max 65536)
-                 (when failure (bad-request "~A in ~A has no login file yet: log in first" agent session))
-                 output)))
-    (multiple-value-bind (access refresh expires) (login-file-tokens agent text)
-      (ignore-errors (kube-request "DELETE" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
-                                   :not-found nil))
-      (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                    :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
-                               "metadata" (obj "name" (login-secret-name agent)
-                                               "labels" (obj +label-managed+ "multigr8"
-                                                             "gr8s.io/gr8-login" agent))
-                               "stringData" (obj "accessToken" access "refreshToken" refresh
-                                                 "expiresAt" (or expires :omit))))
-      (write-login-file agent (login-placeholder-file agent text))
-      (audit session "login" (format nil "stored ~A's login for every session" agent))
-      (log-info "stored ~A's login, from session ~A" agent session)
-      (obj "agent" agent "stored" t))))
+  (with-session-cluster (session)
+    (unless (session-record session) (bad-request "no session ~A" session))
+    (let* ((login (or (login-spec agent) (bad-request "multigr8 knows no login for ~A" agent)))
+           (text (multiple-value-bind (output failure)
+                     (exec-run (sessions-namespace) session "agent"
+                               (list "cat" (format nil "~A/~A" +home+ (getf login :file))) :max 65536)
+                   (when failure (bad-request "~A in ~A has no login file yet: log in first" agent session))
+                   output)))
+      (multiple-value-bind (access refresh expires) (login-file-tokens agent text)
+        (ignore-errors (kube-request "DELETE" (ns-path (sessions-namespace) "secrets" (login-secret-name agent))
+                                     :not-found nil))
+        (kube-request "POST" (ns-path (sessions-namespace) "secrets")
+                      :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
+                                 "metadata" (obj "name" (login-secret-name agent)
+                                                 "labels" (obj +label-managed+ "multigr8"
+                                                               "gr8s.io/gr8-login" agent))
+                                 "stringData" (obj "accessToken" access "refreshToken" refresh
+                                                   "expiresAt" (or expires :omit))))
+        (write-login-file agent (login-placeholder-file agent text))
+        (audit session "login" (format nil "stored ~A's login for every session" agent))
+        (log-info "stored ~A's login, from session ~A" agent session)
+        (obj "agent" agent "stored" t)))))
 
 (defun remove-login (agent)
   "Forget AGENT's stored login: later sessions log in for themselves again."

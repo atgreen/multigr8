@@ -138,14 +138,15 @@ to write a new one.")
 
 (defun deliver-s3-key (name)
   "Mint session NAME's key and write it into its Pod; when to write the next."
-  (let* ((key (session-s3-key name))
-         (expires (parse-iso-time (jget key "Expiration"))))
-    (multiple-value-bind (output failure)
-        (exec-run (sessions-namespace) name "agent"
-                  (list "sh" "-c" "umask 077 && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\"" "s3" +s3-key-file+)
-                  :input (utf8 (to-json key)) :max 4096)
-      (when failure (error "writing its key: ~A ~A" failure output)))
-    (- (or expires (+ (get-universal-time) +s3-key-seconds+)) +s3-key-renew-seconds+)))
+  (with-session-cluster (name)
+    (let* ((key (session-s3-key name))
+           (expires (parse-iso-time (jget key "Expiration"))))
+      (multiple-value-bind (output failure)
+          (exec-run (sessions-namespace) name "agent"
+                    (list "sh" "-c" "umask 077 && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\"" "s3" +s3-key-file+)
+                    :input (utf8 (to-json key)) :max 4096)
+        (when failure (error "writing its key: ~A ~A" failure output)))
+      (- (or expires (+ (get-universal-time) +s3-key-seconds+)) +s3-key-renew-seconds+))))
 
 (defun deliver-s3-keys ()
   "Write a key into each running session with a bucket that has none, a new Pod, or

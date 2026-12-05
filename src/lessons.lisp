@@ -42,32 +42,34 @@ someone's to drive, and gets none."
 
 (defun all-lessons (&key fresh)
   "Every project's lessons, by key, read at most every 30 s unless FRESH."
-  (let ((cached *lessons-cache*))
-    (if (and cached (not fresh) (< (- (get-universal-time) (cdr cached)) 30))
-        (car cached)
-        (let ((data (or (ignore-errors
-                         (handler-case (jget (kube-request "GET" (lessons-path)) "data")
-                           (kube-error (e) (if (eql 404 (kube-error-status e)) (obj) (error e)))))
-                        (obj))))
-          (setf *lessons-cache* (cons data (get-universal-time)))
-          data))))
+  (with-home
+    (let ((cached *lessons-cache*))
+      (if (and cached (not fresh) (< (- (get-universal-time) (cdr cached)) 30))
+          (car cached)
+          (let ((data (or (ignore-errors
+                           (handler-case (jget (kube-request "GET" (lessons-path)) "data")
+                             (kube-error (e) (if (eql 404 (kube-error-status e)) (obj) (error e)))))
+                          (obj))))
+            (setf *lessons-cache* (cons data (get-universal-time)))
+            data)))))
 
 (defun project-lessons (project)
   (and project (let ((text (jget (all-lessons) (lessons-key project)))) (and (stringp text) text))))
 
 (defun keep-lesson (project lesson)
   "Add LESSON to PROJECT's lessons; the project's lessons now."
-  (unless (and (stringp project) (plusp (length project))) (bad-request "a lesson is for a project"))
-  (let* ((key (lessons-key project))
-         (text (add-lesson (jget (all-lessons :fresh t) key) lesson (subseq (iso-time) 0 10)))
-         (data (obj key text)))
-    (handler-case (kube-merge-patch (lessons-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +lessons-config-map+
-                                                 "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
-                                 "data" data))))
-    (setf *lessons-cache* nil)
-    (obj "project" project "lessons" text)))
+  (with-home
+    (unless (and (stringp project) (plusp (length project))) (bad-request "a lesson is for a project"))
+    (let* ((key (lessons-key project))
+           (text (add-lesson (jget (all-lessons :fresh t) key) lesson (subseq (iso-time) 0 10)))
+           (data (obj key text)))
+      (handler-case (kube-merge-patch (lessons-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +lessons-config-map+
+                                                   "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                   "data" data))))
+      (setf *lessons-cache* nil)
+      (obj "project" project "lessons" text))))

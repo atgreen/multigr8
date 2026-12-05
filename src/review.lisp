@@ -51,15 +51,16 @@ branch, committed or not, in sections the GUI splits on.")
     sections))
 
 (defun session-review (name)
-  (unless (and (get-pod name) (equal (jget (get-pod name) "status" "phase") "Running"))
-    (bad-request "start the session to review it"))
-  (multiple-value-bind (out failure)
-      (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +review-script+))
-    (when failure (bad-request "git: ~A" (truncate-string (concatenate 'string out failure) 500)))
-    (let ((sections (split-sections out)))
-      (when (gethash "remote" sections)
-        (setf (gethash "remote" sections) (or (public-remote (gethash "remote" sections)) "none")))
-      sections)))
+  (with-session-cluster (name)
+    (unless (and (get-pod name) (equal (jget (get-pod name) "status" "phase") "Running"))
+      (bad-request "start the session to review it"))
+    (multiple-value-bind (out failure)
+        (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +review-script+))
+      (when failure (bad-request "git: ~A" (truncate-string (concatenate 'string out failure) 500)))
+      (let ((sections (split-sections out)))
+        (when (gethash "remote" sections)
+          (setf (gethash "remote" sections) (or (public-remote (gethash "remote" sections)) "none")))
+        sections))))
 
 (defparameter +summary-script+
   "cd ~/work 2>/dev/null || exit 0
@@ -137,18 +138,19 @@ asked of its Pod only when it runs, and by one caller at a time."
 
 (defun read-summary (name record)
   "Ask session NAME's git what it changed, and keep that on RECORD."
-  (let ((key (format nil "~A|~A" (session-state record) (session-since record))))
-    (unless (equal "Running" (jget (session-pod record) "status" "phase"))
-      (return-from read-summary (or (session-summary-cache record)
-                                    (bad-request "start the session to see what it changed"))))
-    (multiple-value-bind (out failure)
-        (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +summary-script+))
-      (when failure (bad-request "git: ~A" (truncate-string (format nil "~A ~A" out failure) 300)))
-      (let ((summary (parse-summary out)))
-        (with-state (setf (session-summary-cache record) summary
-                          (session-summary-key record) key
-                          (session-summary-time record) (get-universal-time)))
-        summary))))
+  (with-session-cluster (name)
+    (let ((key (format nil "~A|~A" (session-state record) (session-since record))))
+      (unless (equal "Running" (jget (session-pod record) "status" "phase"))
+        (return-from read-summary (or (session-summary-cache record)
+                                      (bad-request "start the session to see what it changed"))))
+      (multiple-value-bind (out failure)
+          (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +summary-script+))
+        (when failure (bad-request "git: ~A" (truncate-string (format nil "~A ~A" out failure) 300)))
+        (let ((summary (parse-summary out)))
+          (with-state (setf (session-summary-cache record) summary
+                            (session-summary-key record) key
+                            (session-summary-time record) (get-universal-time)))
+          summary)))))
 
 (defparameter +check-script+
   "cd ~/work 2>/dev/null || { echo '@@none'; exit 0; }
@@ -174,24 +176,25 @@ then its exit status, as PARSE-CHECK-OUTPUT reads them (multigr8-5co.2).")
 
 (defun run-check (name)
   "Start session NAME's own check in the background; its result goes on the session."
-  (let ((record (or (session-record name) (bad-request "no session ~A" name))))
-    (unless (equal "Running" (jget (session-pod record) "status" "phase"))
-      (bad-request "start the session to run its check"))
-    (setf (session-check record) (obj "status" "running" "time" (iso-time) "output" ""))
-    (spawn (format nil "check ~A" name)
-           (lambda ()
-             (let ((result (handler-case
-                               (multiple-value-bind (out failure)
-                                   (exec-run (sessions-namespace) name "agent"
-                                             (list "sh" "-c" +check-script+))
-                                 (if failure
-                                     (obj "status" "failed" "output" (format nil "~A~%~A" out failure))
-                                     (multiple-value-bind (status output) (parse-check-output out)
-                                       (obj "status" status "output" output))))
-                             (error (e) (obj "status" "failed" "output" (princ-to-string e))))))
-               (setf (gethash "time" result) (iso-time)
-                     (session-check record) result))))
-    (session-check record)))
+  (with-session-cluster (name)
+    (let ((record (or (session-record name) (bad-request "no session ~A" name))))
+      (unless (equal "Running" (jget (session-pod record) "status" "phase"))
+        (bad-request "start the session to run its check"))
+      (setf (session-check record) (obj "status" "running" "time" (iso-time) "output" ""))
+      (spawn (format nil "check ~A" name)
+             (lambda ()
+               (let ((result (handler-case
+                                 (multiple-value-bind (out failure)
+                                     (exec-run (sessions-namespace) name "agent"
+                                               (list "sh" "-c" +check-script+))
+                                   (if failure
+                                       (obj "status" "failed" "output" (format nil "~A~%~A" out failure))
+                                       (multiple-value-bind (status output) (parse-check-output out)
+                                         (obj "status" status "output" output))))
+                               (error (e) (obj "status" "failed" "output" (princ-to-string e))))))
+                 (setf (gethash "time" result) (iso-time)
+                       (session-check record) result))))
+      (session-check record))))
 
 (defun github-verdict (status runs)
   "One verdict from GitHub's combined STATUS and check RUNS of a commit: failed if
@@ -280,39 +283,41 @@ without either."
 (defun open-pr (name)
   "Open a pull request of session NAME's pushed branch; its number and URL, kept on
 the session's claim."
-  (multiple-value-bind (repo token record) (session-github name)
-    (let* ((summary (session-summary name))
-           (spec (claim-spec (session-claim record))))
-      (unless (and (jget summary "pushed") (eql 0 (jget summary "unpushed")))
-        (bad-request "push ~A's branch first" name))
-      (let ((base (or (let ((base (jget spec "base"))) (and (plusp (length base)) base))
-                      (jget (github-get (format nil "/repos/~A" repo) token) "default_branch")
-                      "main")))
-        (multiple-value-bind (status body)
-            (github-call "POST" (format nil "/repos/~A/pulls" repo) token
-                         (pr-request (let ((title (jget spec "title"))) (if (plusp (length title)) title (jget summary "branch")))
-                                     (jget summary "branch") base (jget spec "prompt") summary))
-          (unless (= status 201)
-            (bad-request "GitHub refused the pull request (~D): ~A" status (or (jget body "message") "")))
-          (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                            (obj "metadata" (obj "annotations" (obj (note "pr") (jget body "html_url")
-                                                                    (note "pr-number") (princ-to-string (jget body "number"))))))
-          (obj "number" (jget body "number") "url" (jget body "html_url")))))))
+  (with-session-cluster (name)
+    (multiple-value-bind (repo token record) (session-github name)
+      (let* ((summary (session-summary name))
+             (spec (claim-spec (session-claim record))))
+        (unless (and (jget summary "pushed") (eql 0 (jget summary "unpushed")))
+          (bad-request "push ~A's branch first" name))
+        (let ((base (or (let ((base (jget spec "base"))) (and (plusp (length base)) base))
+                        (jget (github-get (format nil "/repos/~A" repo) token) "default_branch")
+                        "main")))
+          (multiple-value-bind (status body)
+              (github-call "POST" (format nil "/repos/~A/pulls" repo) token
+                           (pr-request (let ((title (jget spec "title"))) (if (plusp (length title)) title (jget summary "branch")))
+                                       (jget summary "branch") base (jget spec "prompt") summary))
+            (unless (= status 201)
+              (bad-request "GitHub refused the pull request (~D): ~A" status (or (jget body "message") "")))
+            (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                              (obj "metadata" (obj "annotations" (obj (note "pr") (jget body "html_url")
+                                                                      (note "pr-number") (princ-to-string (jget body "number"))))))
+            (obj "number" (jget body "number") "url" (jget body "html_url"))))))))
 
 (defun merge-pr (name)
   "Squash-merge session NAME's pull request, when its checks allow it."
-  (multiple-value-bind (repo token record) (session-github name)
-    (let ((number (or (annotation (session-claim record) (note "pr-number"))
-                      (bad-request "open a pull request for ~A first" name)))
-          (checks (session-checks name)))
-      (unless (checks-allow-merge-p checks)
-        (bad-request "checks haven't passed: own ~A, GitHub ~A"
-                     (jget checks "local" "status") (jget checks "github" "status")))
-      (multiple-value-bind (status body)
-          (github-call "PUT" (format nil "/repos/~A/pulls/~A/merge" repo number) token (merge-request))
-        (unless (= status 200)
-          (bad-request "GitHub refused the merge (~D): ~A" status (or (jget body "message") "")))
-        (obj "merged" t "sha" (or (jget body "sha") :null))))))
+  (with-session-cluster (name)
+    (multiple-value-bind (repo token record) (session-github name)
+      (let ((number (or (annotation (session-claim record) (note "pr-number"))
+                        (bad-request "open a pull request for ~A first" name)))
+            (checks (session-checks name)))
+        (unless (checks-allow-merge-p checks)
+          (bad-request "checks haven't passed: own ~A, GitHub ~A"
+                       (jget checks "local" "status") (jget checks "github" "status")))
+        (multiple-value-bind (status body)
+            (github-call "PUT" (format nil "/repos/~A/pulls/~A/merge" repo number) token (merge-request))
+          (unless (= status 200)
+            (bad-request "GitHub refused the merge (~D): ~A" status (or (jget body "message") "")))
+          (obj "merged" t "sha" (or (jget body "sha") :null)))))))
 
 (defun session-checks (name)
   "Session NAME's checks: its own (RUN-CHECK) and GitHub's."
@@ -359,10 +364,11 @@ running session's git only when its state has changed since the last time."
 
 (defun push-branch (name)
   "Push the session's branch to its remote; git's output."
-  (multiple-value-bind (out failure)
-      (exec-run (sessions-namespace) name "agent"
-                (list "sh" "-c" "cd ~/work && git push --porcelain -u origin HEAD 2>&1"))
-    (obj "ok" (null failure) "output" out)))
+  (with-session-cluster (name)
+    (multiple-value-bind (out failure)
+        (exec-run (sessions-namespace) name "agent"
+                  (list "sh" "-c" "cd ~/work && git push --porcelain -u origin HEAD 2>&1"))
+      (obj "ok" (null failure) "output" out))))
 
 ;;; Network history: each session's flow events, kept by the GUI because the
 ;;; node keeps only its latest few thousand, in memory.
@@ -452,14 +458,15 @@ running session's git only when its state has changed since the last time."
 
 (defun audit (name action detail &key (user "multigr8"))
   "Record that USER did ACTION to session NAME, described by DETAIL."
-  (let ((now (get-universal-time)))
-    (let ((record (session-record name)))
-      (when record (timeline-add record "action" (format nil "~A: ~A" user detail))))
-    (record-history-line name (to-json (obj "time" (iso-time now) "type" "audit" "action" action
-                                            "user" user "detail" detail)))
-    (spawn "audit"
-           (lambda ()
-             (handler-case
-                 (kube-request "POST" (ns-path (sessions-namespace) "events")
-                               :body (audit-event name (sessions-namespace) action detail user now))
-               (error (e) (log-warn "audit ~A ~A: ~A" name action e)))))))
+  (with-session-cluster (name)
+    (let ((now (get-universal-time)))
+      (let ((record (session-record name)))
+        (when record (timeline-add record "action" (format nil "~A: ~A" user detail))))
+      (record-history-line name (to-json (obj "time" (iso-time now) "type" "audit" "action" action
+                                              "user" user "detail" detail)))
+      (spawn "audit"
+             (lambda ()
+               (handler-case
+                   (kube-request "POST" (ns-path (sessions-namespace) "events")
+                                 :body (audit-event name (sessions-namespace) action detail user now))
+                 (error (e) (log-warn "audit ~A ~A: ~A" name action e))))))))

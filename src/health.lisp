@@ -8,6 +8,9 @@
 (defvar *terminals-open* 0)
 (defvar *alerted* (make-hash-table :test 'equal) "When each alert was last raised.")
 (defvar *health-checked* 0)
+(defvar *hook-streams* (make-hash-table :test 'equal :synchronized t)
+  "The sessions whose event files are being followed, by name (hookstream.lisp).")
+(defvar *hook-lines-dropped* 0 "Event lines dropped since the GUI started: too long or malformed.")
 
 (defparameter *alert-hook-refusals* 30 "Hooks refused in a minute that raise an alert.")
 (defparameter *alert-watch-lag* 600 "Seconds a watch may hear nothing before an alert.")

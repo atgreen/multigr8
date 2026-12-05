@@ -234,35 +234,36 @@ ENV, the registry's stand-in."
 
 (defun start-build (session body)
   "Build what BODY asks of SESSION's workspace; (values build image)."
-  (unless (eq (config-egress *config*) :gr8s)
-    (bad-request "builds need gr8s egress: a build's RUN steps are fenced as the session is"))
-  (unless (config-build-registry *config*)
-    (bad-request "builds aren't set up: the GUI has no MULTIGR8_BUILD_REGISTRY"))
-  (let* ((request (build-request body))
-         (claim (or (get-claim session) (bad-request "no session ~A" session)))
-         (spec (claim-spec claim))
-         (image (build-image spec session (getf request :name) (getf request :tag)))
-         (build (build-name session))
-         (credential (registry-credential (build-path-owner spec session) (read-credentials)))
-         (hosts (remove-duplicates (append (session-hosts spec (approved-hosts claim))
-                                           (list (registry-host (config-build-registry *config*))))
-                                   :test #'string-equal :from-end t)))
-    (handler-bind ((error (lambda (e)
-                            (log-warn "build ~A: ~A" build e)
-                            (release-build build))))
-      (when credential
-        (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                      :body (build-secret build session credential claim)))
-      (kube-apply (gr8run-path build) (build-gr8run build session hosts credential claim))
-      (let ((env (wait-for-stand-ins build)))
-        (kube-request "POST" (ns-path (sessions-namespace) "pods")
-                      :body (builder-pod build session spec
-                                       (list* :user (getf credential :user) request)
-                                       image env))))
-    (updating (record session)
-      (timeline-add record "build" (format nil "building ~A (~A)" image build)))
-    (log-info "session ~A: build ~A of ~A" session build image)
-    (values build image)))
+  (with-session-cluster (session)
+    (unless (eq (config-egress *config*) :gr8s)
+      (bad-request "builds need gr8s egress: a build's RUN steps are fenced as the session is"))
+    (unless (config-build-registry *config*)
+      (bad-request "builds aren't set up: the GUI has no MULTIGR8_BUILD_REGISTRY"))
+    (let* ((request (build-request body))
+           (claim (or (get-claim session) (bad-request "no session ~A" session)))
+           (spec (claim-spec claim))
+           (image (build-image spec session (getf request :name) (getf request :tag)))
+           (build (build-name session))
+           (credential (registry-credential (build-path-owner spec session) (read-credentials)))
+           (hosts (remove-duplicates (append (session-hosts spec (approved-hosts claim))
+                                             (list (registry-host (config-build-registry *config*))))
+                                     :test #'string-equal :from-end t)))
+      (handler-bind ((error (lambda (e)
+                              (log-warn "build ~A: ~A" build e)
+                              (release-build build))))
+        (when credential
+          (kube-request "POST" (ns-path (sessions-namespace) "secrets")
+                        :body (build-secret build session credential claim)))
+        (kube-apply (gr8run-path build) (build-gr8run build session hosts credential claim))
+        (let ((env (wait-for-stand-ins build)))
+          (kube-request "POST" (ns-path (sessions-namespace) "pods")
+                        :body (builder-pod build session spec
+                                         (list* :user (getf credential :user) request)
+                                         image env))))
+      (updating (record session)
+        (timeline-add record "build" (format nil "building ~A (~A)" image build)))
+      (log-info "session ~A: build ~A of ~A" session build image)
+      (values build image))))
 
 (defun release-build (build)
   "Remove what fenced BUILD, by name: its Gr8Run and its credential's Secret."
@@ -309,30 +310,31 @@ timeline says what it made."
 (defun follow-build-log (session build on-line)
   "Call ON-LINE with each line of BUILD's log, a string with its newline, until the
 build ends."
-  (build-pod-of session build)
-  ;; The log is there once the container has started, after its image is pulled.
-  (loop repeat 1800
-        for pod = (get-pod build)
-        until (or (null pod) (not (equal (jget pod "status" "phase") "Pending")))
-        do (sleep 1))
-  (multiple-value-bind (stream socket)
-      (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
-    (unwind-protect
-         (progn
-           (write-head stream (format nil "GET ~A?follow=true&container=build HTTP/1.1"
-                                      (ns-path (sessions-namespace) "pods" build "log"))
-                       (append `(("Host" . ,(host-header (kube-server *kube*))))
-                               (kube-headers *kube*)))
-           (force-output stream)
-           (multiple-value-bind (status headers) (read-status stream)
-             (if (= status 200)
-                 (loop with next = (make-line-reader stream headers)
-                       for line = (funcall next)
-                       while line
-                       do (funcall on-line (format nil "~A~%" line)))
-                 (funcall on-line (format nil "multigr8-build: no log (~D)~%" status)))))
-      (ignore-errors (close stream))
-      (ignore-errors (usocket:socket-close socket)))))
+  (with-session-cluster (session)
+    (build-pod-of session build)
+    ;; The log is there once the container has started, after its image is pulled.
+    (loop repeat 1800
+          for pod = (get-pod build)
+          until (or (null pod) (not (equal (jget pod "status" "phase") "Pending")))
+          do (sleep 1))
+    (multiple-value-bind (stream socket)
+        (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
+      (unwind-protect
+           (progn
+             (write-head stream (format nil "GET ~A?follow=true&container=build HTTP/1.1"
+                                        (ns-path (sessions-namespace) "pods" build "log"))
+                         (append `(("Host" . ,(host-header (kube-server *kube*))))
+                                 (kube-headers *kube*)))
+             (force-output stream)
+             (multiple-value-bind (status headers) (read-status stream)
+               (if (= status 200)
+                   (loop with next = (make-line-reader stream headers)
+                         for line = (funcall next)
+                         while line
+                         do (funcall on-line (format nil "~A~%" line)))
+                   (funcall on-line (format nil "multigr8-build: no log (~D)~%" status)))))
+        (ignore-errors (close stream))
+        (ignore-errors (usocket:socket-close socket))))))
 
 (defun serve-build-log (request session build)
   "Stream BUILD's log to the agent's multigr8-build until the build ends."
@@ -361,56 +363,59 @@ build ends."
 
 (defun write-session-file (session path text)
   "Write TEXT to PATH in SESSION's container, whole or not at all."
-  (multiple-value-bind (output failure)
-      (exec-run (sessions-namespace) session "agent"
-                (list "sh" "-c" "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\""
-                      "write" path)
-                :input (utf8 text) :max 4096)
-    (when failure (error "writing ~A in ~A: ~A ~A" path session failure output))))
+  (with-session-cluster (session)
+    (multiple-value-bind (output failure)
+        (exec-run (sessions-namespace) session "agent"
+                  (list "sh" "-c" "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1.new\" && mv -f \"$1.new\" \"$1\""
+                        "write" path)
+                  :input (utf8 text) :max 4096)
+      (when failure (error "writing ~A in ~A: ~A ~A" path session failure output)))))
 
 (defun copy-build-log (session build path)
   "Append BUILD's log to PATH in SESSION's container as it comes, until it ends."
-  (let ((exec (open-exec (sessions-namespace) session "agent"
-                         (list "sh" "-c" "cat >> \"$1\"" "log" path))))
-    (unwind-protect
-         (progn
-           (follow-build-log session build (lambda (line) (exec-write exec (utf8 line))))
-           (exec-close-stdin exec)
-           ;; Until cat has written the last of it.
-           (exec-pump exec (lambda (output) (declare (ignore output)))))
-      (exec-close exec))))
+  (with-session-cluster (session)
+    (let ((exec (open-exec (sessions-namespace) session "agent"
+                           (list "sh" "-c" "cat >> \"$1\"" "log" path))))
+      (unwind-protect
+           (progn
+             (follow-build-log session build (lambda (line) (exec-write exec (utf8 line))))
+             (exec-close-stdin exec)
+             ;; Until cat has written the last of it.
+             (exec-pump exec (lambda (output) (declare (ignore output)))))
+        (exec-close exec)))))
 
 (defun build-from-events (session body)
   "Run the build session SESSION's event BODY asks for, answering in its container."
-  (let* ((request (ignore-errors (parse-json body)))
-         (id (and (hash-table-p request) (jget request "id"))))
-    (if (not (build-id-p id))
-        (note-hook-line-dropped)
-        (let ((reply (concatenate 'string +build-replies+ id))
-              (started nil))
-          (handler-case
-              (multiple-value-bind (build image) (start-build session request)
+  (with-session-cluster (session)
+    (let* ((request (ignore-errors (parse-json body)))
+           (id (and (hash-table-p request) (jget request "id"))))
+      (if (not (build-id-p id))
+          (note-hook-line-dropped)
+          (let ((reply (concatenate 'string +build-replies+ id))
+                (started nil))
+            (handler-case
+                (multiple-value-bind (build image) (start-build session request)
+                  (write-session-file session (concatenate 'string reply ".json")
+                                      (to-json (obj "build" build "image" image)))
+                  (setf started t)
+                  (copy-build-log session build (concatenate 'string reply ".log"))
+                  (let ((pod (loop repeat (floor +build-wait-seconds+ 2)
+                                   for pod = (get-pod build)
+                                   until (or (null pod)
+                                             (member (jget pod "status" "phase") '("Succeeded" "Failed")
+                                                     :test #'equal))
+                                   do (sleep 2)
+                                   finally (return pod))))
+                    (write-session-file session (concatenate 'string reply ".outcome")
+                                        (to-json (if pod (build-outcome pod) (obj "phase" "Failed"))))))
+              (bad-request (e)
                 (write-session-file session (concatenate 'string reply ".json")
-                                    (to-json (obj "build" build "image" image)))
-                (setf started t)
-                (copy-build-log session build (concatenate 'string reply ".log"))
-                (let ((pod (loop repeat (floor +build-wait-seconds+ 2)
-                                 for pod = (get-pod build)
-                                 until (or (null pod)
-                                           (member (jget pod "status" "phase") '("Succeeded" "Failed")
-                                                   :test #'equal))
-                                 do (sleep 2)
-                                 finally (return pod))))
-                  (write-session-file session (concatenate 'string reply ".outcome")
-                                      (to-json (if pod (build-outcome pod) (obj "phase" "Failed"))))))
-            (bad-request (e)
-              (write-session-file session (concatenate 'string reply ".json")
-                                  (to-json (obj "error" (bad-request-message e)))))
-            ;; Whatever else went wrong, multigr8-build hears that it did.
-            (error (e)
-              (log-warn "session ~A: build ~A: ~A" session id e)
-              (ignore-errors
-               (write-session-file session (concatenate 'string reply (if started ".outcome" ".json"))
-                                   (to-json (if started
-                                                (obj "phase" "Failed")
-                                                (obj "error" "multigr8 couldn't start the build")))))))))))
+                                    (to-json (obj "error" (bad-request-message e)))))
+              ;; Whatever else went wrong, multigr8-build hears that it did.
+              (error (e)
+                (log-warn "session ~A: build ~A: ~A" session id e)
+                (ignore-errors
+                 (write-session-file session (concatenate 'string reply (if started ".outcome" ".json"))
+                                     (to-json (if started
+                                                  (obj "phase" "Failed")
+                                                  (obj "error" "multigr8 couldn't start the build"))))))))))))

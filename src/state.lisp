@@ -5,6 +5,8 @@
 
 (defstruct session
   name claim pod
+  ;; The name of the cluster it is on (multigr8-j31); NIL, the GUI's own.
+  (cluster nil)
   (hook-state nil) (hook-detail nil) (hook-time nil)
   ;; Pending hosts: a list of (host . universal-time).
   (approvals '())
@@ -231,12 +233,13 @@ the last), failed when it can't start or exits badly."
 when the agent has reported nothing itself.")
 
 (defun workspace-state (record)
-  "Where session RECORD's workspace is: queued, starting, online, stopping, stopped or
-failed (docs/prd.md; multigr8-dmy.1). The agent's own state is AGENT-STATE."
+  "Where session RECORD's workspace is: queued, starting, online, stopping, stopped,
+failed, or unknown while its cluster can't be reached (docs/prd.md; multigr8-dmy.1). The agent's own state is AGENT-STATE."
   (let* ((claim (session-claim record))
          (pod (session-pod record))
          (phase (and pod (jget pod "status" "phase"))))
-    (cond ((null pod)
+    (cond ((record-cluster-failure record) "unknown") ; its cluster can't be reached (multigr8-j31)
+          ((null pod)
            (let ((desired (and claim (annotation claim (note "desired")))))
              (cond ((equal desired "running") "starting")
                    ((equal desired "queued") "queued")
@@ -319,6 +322,8 @@ when given."
          (pod (session-pod record))
          (spec (if claim (claim-spec claim) (obj))))
     (obj "name" (session-name record)
+         "cluster" (or (session-cluster record) (current-cluster-name) :null)
+         "clusterFailure" (or (record-cluster-failure record) :null)
          "title" (jget spec "title") "repo" (jget spec "repo") "branch" (jget spec "branch")
          ;; The prompt's first line, for a title when it has none (multigr8-a6s).
          "brief" (or (prompt-brief (and claim (annotation claim (note "prompt")))) :null)
@@ -478,16 +483,23 @@ the history store, each as {time, kind, text}."
 
 (defun claim-event (type claim)
   (let ((name (object-name claim)))
-    (if (string= type "DELETED")
-        (progn (with-state (remhash name *sessions*))
-               (mark-mission-dirty (annotation claim (note "mission")))
-               (publish "removed" (obj "name" name)))
-        (updating (record name :create t)
-          (setf (session-claim record) claim)))))
+    (cond ((not (claim-for-cluster-p name))
+           ;; A session of that name is on another cluster: this one can't take it over.
+           (log-warn "cluster ~A: ignoring claim ~A, a session on another cluster" (current-cluster-name) name))
+          ((string= type "DELETED")
+           (with-state (remhash name *sessions*))
+           (mark-mission-dirty (annotation claim (note "mission")))
+           (publish "removed" (obj "name" name)))
+          (t
+           (updating (record name :create t)
+             (setf (session-claim record) claim
+                   (session-cluster record) (current-cluster-name)))))))
 
 (defun pod-event (type pod)
   (let ((name (label pod +label-session+)))
     (when (label pod +label-build-of+) (build-event type pod))
+    (when (and name (not (claim-for-cluster-p name)))
+      (setf name nil))
     (when name
       (updating (record name :create t)
         (if (string= type "DELETED")
@@ -518,11 +530,13 @@ it is new: what the session ran, whatever the tag later points at."
                          (obj "metadata" (obj "annotations" (obj (note "image-digest") digest))))))))
 
 (defun reset-kind (kind items)
-  "After a relist, forget objects of KIND (:claim or :pod) that are gone."
+  "After a relist, forget objects of KIND (:claim or :pod) of the cluster bound now
+that are gone."
   (let ((names (mapcar (lambda (o) (if (eq kind :claim) (object-name o) (label o +label-session+))) items)))
     (with-state
       (loop for record in (alexandria:hash-table-values *sessions*)
-            unless (member (session-name record) names :test #'equal)
+            unless (or (member (session-name record) names :test #'equal)
+                       (not (session-here-p record)))
               do (if (eq kind :claim)
                      (remhash (session-name record) *sessions*)
                      (setf (session-pod record) nil))))))
@@ -531,20 +545,21 @@ it is new: what the session ran, whatever the tag later points at."
 
 (defun record-hook (name state detail)
   "Session NAME's agent reports STATE."
-  (unless (member state +hook-states+ :test #'equal)
-    (bad-request "unknown state ~S" state))
-  (let ((record (session-record name)))
-    (when record (timeline-add record "hook" (format nil "~A~@[: ~A~]" state detail))))
-  (updating (record name)
-    (setf (session-hook-state record) state
-          (session-hook-detail record) detail
-          (session-hook-time record) (get-universal-time)))
-  (ignore-errors
-   (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
-                     (obj "metadata" (obj "annotations" (obj (note "state") state
-                                                             (note "state-detail") (or detail :null)
-                                                             (note "state-time") (iso-time))))))
-  state)
+  (with-session-cluster (name)
+    (unless (member state +hook-states+ :test #'equal)
+      (bad-request "unknown state ~S" state))
+    (let ((record (session-record name)))
+      (when record (timeline-add record "hook" (format nil "~A~@[: ~A~]" state detail))))
+    (updating (record name)
+      (setf (session-hook-state record) state
+            (session-hook-detail record) detail
+            (session-hook-time record) (get-universal-time)))
+    (ignore-errors
+     (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
+                       (obj "metadata" (obj "annotations" (obj (note "state") state
+                                                               (note "state-detail") (or detail :null)
+                                                               (note "state-time") (iso-time))))))
+    state))
 
 (defun record-activity (name)
   "Session NAME's terminal had output: what its own process reports for an agent
@@ -758,28 +773,33 @@ a request it stopped."
 
 (defun explain-refusal (name host verdict &optional reason)
   "Tell session NAME's terminal why HOST was held or refused, once a while."
-  (let ((message (refusal-message host verdict reason))
-        (now (get-universal-time)))
-    (when (and message
-               (with-state
-                 (let ((record (session-record name)))
-                   (when (and record (explain-due-p (session-explained record) host now))
-                     (setf (session-explained record)
-                           (acons host now (remove host (session-explained record) :key #'car :test #'string=)))
-                     t))))
-      (spawn "explain refusal"
-             (lambda ()
-               (ignore-errors
-                (destructuring-bind (tmux socket-flag socket) (session-tmux)
-                  (declare (ignore socket-flag))
-                  (exec-run (sessions-namespace) name "agent"
-                            (list "sh" "-c" +explain-script+ "explain" tmux socket message)))))))))
+  (with-session-cluster (name)
+    (let ((message (refusal-message host verdict reason))
+          (now (get-universal-time)))
+      (when (and message
+                 (with-state
+                   (let ((record (session-record name)))
+                     (when (and record (explain-due-p (session-explained record) host now))
+                       (setf (session-explained record)
+                             (acons host now (remove host (session-explained record) :key #'car :test #'string=)))
+                       t))))
+        (spawn "explain refusal"
+               (lambda ()
+                 (ignore-errors
+                  (destructuring-bind (tmux socket-flag socket) (session-tmux)
+                    (declare (ignore socket-flag))
+                    (exec-run (sessions-namespace) name "agent"
+                              (list "sh" "-c" +explain-script+ "explain" tmux socket message))))))))))
 
 
 (defun flow-event (flow)
   (let* ((pod (jget flow "pod"))
          ;; A build's are its session's: its hosts wait for the same answer (multigr8-9ko).
          (name (and pod (or (with-state (and (gethash pod *sessions*) pod)) (build-session pod)))))
+    ;; Only the flows of the cluster's own sessions (multigr8-j31).
+    (when (and name (not (with-state (let ((record (gethash name *sessions*)))
+                                       (and record (session-here-p record))))))
+      (setf name nil))
     (when name
       (record-flow name flow)
       (when (explained-flow-p flow)
@@ -902,7 +922,7 @@ descriptor was reused, reading another connection's bytes."
                (multiple-value-bind (stream socket)
                    (open-connection (api-url *kube* "/") :tls (kube-tls *kube*))
                  (let ((path (flows-path)))
-                   (setf (gethash path *watch-seen*) (get-universal-time))
+                   (setf (gethash (watch-key path) *watch-seen*) (get-universal-time))
                    (unwind-protect
                         (progn
                           (write-head stream (format nil "GET ~A?watch=true HTTP/1.1" path)
@@ -918,7 +938,7 @@ descriptor was reused, reading another connection's bytes."
                                                (funcall next))
                                   while (and line *running*)
                                   when (plusp (length line))
-                                    do (setf (gethash path *watch-seen*) (get-universal-time))
+                                    do (setf (gethash (watch-key path) *watch-seen*) (get-universal-time))
                                        (when-let (flow (and (new-flow-line-p line)
                                                             (ignore-errors (parse-json line))))
                                          (flow-event flow)))))
@@ -952,10 +972,8 @@ descriptor was reused, reading another connection's bytes."
   (ignore-errors (adopt-sessions-into-projects))
   ;; Sessions that can't reach the GUI, with no hook URL, have their events
   ;; followed through the API instead (multigr8-ten).
-  (unless (config-hook-url *config*)
-    (follow-hook-streams))
-  (when (s3-enabled-p)
-    (deliver-s3-keys))
+  (follow-hook-streams)
+  (deliver-s3-keys)
   (dolist (record (with-state (alexandria:hash-table-values *sessions*)))
     (let ((claim (session-claim record))
           (pod (session-pod record))
@@ -1030,39 +1048,41 @@ was none before, or when the agent started over and its total fell."
 (defun save-ledger ()
   "Write the days that changed to the ledger's ConfigMap, every 10 s at most,
 making it the first time."
-  (when (and *ledger-dirty* (> (- (get-universal-time) *ledger-saved*) 10))
-    (let ((data (bt:with-lock-held (*ledger-lock*)
-                  (let ((data (obj)))
-                    (dolist (day *ledger-dirty* data)
-                      (setf (gethash day data) (format nil "~,6F" (gethash day *spend-ledger* 0))))
-                    (setf *ledger-dirty* '() *ledger-saved* (get-universal-time))
-                    data))))
-      (handler-case
-          (handler-case (kube-merge-patch (ledger-path +ledger-config-map+) (obj "data" data))
-            (kube-error (e)
-              (if (eql 404 (kube-error-status e))
-                  (kube-request "POST" (ledger-path)
-                                :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                           "metadata" (obj "name" +ledger-config-map+
-                                                           "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
-                                           "data" data))
-                  (error e))))
-        (error (e)
-          (log-warn "spend ledger: ~A" e)
-          ;; Try those days again next time.
-          (bt:with-lock-held (*ledger-lock*)
-            (setf *ledger-dirty* (union *ledger-dirty* (alexandria:hash-table-keys data) :test #'equal))))))))
+  (with-home
+    (when (and *ledger-dirty* (> (- (get-universal-time) *ledger-saved*) 10))
+      (let ((data (bt:with-lock-held (*ledger-lock*)
+                    (let ((data (obj)))
+                      (dolist (day *ledger-dirty* data)
+                        (setf (gethash day data) (format nil "~,6F" (gethash day *spend-ledger* 0))))
+                      (setf *ledger-dirty* '() *ledger-saved* (get-universal-time))
+                      data))))
+        (handler-case
+            (handler-case (kube-merge-patch (ledger-path +ledger-config-map+) (obj "data" data))
+              (kube-error (e)
+                (if (eql 404 (kube-error-status e))
+                    (kube-request "POST" (ledger-path)
+                                  :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                             "metadata" (obj "name" +ledger-config-map+
+                                                             "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                             "data" data))
+                    (error e))))
+          (error (e)
+            (log-warn "spend ledger: ~A" e)
+            ;; Try those days again next time.
+            (bt:with-lock-held (*ledger-lock*)
+              (setf *ledger-dirty* (union *ledger-dirty* (alexandria:hash-table-keys data) :test #'equal)))))))))
 
 (defun load-ledger ()
   "Read the ledger from its ConfigMap, if there is one."
-  (let ((data (handler-case (jget (kube-request "GET" (ledger-path +ledger-config-map+)) "data")
-                (error () nil))))
-    (when (hash-table-p data)
-      (bt:with-lock-held (*ledger-lock*)
-        (maphash (lambda (day usd)
-                   (let ((usd (ignore-errors (let ((*read-eval* nil) (*read-default-float-format* 'double-float)) (read-from-string usd)))))
-                     (when (realp usd) (setf (gethash day *spend-ledger*) usd))))
-                 data)))))
+  (with-home
+    (let ((data (handler-case (jget (kube-request "GET" (ledger-path +ledger-config-map+)) "data")
+                  (error () nil))))
+      (when (hash-table-p data)
+        (bt:with-lock-held (*ledger-lock*)
+          (maphash (lambda (day usd)
+                     (let ((usd (ignore-errors (let ((*read-eval* nil) (*read-default-float-format* 'double-float)) (read-from-string usd)))))
+                       (when (realp usd) (setf (gethash day *spend-ledger*) usd))))
+                   data))))))
 
 (defun spend-days (&optional (n 30))
   (bt:with-lock-held (*ledger-lock*) (ledger-days *spend-ledger* (get-universal-time) n)))
@@ -1110,27 +1130,35 @@ whose output is no longer recent isn't working (multigr8-dmy.16)."
         (changed record published)))))
 
 (defun spawn (name function)
-  (push (bt:make-thread (lambda ()
-                          (handler-case (funcall function)
-                            (error (e) (log-warn "~A stopped: ~A" name e))))
-                        :name name)
+  "Run FUNCTION in a thread called NAME, on the cluster bound now."
+  (push (cluster-thread name (lambda ()
+                               (handler-case (funcall function)
+                                 (error (e) (log-warn "~A stopped: ~A" name e)))))
         *threads*))
 
 (defun start-watches ()
   (setf *running* t)
   (load-ledger)
-  (let ((namespace (sessions-namespace))
-        (query `(("labelSelector" . ,+selector+))))
-    (spawn "watch claims"
-           (lambda () (list-and-watch (ns-path namespace "persistentvolumeclaims") #'claim-event
-                                      :query query :running (lambda () *running*)
-                                      :on-resync (lambda (items) (reset-kind :claim items)))))
-    (spawn "watch pods"
-           (lambda () (list-and-watch (ns-path namespace "pods") #'pod-event
-                                      :query query :running (lambda () *running*)
-                                      :on-resync (lambda (items) (reset-kind :pod items)))))
-    (when (eq (config-egress *config*) :gr8s)
-      (spawn "watch flows" #'watch-flows))
+  ;; Each cluster's sessions, their Pods and their flows (multigr8-j31).
+  (dolist (cluster (or *clusters* (list nil)))
+    (with-cluster (cluster)
+      (let ((namespace (sessions-namespace))
+            (query `(("labelSelector" . ,+selector+)))
+            (suffix (if (and cluster (not (eq cluster (home-cluster))))
+                        (format nil " on ~A" (cluster-name cluster))
+                        "")))
+        (spawn (format nil "watch claims~A" suffix)
+               (lambda () (list-and-watch (ns-path namespace "persistentvolumeclaims") #'claim-event
+                                          :query query :running (lambda () *running*)
+                                          :on-resync (lambda (items) (reset-kind :claim items))
+                                          :on-failure #'note-cluster-failure)))
+        (spawn (format nil "watch pods~A" suffix)
+               (lambda () (list-and-watch (ns-path namespace "pods") #'pod-event
+                                          :query query :running (lambda () *running*)
+                                          :on-resync (lambda (items) (reset-kind :pod items)))))
+        (when (eq (config-egress *config*) :gr8s)
+          (spawn (format nil "watch flows~A" suffix) #'watch-flows)))))
+  (progn
     (spawn "AgentSession controller" #'watch-agent-sessions)
     (spawn "watch missions" #'watch-missions)
     (spawn "watch projects" #'watch-projects)

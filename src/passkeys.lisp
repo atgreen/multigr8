@@ -155,25 +155,27 @@ it can't be used again."
 
 (defun read-passkeys ()
   "The passkeys, a list of {id, x, y, signCount, name, created}, or NIL."
-  (let ((data (handler-case (jget (kube-request "GET" (passkeys-path)) "data")
-                (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
-    (when (hash-table-p data)
-      (let ((json (jget data "credentials")) (mac (jget data "mac")))
-        (if (and (stringp json) (stringp mac) (constant-time-equal (sign json) mac))
-            (jlist (obj "list" (parse-json json)) "list")
-            (progn (log-warn "passkeys: the stored list isn't signed by this GUI; ignoring it") nil))))))
+  (with-home
+    (let ((data (handler-case (jget (kube-request "GET" (passkeys-path)) "data")
+                  (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
+      (when (hash-table-p data)
+        (let ((json (jget data "credentials")) (mac (jget data "mac")))
+          (if (and (stringp json) (stringp mac) (constant-time-equal (sign json) mac))
+              (jlist (obj "list" (parse-json json)) "list")
+              (progn (log-warn "passkeys: the stored list isn't signed by this GUI; ignoring it") nil)))))))
 
 (defun write-passkeys (passkeys)
-  (let* ((json (to-json (coerce passkeys 'vector)))
-         (data (obj "credentials" json "mac" (sign json))))
-    (handler-case (kube-merge-patch (passkeys-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +passkeys-config-map+
-                                                 "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
-                                 "data" data))))))
+  (with-home
+    (let* ((json (to-json (coerce passkeys 'vector)))
+           (data (obj "credentials" json "mac" (sign json))))
+      (handler-case (kube-merge-patch (passkeys-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +passkeys-config-map+
+                                                   "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                   "data" data)))))))
 
 ;;; Adding one (logged in already)
 

@@ -13,7 +13,15 @@
   "Where the API server is and how to authenticate to it."
   server namespace tls token token-file)
 
-(defvar *kube* nil "The cluster the GUI works on.")
+(defvar *kube* nil "The cluster the GUI works on: its own, or the one *CLUSTER* names.")
+
+(defvar *clusters* '()
+  "Every cluster sessions run on, CLUSTER structures (clusters.lisp), the GUI's own
+first (multigr8-j31).")
+
+(defvar *cluster* nil
+  "The cluster requests go to now, bound around what is done for one; NIL, the
+GUI's own.")
 
 (defparameter +service-account-directory+ "/var/run/secrets/kubernetes.io/serviceaccount/")
 
@@ -36,9 +44,11 @@
       (write-sequence octets out))
     path))
 
-(defun kubeconfig-kube ()
-  "The current context of the user's kubeconfig, as kubectl resolves it."
-  (let* ((text (uiop:run-program '("kubectl" "config" "view" "--raw" "--minify" "-o" "json")
+(defun kubeconfig-kube (&optional file)
+  "The current context of the user's kubeconfig, or of the kubeconfig FILE, as
+kubectl resolves it."
+  (let* ((text (uiop:run-program (append '("kubectl" "config" "view" "--raw" "--minify" "-o" "json")
+                                         (and file (list "--kubeconfig" file)))
                                  :output :string :error-output nil))
          (config (parse-json text))
          (cluster (jget config "clusters" 0 "cluster"))
@@ -140,7 +150,7 @@ server would keep it open. Returns the last resourceVersion seen."
                (let ((body (ignore-errors (parse-json (read-body stream headers)))))
                  (error 'kube-error :status status :reason (jget body "reason")
                                     :message (or (jget body "message") "watch refused"))))
-             (setf (gethash path *watch-seen*) (get-universal-time))
+             (setf (gethash (watch-key path) *watch-seen*) (get-universal-time))
              (loop with next = (make-line-reader stream headers)
                    for line = (handler-case
                                   (sb-sys:with-deadline (:seconds (+ timeout-seconds *watch-grace-seconds*))
@@ -151,7 +161,7 @@ server would keep it open. Returns the last resourceVersion seen."
                                   nil))
                    while line
                    when (plusp (length line))
-                     do (setf (gethash path *watch-seen*) (get-universal-time))
+                     do (setf (gethash (watch-key path) *watch-seen*) (get-universal-time))
                         (let* ((event (parse-json line))
                                (type (jget event "type"))
                                (object (jget event "object")))
@@ -168,16 +178,22 @@ server would keep it open. Returns the last resourceVersion seen."
       (ignore-errors (usocket:socket-close socket)))))
 
 (defun list-and-watch (path handler &key query (kube *kube*) (on-resync (constantly nil))
-                                       (running (constantly t)))
+                                       (running (constantly t)) (on-failure (constantly nil)))
   "Keep HANDLER told of every object at PATH: a list first (each item as ADDED,
 after ON-RESYNC with the listed objects), then watches from its resourceVersion,
 listing again when the server says the version is too old. Runs until RUNNING
-returns false; errors are logged and retried."
+returns false; errors are logged and retried. ON-FAILURE is called with the error
+when a list fails, and with NIL when one succeeds: a watch that ends, or a quiet one
+that times out, is listed again, which says whether the cluster is there."
   (loop while (funcall running)
         do (handler-case
-               (let* ((list (kube-request "GET" path :query query :kube kube))
+               (let* ((list (handler-case (kube-request "GET" path :query query :kube kube)
+                              (error (e)
+                                (funcall on-failure e)
+                                (error e))))
                       (version (jget list "metadata" "resourceVersion"))
                       (items (jlist list "items")))
+                 (funcall on-failure nil)
                  (funcall on-resync items)
                  (dolist (item items) (funcall handler "ADDED" item))
                  (loop while (funcall running)
@@ -185,10 +201,10 @@ returns false; errors are logged and retried."
                                                                  :resource-version version))))
              (kube-error (e)
                (unless (eql (kube-error-status e) 410)
-                 (log-warn "watch ~A: ~A" path e)
+                 (log-warn "watch ~A: ~A" (watch-key path) e)
                  (sleep 5)))
              (error (e)
-               (log-warn "watch ~A: ~A" path e)
+               (log-warn "watch ~A: ~A" (watch-key path) e)
                (sleep 5)))))
 
 ;;; Paths

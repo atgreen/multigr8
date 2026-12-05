@@ -20,6 +20,7 @@
                (:file "sessions")
                (:file "egress")
                (:file "state")
+               (:file "clusters")
                (:file "builds")
                (:file "s3")
                (:file "usage")

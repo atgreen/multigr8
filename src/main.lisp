@@ -111,6 +111,11 @@ since running session Pods hold tokens made from it."
 (defun start ()
   (setf *kube* (load-kube))
   (configure)
+  (setf *clusters* (load-clusters))
+  (dolist (cluster (rest *clusters*))
+    (log-info "cluster ~A: sessions in ~A on ~A~@[, projects ~{~A~^, ~}~]" (cluster-name cluster)
+              (config-namespace (cluster-config cluster)) (kube-server (cluster-kube cluster))
+              (cluster-projects cluster)))
   (log-info "multigr8 ~A: sessions in ~A on ~A, egress ~(~A~)~@[, dev toolkit ~A~]"
             +version+ (sessions-namespace) (kube-server *kube*) (config-egress *config*)
             (config-toolkit *config*))

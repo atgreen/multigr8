@@ -160,7 +160,20 @@ configured one, or names the host it was sent to."
 
 (define-condition not-found (error) ())
 
+(defun path-session (parts)
+  "The known session a request's path PARTS are about, or NIL."
+  (let ((name (cond ((and (member (first parts) '("api" "ws") :test #'equal) (equal (second parts) "sessions"))
+                     (third parts))
+                    ((equal (first parts) "hook") (second parts)))))
+    (and name (with-state (gethash name *sessions*)) name)))
+
 (defun dispatch (request)
+  "Route REQUEST, on its session's cluster when it is about one (multigr8-j31)."
+  (let ((session (path-session (path-parts (request-path request)))))
+    (with-cluster ((and session (cluster-of session)))
+      (dispatch-route request))))
+
+(defun dispatch-route (request)
   (let* ((method (request-method request))
          (parts (path-parts (request-path request)))
          (api (equal (first parts) "api")))
@@ -210,6 +223,8 @@ configured one, or names the host it was sent to."
                             "usageCeiling" *usage-ceiling*
                             "maxRunning" (or (config-max-running *config*) :null)
                             "namespace" (sessions-namespace)
+                            ;; Where sessions run (multigr8-j31).
+                            "clusters" (clusters-json)
                             "notify" (and (config-notify-url *config*) t))))
         ((route "GET" "api" "sessions") (respond-json request (sessions-json)))
         ((route "GET" "api" "missions") (respond-json request (missions-json)))
@@ -498,63 +513,64 @@ configured one, or names the host it was sent to."
 
 (defun serve-terminal (request name)
   "Relay the browser's WebSocket to `tmux attach` in session NAME's Pod."
-  (websocket-handshake request)
-  (let* ((browser (request-stream request))
-         (lock (bt:make-lock "terminal writes"))
-         (exec nil)
-         (done nil))
-    (flet ((send (opcode data)
-             (bt:with-lock-held (lock)
-               (unless done (ws-write-frame browser opcode data))))
-           (finish ()
-             (setf done t)
-             (when exec (exec-close exec))))
-      (handler-case
-          (setf exec (open-exec (sessions-namespace) name "agent"
-                                (append (session-tmux) '("attach-session" "-t" "main"))
-                                :tty t))
-        (error (e)
-          (send +ws-text+ (to-json (obj "type" "error" "message" (princ-to-string e))))
-          (ws-close browser :code 1011)
-          (return-from serve-terminal)))
-      (log-info "terminal opened on ~A from ~A" name (request-address request))
-      (count-terminal 1)
-      (let ((pump (bt:make-thread
-                   (lambda ()
-                     (let ((last-ping (get-universal-time)))
-                       (exec-pump exec
-                                  (lambda (data) (send +ws-binary+ data))
-                                  :idle-seconds 5
-                                  :on-idle (lambda ()
-                                             (when (> (- (get-universal-time) last-ping) 25)
-                                               (setf last-ping (get-universal-time))
-                                               (ignore-errors (exec-ping exec))
-                                               (ignore-errors (send +ws-ping+ #()))))))
-                     (ignore-errors (send +ws-text+ (to-json (obj "type" "exit"))))
-                     (bt:with-lock-held (lock)
-                       (unless done (ws-close browser)))
-                     (setf done t))
-                   :name (format nil "terminal ~A" name))))
-        (unwind-protect
-             (handler-case
-                 (loop until done
-                       do (multiple-value-bind (opcode payload) (ws-read-message browser)
-                            (cond ((or (null opcode) (eq opcode :close)) (return))
-                                  ((= opcode +ws-binary+) (exec-write exec payload))
-                                  ((= opcode +ws-text+)
-                                   (let ((message (ignore-errors (parse-json payload))))
-                                     (cond ((equal (jget message "type") "resize")
-                                            (let ((cols (jget message "cols")) (rows (jget message "rows")))
-                                              (when (and (integerp cols) (integerp rows)
-                                                         (< 0 cols 1000) (< 0 rows 500))
-                                                (exec-resize exec cols rows))))
-                                           ((equal (jget message "type") "input")
-                                            (exec-write exec (or (jget message "data") "")))))))))
-               (error () nil))
-          (finish)
-          (count-terminal -1)
-          (ignore-errors (bt:join-thread pump))
-          (log-info "terminal closed on ~A" name))))))
+  (with-session-cluster (name)
+    (websocket-handshake request)
+    (let* ((browser (request-stream request))
+           (lock (bt:make-lock "terminal writes"))
+           (exec nil)
+           (done nil))
+      (flet ((send (opcode data)
+               (bt:with-lock-held (lock)
+                 (unless done (ws-write-frame browser opcode data))))
+             (finish ()
+               (setf done t)
+               (when exec (exec-close exec))))
+        (handler-case
+            (setf exec (open-exec (sessions-namespace) name "agent"
+                                  (append (session-tmux) '("attach-session" "-t" "main"))
+                                  :tty t))
+          (error (e)
+            (send +ws-text+ (to-json (obj "type" "error" "message" (princ-to-string e))))
+            (ws-close browser :code 1011)
+            (return-from serve-terminal)))
+        (log-info "terminal opened on ~A from ~A" name (request-address request))
+        (count-terminal 1)
+        (let ((pump (bt:make-thread
+                     (lambda ()
+                       (let ((last-ping (get-universal-time)))
+                         (exec-pump exec
+                                    (lambda (data) (send +ws-binary+ data))
+                                    :idle-seconds 5
+                                    :on-idle (lambda ()
+                                               (when (> (- (get-universal-time) last-ping) 25)
+                                                 (setf last-ping (get-universal-time))
+                                                 (ignore-errors (exec-ping exec))
+                                                 (ignore-errors (send +ws-ping+ #()))))))
+                       (ignore-errors (send +ws-text+ (to-json (obj "type" "exit"))))
+                       (bt:with-lock-held (lock)
+                         (unless done (ws-close browser)))
+                       (setf done t))
+                     :name (format nil "terminal ~A" name))))
+          (unwind-protect
+               (handler-case
+                   (loop until done
+                         do (multiple-value-bind (opcode payload) (ws-read-message browser)
+                              (cond ((or (null opcode) (eq opcode :close)) (return))
+                                    ((= opcode +ws-binary+) (exec-write exec payload))
+                                    ((= opcode +ws-text+)
+                                     (let ((message (ignore-errors (parse-json payload))))
+                                       (cond ((equal (jget message "type") "resize")
+                                              (let ((cols (jget message "cols")) (rows (jget message "rows")))
+                                                (when (and (integerp cols) (integerp rows)
+                                                           (< 0 cols 1000) (< 0 rows 500))
+                                                  (exec-resize exec cols rows))))
+                                             ((equal (jget message "type") "input")
+                                              (exec-write exec (or (jget message "data") "")))))))))
+                 (error () nil))
+            (finish)
+            (count-terminal -1)
+            (ignore-errors (bt:join-thread pump))
+            (log-info "terminal closed on ~A" name)))))))
 
 ;;; The listener
 

@@ -89,6 +89,39 @@ names cpuRequest or memoryRequest."
 
 (defvar *config* (make-config))
 
+;;; Clusters (multigr8-j31; clusters.lisp): what requests go to is bound around
+;;; what is done for one cluster's sessions.
+
+(defstruct cluster
+  name kube config
+  ;; The projects whose sessions start here (multigr8-j31.2).
+  (projects '())
+  ;; Why it can't be reached now, a string; NIL while it can.
+  (failure nil))
+
+(defun home-cluster () (first *clusters*))
+
+(defun call-with-cluster (cluster function)
+  (if cluster
+      (let ((*cluster* cluster)
+            (*kube* (cluster-kube cluster))
+            (*config* (cluster-config cluster)))
+        (funcall function))
+      (funcall function)))
+
+(defmacro with-cluster ((cluster) &body body)
+  "BODY with requests going to CLUSTER; NIL leaves them where they go now."
+  `(call-with-cluster ,cluster (lambda () ,@body)))
+
+(defmacro with-home (&body body)
+  "BODY on the GUI's own cluster, where its own state is."
+  `(with-cluster ((home-cluster)) ,@body))
+
+(defmacro with-session-cluster ((name) &body body)
+  "BODY with requests going to session NAME's cluster."
+  `(with-cluster ((cluster-of ,name)) ,@body))
+
+
 (defun find-size (name)
   (and name (plusp (length name))
        (find name (config-sizes *config*) :key #'size-name :test #'string=)))
@@ -518,15 +551,16 @@ once, not when the watch catches up, which a dead watch never does (multigr8-fx2
 (defun create-pod-for (claim)
   "Make the Pod of the session CLAIM records. One that already exists is the one
 the GUI meant to make, missed by its watch: it is taken as made."
-  (let* ((name (object-name claim))
-         (spec (claim-spec claim))
-         (credentials (prepare-egress name spec)))
-    (pod-made (handler-case
-                  (kube-request "POST" (ns-path (sessions-namespace) "pods")
-                                :body (build-pod name spec :credentials credentials :login (session-login spec)
-                                                 :refused (refused-hosts claim)))
-                (kube-error (e)
-                  (if (eql (kube-error-status e) 409) (get-pod name) (error e)))))))
+  (with-session-cluster ((object-name claim))
+    (let* ((name (object-name claim))
+           (spec (claim-spec claim))
+           (credentials (prepare-egress name spec)))
+      (pod-made (handler-case
+                    (kube-request "POST" (ns-path (sessions-namespace) "pods")
+                                  :body (build-pod name spec :credentials credentials :login (session-login spec)
+                                                   :refused (refused-hosts claim)))
+                  (kube-error (e)
+                    (if (eql (kube-error-status e) 409) (get-pod name) (error e))))))))
 
 (defun start-due-p (spec &optional (now (get-universal-time)))
   "True unless SPEC asks to start later than NOW."
@@ -620,10 +654,11 @@ BAD-REQUEST for anything else (multigr8-bl1.5)."
 
 (defun set-session-tags (name tags)
   "Give session NAME the tags TAGS; its claim keeps them."
-  (let ((tags (validate-tags tags)))
-    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                      (obj "metadata" (obj "annotations" (obj (note "tags") (to-json (coerce tags 'vector))))))
-    name))
+  (with-session-cluster (name)
+    (let ((tags (validate-tags tags)))
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                        (obj "metadata" (obj "annotations" (obj (note "tags") (to-json (coerce tags 'vector))))))
+      name)))
 
 (defun validate-mission-name (mission)
   "MISSION, a Mission's name to move a session to, or \"\" for none; BAD-REQUEST else."
@@ -638,35 +673,39 @@ BAD-REQUEST for anything else (multigr8-bl1.5)."
 (defun set-session-mission (name mission)
   "Move session NAME to MISSION, or out of any for \"\": its claim's annotation and
 label, and its Pod's label (multigr8-eco.3)."
-  (validate-mission-name mission)
-  (let ((label (if (string= mission "") :null mission)))
-    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                      (obj "metadata" (obj "annotations" (obj (note "mission") mission)
-                                           "labels" (obj +label-mission+ label))))
-    (ignore-errors
-     (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
-                       (obj "metadata" (obj "labels" (obj +label-mission+ label))))))
-  name)
+  (with-session-cluster (name)
+    (validate-mission-name mission)
+    (let ((label (if (string= mission "") :null mission)))
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                        (obj "metadata" (obj "annotations" (obj (note "mission") mission)
+                                             "labels" (obj +label-mission+ label))))
+      (ignore-errors
+       (kube-merge-patch (ns-path (sessions-namespace) "pods" name)
+                         (obj "metadata" (obj "labels" (obj +label-mission+ label))))))
+    name))
 
 (defun set-desired (name desired)
-  (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                    (obj "metadata" (obj "annotations" (obj (note "desired") desired)))))
+  (with-session-cluster (name)
+    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                      (obj "metadata" (obj "annotations" (obj (note "desired") desired))))))
 
 (defun delete-pod (name)
-  (kube-request "DELETE" (ns-path (sessions-namespace) "pods" name) :not-found nil
-                                                                    :query '(("gracePeriodSeconds" . "5"))))
+  (with-session-cluster (name)
+    (kube-request "DELETE" (ns-path (sessions-namespace) "pods" name) :not-found nil
+                                                                      :query '(("gracePeriodSeconds" . "5")))))
 
 (defun start-session (name)
   "Run a stopped session again on its claim."
-  (let ((claim (or (get-claim name) (bad-request "no session ~A" name))))
-    (set-desired name "running")
-    (let ((pod (get-pod name)))
-      (when (and pod (member (jget pod "status" "phase") '("Succeeded" "Failed") :test #'equal))
-        (delete-pod name)
-        (wait-for-pod-gone name))
-      (unless (and pod (not (member (jget pod "status" "phase") '("Succeeded" "Failed") :test #'equal)))
-        (create-pod-for claim)))
-    name))
+  (with-session-cluster (name)
+    (let ((claim (or (get-claim name) (bad-request "no session ~A" name))))
+      (set-desired name "running")
+      (let ((pod (get-pod name)))
+        (when (and pod (member (jget pod "status" "phase") '("Succeeded" "Failed") :test #'equal))
+          (delete-pod name)
+          (wait-for-pod-gone name))
+        (unless (and pod (not (member (jget pod "status" "phase") '("Succeeded" "Failed") :test #'equal)))
+          (create-pod-for claim)))
+      name)))
 
 (defun wait-for-pod-gone (name &key (seconds 60))
   (loop repeat (* 2 seconds)
@@ -675,11 +714,12 @@ label, and its Pod's label (multigr8-eco.3)."
 
 (defun stop-session (name)
   "Delete the session's Pod and keep its claim."
-  (unless (get-claim name) (bad-request "no session ~A" name))
-  (set-desired name "stopped")
-  (delete-pod name)
-  (release-egress name)
-  name)
+  (with-session-cluster (name)
+    (unless (get-claim name) (bad-request "no session ~A" name))
+    (set-desired name "stopped")
+    (delete-pod name)
+    (release-egress name)
+    name))
 
 (defparameter +max-input-bytes+ 4096)
 
@@ -696,29 +736,32 @@ terminal). BAD-REQUEST else."
 (defun send-input (name text &key enter)
   "Type TEXT into session NAME's agent window, as keys, then Enter when ENTER
 (multigr8-eco.1). Run by exec with no shell between, so nothing in TEXT is a command."
-  (validate-input text :enter enter)
-  (when (plusp (length text))
-    (multiple-value-bind (out failure)
-        (exec-run (sessions-namespace) name "agent" (append (session-tmux) (list "send-keys" "-t" "main" "-l" text)))
-      (when failure (bad-request "couldn't type into ~A: ~A" name (or failure out)))))
-  (when enter
-    (exec-run (sessions-namespace) name "agent" (append (session-tmux) '("send-keys" "-t" "main" "Enter"))))
-  name)
+  (with-session-cluster (name)
+    (validate-input text :enter enter)
+    (when (plusp (length text))
+      (multiple-value-bind (out failure)
+          (exec-run (sessions-namespace) name "agent" (append (session-tmux) (list "send-keys" "-t" "main" "-l" text)))
+        (when failure (bad-request "couldn't type into ~A: ~A" name (or failure out)))))
+    (when enter
+      (exec-run (sessions-namespace) name "agent" (append (session-tmux) '("send-keys" "-t" "main" "Enter"))))
+    name))
 
 (defun restart-session (name)
   "Stop session NAME and start it again on its workspace."
-  (stop-session name)
-  (wait-for-pod-gone name)
-  (start-session name))
+  (with-session-cluster (name)
+    (stop-session name)
+    (wait-for-pod-gone name)
+    (start-session name)))
 
 (defun delete-session (name)
   "Delete the session: Pod, claim, policy and history."
-  (ignore-errors (set-desired name "deleted"))
-  (delete-pod name)
-  (release-egress name)
-  (kube-request "DELETE" (ns-path (sessions-namespace) "persistentvolumeclaims" name) :not-found nil)
-  (forget-session-history name)
-  name)
+  (with-session-cluster (name)
+    (ignore-errors (set-desired name "deleted"))
+    (delete-pod name)
+    (release-egress name)
+    (kube-request "DELETE" (ns-path (sessions-namespace) "persistentvolumeclaims" name) :not-found nil)
+    (forget-session-history name)
+    name))
 
 ;;; Recovery
 
@@ -772,17 +815,18 @@ read. Listed by name, as the GUI may list nodes (for capacity) but not get one."
 (defun reconcile-session (claim pod)
   "Make the Pod a running session's claim is missing, or one lost with its node.
 Returns what it did, or NIL."
-  (when (and (equal (annotation claim (note "desired")) "running")
-             (not (jget claim "metadata" "deletionTimestamp")))
-    (cond ((null pod)
-           (create-pod-for claim)
-           :created)
-          ((pod-lost-p pod :node (and (equal (jget pod "status" "phase") "Unknown")
-                                      (pod-node pod)))
-           (delete-pod (object-name claim))
-           (wait-for-pod-gone (object-name claim))
-           (create-pod-for claim)
-           :replaced))))
+  (with-session-cluster ((object-name claim))
+    (when (and (equal (annotation claim (note "desired")) "running")
+               (not (jget claim "metadata" "deletionTimestamp")))
+      (cond ((null pod)
+             (create-pod-for claim)
+             :created)
+            ((pod-lost-p pod :node (and (equal (jget pod "status" "phase") "Unknown")
+                                        (pod-node pod)))
+             (delete-pod (object-name claim))
+             (wait-for-pod-gone (object-name claim))
+             (create-pod-for claim)
+             :replaced)))))
 
 ;;; Fork (docs/prd.md, Phase 10; multigr8-uuz.5): a new session on a copy of a
 ;;; session's claim, its working tree and its agent's conversation, the parent left
@@ -867,24 +911,26 @@ echo \"restored $stamp\""
 
 (defun session-snapshots (name)
   "Session NAME's snapshots, oldest first, from its claim."
-  (let ((record (or (session-record name) (bad-request "no session ~A" name))))
-    (remove "" (uiop:split-string (or (annotation (session-claim record) (note "snapshots")) "") :separator " ")
-            :test #'string=)))
+  (with-session-cluster (name)
+    (let ((record (or (session-record name) (bad-request "no session ~A" name))))
+      (remove "" (uiop:split-string (or (annotation (session-claim record) (note "snapshots")) "") :separator " ")
+              :test #'string=))))
 
 (defun take-snapshot (name)
   "Snapshot running session NAME, and note it on its claim and timeline."
-  (let ((stamp (multiple-value-bind (s mi h d mo y) (decode-universal-time (get-universal-time) 0)
-                 (format nil "~4,'0D~2,'0D~2,'0D-~2,'0D~2,'0D~2,'0D" y mo d h mi s))))
-    (multiple-value-bind (out failure)
-        (ignore-errors (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +snapshot-script+ "snapshot" stamp)))
-      (when (and (null failure) out (search stamp out))
-        (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                          (obj "metadata" (obj "annotations"
-                                               (obj (note "snapshots")
-                                                    (format nil "~{~A~^ ~}" (add-snapshot-stamp (session-snapshots name) stamp))))))
-        (let ((record (session-record name)))
-          (when record (timeline-add record "snapshot" stamp)))
-        stamp))))
+  (with-session-cluster (name)
+    (let ((stamp (multiple-value-bind (s mi h d mo y) (decode-universal-time (get-universal-time) 0)
+                   (format nil "~4,'0D~2,'0D~2,'0D-~2,'0D~2,'0D~2,'0D" y mo d h mi s))))
+      (multiple-value-bind (out failure)
+          (ignore-errors (exec-run (sessions-namespace) name "agent" (list "sh" "-c" +snapshot-script+ "snapshot" stamp)))
+        (when (and (null failure) out (search stamp out))
+          (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                            (obj "metadata" (obj "annotations"
+                                                 (obj (note "snapshots")
+                                                      (format nil "~{~A~^ ~}" (add-snapshot-stamp (session-snapshots name) stamp))))))
+          (let ((record (session-record name)))
+            (when record (timeline-add record "snapshot" stamp)))
+          stamp)))))
 
 (defun copier-pod (fork parent &key snapshot)
   "The Pod copying PARENT's claim into FORK's, then, for a rewind, restoring
@@ -917,30 +963,31 @@ parent's claim read-only."
   "Fork session PARENT, as it is or, given SNAPSHOT, as it was then: a stopped
 session on an empty claim, filled by a copier Pod, then started. Returns the fork's
 name at once; it starts when the copy is done."
-  (when snapshot
-    (unless (and (snapshot-stamp-p snapshot) (member snapshot (session-snapshots parent) :test #'equal))
-      (bad-request "~A has no snapshot ~A" parent snapshot)))
-  (let* ((claim (or (get-claim parent) (bad-request "no session ~A" parent)))
-         (fork (create-session (fork-spec (claim-spec claim) parent :snapshot snapshot) :start nil)))
-    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" fork)
-                      (obj "metadata" (obj "annotations" (obj (note "forked-from") parent))))
-    (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent :snapshot snapshot))
-    (audit parent (if snapshot "rewind" "fork")
-           (format nil "~:[forked it~;rewound it, as of ~:*~A,~] into ~A" snapshot fork) :user "operator")
-    (audit fork "fork" (format nil "copying ~A's workspace and conversation" parent))
-    (spawn "fork copy"
-           (lambda ()
-             (let* ((copier (format nil "~A-copy" fork))
-                    (phase (loop repeat (floor +fork-copy-seconds+ 2)
-                                 for phase = (ignore-errors (jget (get-pod copier) "status" "phase"))
-                                 until (member phase '("Succeeded" "Failed") :test #'equal)
-                                 do (sleep 2)
-                                 finally (return phase))))
-               (ignore-errors (delete-pod copier))
-               (if (equal phase "Succeeded")
-                   (handler-case (progn (start-session fork)
-                                        (audit fork "start" (format nil "started on a copy of ~A" parent)))
-                     (error (e) (audit fork "fork" (format nil "copied, but could not start: ~A" e))))
-                   (audit fork "fork" (format nil "the copy of ~A ~:[did not finish in time~;failed~]; it stays stopped"
-                                              parent (equal phase "Failed")))))))
-    fork))
+  (with-session-cluster (parent)
+    (when snapshot
+      (unless (and (snapshot-stamp-p snapshot) (member snapshot (session-snapshots parent) :test #'equal))
+        (bad-request "~A has no snapshot ~A" parent snapshot)))
+    (let* ((claim (or (get-claim parent) (bad-request "no session ~A" parent)))
+           (fork (create-session (fork-spec (claim-spec claim) parent :snapshot snapshot) :start nil)))
+      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" fork)
+                        (obj "metadata" (obj "annotations" (obj (note "forked-from") parent))))
+      (kube-request "POST" (ns-path (sessions-namespace) "pods") :body (copier-pod fork parent :snapshot snapshot))
+      (audit parent (if snapshot "rewind" "fork")
+             (format nil "~:[forked it~;rewound it, as of ~:*~A,~] into ~A" snapshot fork) :user "operator")
+      (audit fork "fork" (format nil "copying ~A's workspace and conversation" parent))
+      (spawn "fork copy"
+             (lambda ()
+               (let* ((copier (format nil "~A-copy" fork))
+                      (phase (loop repeat (floor +fork-copy-seconds+ 2)
+                                   for phase = (ignore-errors (jget (get-pod copier) "status" "phase"))
+                                   until (member phase '("Succeeded" "Failed") :test #'equal)
+                                   do (sleep 2)
+                                   finally (return phase))))
+                 (ignore-errors (delete-pod copier))
+                 (if (equal phase "Succeeded")
+                     (handler-case (progn (start-session fork)
+                                          (audit fork "start" (format nil "started on a copy of ~A" parent)))
+                       (error (e) (audit fork "fork" (format nil "copied, but could not start: ~A" e))))
+                     (audit fork "fork" (format nil "the copy of ~A ~:[did not finish in time~;failed~]; it stays stopped"
+                                                parent (equal phase "Failed")))))))
+      fork)))

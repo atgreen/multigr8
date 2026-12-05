@@ -22,11 +22,6 @@ hook port takes at its own path (multigr8-9j9.1).")
 (defparameter +hook-reconnect-lines+ 1000
   "How far back a reconnecting stream reads, for the events it missed.")
 
-(defvar *hook-streams* (make-hash-table :test 'equal :synchronized t)
-  "The sessions whose events are being followed, by name.")
-
-(defvar *hook-lines-dropped* 0 "Lines dropped since the GUI started: too long or malformed.")
-
 (defun note-hook-line-dropped ()
   (bt:with-lock-held (*health-lock*) (incf *hook-lines-dropped*)))
 
@@ -93,52 +88,54 @@ with each whole line as a string; a line longer than +HOOK-LINE-MAX+ is dropped.
 stream. The first connection starts at the file's end: what came before is the
 state the Pod's annotations already hold. A reconnection reads back far enough to
 find what it missed, by id, so nothing is applied twice."
-  (let ((last-id nil)
-        (pause 1))
-    (unwind-protect
-         (loop while (and *running* (session-running-p name))
-               do (handler-case
-                      (let ((exec (open-exec (sessions-namespace) name "agent"
-                                             (list "sh" "-c" "exec tail -n \"$1\" -F -- \"$2\" 2>/dev/null"
-                                                   "sh" (if last-id (princ-to-string +hook-reconnect-lines+) "0")
-                                                   +hook-events-file+)
-                                             :stdin nil)))
-                        (unless last-id (setf last-id 0))
-                        (unwind-protect
-                             (exec-pump exec
-                                        (hook-line-reader
-                                         (lambda (line)
-                                           (multiple-value-bind (id state body) (parse-hook-line line)
-                                             (cond ((null id) (note-hook-line-dropped))
-                                                   ((> id last-id)
-                                                    (setf last-id id pause 1)
-                                                    (if (string= state "build")
-                                                        (bt:make-thread (lambda ()
-                                                                          (handler-case (build-from-events name body)
-                                                                            (error (e) (log-warn "session ~A: a build: ~A" name e))))
-                                                                        :name (format nil "build for ~A" name))
-                                                        (handler-case (apply-hook-event name state body)
-                                                          (error () (note-hook-line-dropped)))))))))
-                                        :idle-seconds 5
-                                        :on-idle (lambda ()
-                                                   (unless (and *running* (session-running-p name))
-                                                     (exec-close exec))))
-                          (exec-close exec)))
-                    (error (e) (log-warn "session ~A: its events: ~A" name e)))
-                  (when (and *running* (session-running-p name))
-                    (sleep pause)
-                    (setf pause (min 30 (* 2 pause)))))
-      (remhash name *hook-streams*))))
+  (with-session-cluster (name)
+    (let ((last-id nil)
+          (pause 1))
+      (unwind-protect
+           (loop while (and *running* (session-running-p name))
+                 do (handler-case
+                        (let ((exec (open-exec (sessions-namespace) name "agent"
+                                               (list "sh" "-c" "exec tail -n \"$1\" -F -- \"$2\" 2>/dev/null"
+                                                     "sh" (if last-id (princ-to-string +hook-reconnect-lines+) "0")
+                                                     +hook-events-file+)
+                                               :stdin nil)))
+                          (unless last-id (setf last-id 0))
+                          (unwind-protect
+                               (exec-pump exec
+                                          (hook-line-reader
+                                           (lambda (line)
+                                             (multiple-value-bind (id state body) (parse-hook-line line)
+                                               (cond ((null id) (note-hook-line-dropped))
+                                                     ((> id last-id)
+                                                      (setf last-id id pause 1)
+                                                      (if (string= state "build")
+                                                          (bt:make-thread (lambda ()
+                                                                            (handler-case (build-from-events name body)
+                                                                              (error (e) (log-warn "session ~A: a build: ~A" name e))))
+                                                                          :name (format nil "build for ~A" name))
+                                                          (handler-case (apply-hook-event name state body)
+                                                            (error () (note-hook-line-dropped)))))))))
+                                          :idle-seconds 5
+                                          :on-idle (lambda ()
+                                                     (unless (and *running* (session-running-p name))
+                                                       (exec-close exec))))
+                            (exec-close exec)))
+                      (error (e) (log-warn "session ~A: its events: ~A" name e)))
+                    (when (and *running* (session-running-p name))
+                      (sleep pause)
+                      (setf pause (min 30 (* 2 pause)))))
+        (remhash name *hook-streams*)))))
 
 (defun follow-hook-streams ()
-  "Follow the events of every running session not yet followed (from housekeeping,
-when sessions have no hook URL to post to)."
+  "Follow the events of every running session not yet followed whose cluster gives
+its sessions no hook URL to post to (from housekeeping)."
   (dolist (name (with-state (loop for record being the hash-values of *sessions*
                                   when (and (session-claim record)
                                             (equal "Running" (jget (session-pod record) "status" "phase")))
                                     collect (session-name record))))
     ;; Marked before its thread starts, which unmarks it as it ends.
-    (unless (gethash name *hook-streams*)
+    (unless (or (gethash name *hook-streams*)
+                (with-session-cluster (name) (config-hook-url *config*)))
       (setf (gethash name *hook-streams*) t)
       (bt:make-thread (lambda ()
                         (handler-case (follow-hook-events name)

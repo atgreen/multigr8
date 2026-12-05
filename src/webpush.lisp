@@ -208,25 +208,27 @@ secret AUTH: the aes128gcm body, one record."
 (defun push-path () (ns-path (sessions-namespace) "configmaps" +push-config-map+))
 
 (defun read-push-subscriptions ()
-  (let ((data (handler-case (jget (kube-request "GET" (push-path)) "data")
-                (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
-    (when (hash-table-p data)
-      (let ((json (jget data "subscriptions")) (mac (jget data "mac")))
-        (if (and (stringp json) (stringp mac) (constant-time-equal (sign json) mac))
-            (jlist (obj "list" (parse-json json)) "list")
-            (progn (log-warn "web push: the stored subscriptions aren't signed by this GUI; ignoring them") nil))))))
+  (with-home
+    (let ((data (handler-case (jget (kube-request "GET" (push-path)) "data")
+                  (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
+      (when (hash-table-p data)
+        (let ((json (jget data "subscriptions")) (mac (jget data "mac")))
+          (if (and (stringp json) (stringp mac) (constant-time-equal (sign json) mac))
+              (jlist (obj "list" (parse-json json)) "list")
+              (progn (log-warn "web push: the stored subscriptions aren't signed by this GUI; ignoring them") nil)))))))
 
 (defun write-push-subscriptions (subscriptions)
-  (let* ((json (to-json (coerce subscriptions 'vector)))
-         (data (obj "subscriptions" json "mac" (sign json))))
-    (handler-case (kube-merge-patch (push-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +push-config-map+
-                                                 "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
-                                 "data" data))))))
+  (with-home
+    (let* ((json (to-json (coerce subscriptions 'vector)))
+           (data (obj "subscriptions" json "mac" (sign json))))
+      (handler-case (kube-merge-patch (push-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +push-config-map+
+                                                   "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                   "data" data)))))))
 
 (defvar *push-insecure* nil "Allow http push endpoints: for tests (MULTIGR8_PUSH_INSECURE).")
 

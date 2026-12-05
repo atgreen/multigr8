@@ -48,15 +48,16 @@ schedule or state."
 
 (defun read-templates ()
   "The templates, by key."
-  (let ((data (handler-case (jget (kube-request "GET" (templates-path)) "data")
-                (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
-    (let ((templates (obj)))
-      (when (hash-table-p data)
-        (maphash (lambda (key json)
-                   (let ((template (ignore-errors (parse-json json))))
-                     (when (hash-table-p template) (setf (gethash key templates) template))))
-                 data))
-      templates)))
+  (with-home
+    (let ((data (handler-case (jget (kube-request "GET" (templates-path)) "data")
+                  (kube-error (e) (if (eql 404 (kube-error-status e)) nil (error e))))))
+      (let ((templates (obj)))
+        (when (hash-table-p data)
+          (maphash (lambda (key json)
+                     (let ((template (ignore-errors (parse-json json))))
+                       (when (hash-table-p template) (setf (gethash key templates) template))))
+                   data))
+        templates))))
 
 (defun templates-json ()
   (let ((templates (read-templates)))
@@ -68,24 +69,26 @@ schedule or state."
 
 (defun save-template (name kind spec)
   "Keep SPEC, of a session or mission (KIND), as template NAME; its key."
-  (let* ((key (template-key name))
-         (template (validate-template
-                    (obj "kind" kind "name" name
-                         "spec" (if (equal kind "mission") (mission-template spec) (session-template spec)))))
-         (data (obj key (to-json template))))
-    (handler-case (kube-merge-patch (templates-path) (obj "data" data))
-      (kube-error (e)
-        (unless (eql 404 (kube-error-status e)) (error e))
-        (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
-                      :body (obj "apiVersion" "v1" "kind" "ConfigMap"
-                                 "metadata" (obj "name" +templates-config-map+
-                                                 "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
-                                 "data" data))))
-    key))
+  (with-home
+    (let* ((key (template-key name))
+           (template (validate-template
+                      (obj "kind" kind "name" name
+                           "spec" (if (equal kind "mission") (mission-template spec) (session-template spec)))))
+           (data (obj key (to-json template))))
+      (handler-case (kube-merge-patch (templates-path) (obj "data" data))
+        (kube-error (e)
+          (unless (eql 404 (kube-error-status e)) (error e))
+          (kube-request "POST" (ns-path (sessions-namespace) "configmaps")
+                        :body (obj "apiVersion" "v1" "kind" "ConfigMap"
+                                   "metadata" (obj "name" +templates-config-map+
+                                                   "labels" (obj "app.kubernetes.io/managed-by" "multigr8"))
+                                   "data" data))))
+      key)))
 
 (defun delete-template (key)
-  (kube-merge-patch (templates-path) (obj "data" (obj key :null)))
-  (obj "deleted" key))
+  (with-home
+    (kube-merge-patch (templates-path) (obj "data" (obj key :null)))
+    (obj "deleted" key)))
 
 (defun use-template (key)
   "Make what template KEY keeps: {kind, name}."

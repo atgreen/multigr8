@@ -220,8 +220,9 @@ for; a plan with no items is refused, on status.refused."
                (null (jlist object "status" "plan"))
                (null (jget object "status" "refused"))
                record (equal "finished" (session-state record)))
-      (let* ((text (ignore-errors (exec-run (sessions-namespace) plan-session "agent"
-                                            '("sh" "-c" "cat ~/work/.multigr8/plan.md 2>/dev/null"))))
+      (let* ((text (ignore-errors (with-session-cluster (plan-session)
+                                    (exec-run (sessions-namespace) plan-session "agent"
+                                              '("sh" "-c" "cat ~/work/.multigr8/plan.md 2>/dev/null")))))
              (items (parse-plan-items (or text ""))))
         (log-info "mission ~A: the plan has ~D items" mission (length items))
         (kube-merge-patch (missions-path mission "status")
@@ -550,8 +551,9 @@ discarded; housekeeping deletes them after *DISCARD-SECONDS*."
     (dolist (name (remove keep names :test #'equal))
       (ignore-errors (stop-session name))
       (audit name "discard" (format nil "stopped it: ~A was kept instead" keep) :user "operator")
-      (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                        (obj "metadata" (obj "annotations" (obj (note "discarded") (iso-time))))))
+      (with-session-cluster (name)
+        (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                          (obj "metadata" (obj "annotations" (obj (note "discarded") (iso-time)))))))
     (ignore-errors (kube-merge-patch (missions-path mission "status") (obj "status" (obj "kept" keep))))
     (obj "kept" keep "discarded" (coerce (remove keep names :test #'equal) 'vector))))
 
@@ -688,17 +690,21 @@ working is stopped or paused first."
 
 (defun release-mission-session (name)
   "Make session NAME a plain session: no mission names it, and none owns its claim."
-  (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
-                    (obj "metadata" (obj "labels" (obj +label-mission+ :null)
-                                         "annotations" (obj (note "mission") "")
-                                         "ownerReferences" :null))))
+  (with-session-cluster (name)
+    (kube-merge-patch (ns-path (sessions-namespace) "persistentvolumeclaims" name)
+                      (obj "metadata" (obj "labels" (obj +label-mission+ :null)
+                                           "annotations" (obj (note "mission") "")
+                                           "ownerReferences" :null)))))
 
 (defun mission-claims (mission)
   "The claims of MISSION's sessions, listed from the API: those made a moment ago,
 or that this GUI hasn't seen, too."
-  (jlist (kube-request "GET" (ns-path (sessions-namespace) "persistentvolumeclaims")
-                       :query `(("labelSelector" . ,(format nil "~A=~A" +label-mission+ mission))))
-         "items"))
+  ;; On every cluster: a mission's sessions start on their projects' (multigr8-j31).
+  (loop for cluster in (or *clusters* (list nil))
+        append (with-cluster (cluster)
+                 (jlist (kube-request "GET" (ns-path (sessions-namespace) "persistentvolumeclaims")
+                                      :query `(("labelSelector" . ,(format nil "~A=~A" +label-mission+ mission))))
+                        "items"))))
 
 (defun delete-mission (name &key keep-sessions)
   "Delete mission NAME and, unless KEEP-SESSIONS, its sessions and their workspaces.

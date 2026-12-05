@@ -176,6 +176,37 @@ The GUI reads its environment.
 | `MULTIGR8_STORAGE`, `MULTIGR8_STORAGE_CLASS` | `10Gi` | Each session's volume |
 | `MULTIGR8_CPU_REQUEST` … `MULTIGR8_MEMORY_LIMIT` | `500m`, `1Gi`, `2`, `4Gi` | The standard size |
 | `MULTIGR8_DATA` | | Flow history (and the key, if none is given) |
+| `MULTIGR8_CLUSTERS` | | A JSON file of further clusters sessions run on (see *More than one cluster*) |
+| `MULTIGR8_CLUSTER_NAME` | `home` | What the GUI's own cluster is called beside them |
+
+### More than one cluster
+
+One GUI can run sessions on other clusters too, a cloud cluster beside the
+homelab say. It only connects out, to each cluster's API: nothing in another
+cluster connects back. Its sessions report through their event files, and get
+their S3 keys and build results written in, all through the API.
+`MULTIGR8_CLUSTERS` names a JSON list:
+
+```json
+[{"name": "cloud", "kubeconfig": "/etc/multigr8/cloud.kubeconfig", "namespace": "multigr8-agents",
+  "image": "ghcr.io/atgreen/multigr8-agent:latest", "egress": "gr8s"}]
+```
+
+Each entry needs `name`, `kubeconfig` (its current context is used) and
+`namespace`. It may set `image`, `toolkit`, `toolkitImage`, `gr8Image`,
+`gr8Mount`, `egress`, `buildRegistry`, `s3Endpoint`, `s3SessionEndpoint`,
+`builderImage`, `storage`, `storageClass`, `cpuRequest`, `memoryRequest`,
+`cpuLimit` and `memoryLimit`. Anything it leaves out is as the GUI's own
+cluster has it. An unknown key stops the GUI.
+
+The GUI's own state stays on its own cluster: missions, projects, templates,
+lessons, logins, passkeys, notifications, credentials and the hosts every
+session may reach. Each session is listed with its cluster. A cluster that
+can't be reached shows its sessions as Unknown, and the others carry on.
+Whatever a cluster says is treated as untrusted. A session belongs to the
+cluster that first reported it, and no other cluster can take over one of the
+GUI's own cluster's sessions by naming it. Give the GUI the rights there that
+`deploy/rbac.yaml` gives it at home, not cluster-admin.
 
 An AgentSession:
 
