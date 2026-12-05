@@ -2446,7 +2446,7 @@ CALLS as (server method path)."
 (test each-cluster-has-its-own-s3
   ;; Another cluster has no S3 unless its entry names one: never the GUI's own
   ;; cluster's; nor its registry (multigr8-7g0).
-  (with-config (:s3-endpoint "http://rustfs:9000" :build-registry "registry.lab:5000")
+  (with-config (:s3-endpoint "http://rustfs:9000" :build-registry "registry.example:5000")
     (let ((config (multigr8::cluster-config
                    (first (multigr8::parse-clusters "[{\"name\":\"cloud\",\"kubeconfig\":\"/k\",\"namespace\":\"ns\"}]"
                                                     multigr8::*config* :kube-of (lambda (f) (multigr8::make-kube :server f)))))))
