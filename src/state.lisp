@@ -984,7 +984,9 @@ descriptor was reused, reading another connection's bytes."
       (when claim
         (handler-case
             (when-let (action (reconcile-session claim pod))
-              (log-info "session ~A: pod ~(~A~)" name action))
+              (log-info "session ~A: ~A" name (if (eq action :deleted)
+                                                   "its unfinished delete finished"
+                                                   (format nil "pod ~(~A~)" action))))
           (error (e) (log-warn "session ~A: ~A" name e)))
         (let ((cutoff (- (get-universal-time) +approval-seconds+)))
           (when (some (lambda (a) (< (cdr a) cutoff)) (session-approvals record))

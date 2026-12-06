@@ -216,9 +216,17 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
 
   const notFound = (response) => send(response, 404, {kind: "Status", reason: "NotFound", code: 404, message: "not found"});
 
+  const faults = [];
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://fake");
     if (url.pathname === "/fake/stats") return send(response, 200, {...stats});
+    // A request a test said to fail, as an API server that answers 504 does.
+    const fault = faults.find((f) => f.method === request.method && f.path.test(url.pathname));
+    if (fault) {
+      if (--fault.times <= 0) faults.splice(faults.indexOf(fault), 1);
+      request.resume();
+      return send(response, fault.status, {kind: "Status", status: "Failure", code: fault.status, message: fault.message});
+    }
     let parts = url.pathname.split("/").filter(Boolean);
     // gr8s's flow stream, which a test feeds with flow() (a JSON line per flow).
     if (url.pathname === `/apis/gr8s.io/v1/namespaces/${namespace}/flows` && url.searchParams.get("watch") === "true") {
@@ -431,6 +439,10 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         // An object put straight into a store, as one made by someone else that the
         // GUI's watch hasn't delivered yet; and what a store holds now.
         refuseGr8Runs: (reason) => { gr8runRefusal = reason; },
+        // Answer the next TIMES requests of METHOD to a path PATH matches with STATUS.
+        fail: (method, path, {status = 504, times = 1, message = "The Raft leader was sent this request and did not answer"} = {}) => {
+          faults.push({method, path, status, times, message});
+        },
         putUnseen: (resource, object) => { store[resource].set(object.metadata.name, object); },
         // An object made by someone else, as the watch delivers it.
         put: (resource, object) => put(resource, object, store[resource].has(object.metadata.name) ? "MODIFIED" : "ADDED"),

@@ -644,7 +644,10 @@ object, owns it only there, as no other cluster's garbage collector can see it."
     (when (and start (not queued))
       (handler-bind ((error (lambda (e)
                               (log-warn "session ~A: ~A; removing its claim" name e)
-                              (ignore-errors (delete-session name)))))
+                              ;; One that fails too is finished by housekeeping, as
+                              ;; the claim says deleted once it was tried.
+                              (handler-case (delete-session name)
+                                (error (e) (log-warn "session ~A: removing its claim: ~A" name e))))))
         (create-pod-for claim)))
     (log-info "session ~A ~:[created~;queued~] (~A, ~A)" name queued (jget spec "agent")
               (or (jget spec "repo") "no repository"))
@@ -868,20 +871,25 @@ read. Listed by name, as the GUI may list nodes (for capacity) but not get one."
           (error () nil)))))
 
 (defun reconcile-session (claim pod)
-  "Make the Pod a running session's claim is missing, or one lost with its node.
+  "Make the Pod a running session's claim is missing, or one lost with its node, and
+finish a delete that stopped partway, its claim marked deleted (multigr8-icl).
 Returns what it did, or NIL."
   (with-session-cluster ((object-name claim))
-    (when (and (equal (annotation claim (note "desired")) "running")
-               (not (jget claim "metadata" "deletionTimestamp")))
-      (cond ((null pod)
-             (create-pod-for claim)
-             :created)
-            ((pod-lost-p pod :node (and (equal (jget pod "status" "phase") "Unknown")
-                                        (pod-node pod)))
-             (delete-pod (object-name claim))
-             (wait-for-pod-gone (object-name claim))
-             (create-pod-for claim)
-             :replaced)))))
+    (unless (jget claim "metadata" "deletionTimestamp")
+      (let ((desired (annotation claim (note "desired"))))
+        (cond ((equal desired "deleted")
+               (delete-session (object-name claim))
+               :deleted)
+              ((not (equal desired "running")) nil)
+              ((null pod)
+               (create-pod-for claim)
+               :created)
+              ((pod-lost-p pod :node (and (equal (jget pod "status" "phase") "Unknown")
+                                          (pod-node pod)))
+               (delete-pod (object-name claim))
+               (wait-for-pod-gone (object-name claim))
+               (create-pod-for claim)
+               :replaced))))))
 
 ;;; Fork (docs/prd.md, Phase 10; multigr8-uuz.5): a new session on a copy of a
 ;;; session's claim, its working tree and its agent's conversation, the parent left
