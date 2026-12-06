@@ -579,3 +579,112 @@ code, pre, kbd, .flow-events, .boot-log, .mission-name code { font-family: var(-
 .badge.queued::before, .badge.starting::before, .badge.stopping::before { content: "…"; }
 .badge.stopped::before { content: "□"; }
 .badge.finished::before, .badge.online::before { content: "✓"; }
+
+/* The Acme look (multigr8-vqn), chosen per browser: after Plan 9's Acme and rio.
+   Pale-yellow bodies under pale-cyan tags, each tag with its square; windows tiled
+   on rio's periwinkle; 1px black rules, square corners, no shadows; one monospace
+   face; navy for links and what is chosen. It has no dark variant, as Acme hasn't. */
+:root[data-look="acme"] {
+  --bg: #ffffea; --panel: #ffffea; --tag: #eaffff; --backdrop: #8888cc; --select: #eeee9e;
+  --text: #000000; --muted: #454557; --line: #99994c; --rule: #000000;
+  --accent: #000099; --accent-text: #ffffff; --danger: #a01010; --focus: #000099;
+  --working: #006a77; --needs: #b03c00; --finished: #2f6f2f; --stopped: #454557; --failed: #a01010;
+  --term: #ffffea; --shadow: none;
+  --sans: "Lucida Console", "DejaVu Sans Mono", "IBM Plex Mono", monospace;
+  --mono: var(--sans);
+  color-scheme: light;
+}
+[data-look="acme"] *, [data-look="acme"] *::before, [data-look="acme"] *::after,
+[data-look="acme"] *::backdrop { border-radius: 0 !important; box-shadow: none !important; }
+[data-look="acme"] body { font-size: 13px; background: var(--backdrop); }
+[data-look="acme"] ::selection { background: var(--select); color: var(--text); }
+[data-look="acme"] a { color: var(--accent); }
+
+/* Windows on the backdrop: the rail, the overview, each pane, with periwinkle between. */
+[data-look="acme"] .app { gap: 4px; padding: 4px; background: var(--backdrop); }
+[data-look="acme"] .rail, [data-look="acme"] .wall, [data-look="acme"] .workspace {
+  background: var(--panel); border: 1px solid var(--rule); }
+[data-look="acme"] .panes { background: var(--backdrop); padding: 0; gap: 4px; }
+[data-look="acme"] .workspace-bar { background: var(--tag); border-bottom: 1px solid var(--rule); padding: 4px 8px; color: var(--text); }
+[data-look="acme"] .pane, [data-look="acme"] .pane:focus-within { border: 1px solid var(--rule); background: var(--term); }
+[data-look="acme"] .pane.focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Tags: the header, a pane's head, a drawer's and a dialog's, pale cyan, led by the
+   square Acme drags a window by (dark when the window wants you). */
+[data-look="acme"] .bar, [data-look="acme"] .pane-head, [data-look="acme"] .drawer-head,
+[data-look="acme"] .card-head, [data-look="acme"] .rail-foot {
+  background: var(--tag); border-bottom: 1px solid var(--rule); }
+[data-look="acme"] .rail-foot { border-top: 1px solid var(--rule); border-bottom: 0; color: var(--text); }
+[data-look="acme"] .card-head { margin: -12px -14px 0; padding: 4px 14px; }
+[data-look="acme"] .pane-head::before, [data-look="acme"] .drawer-head::before, [data-look="acme"] .bar h1::before {
+  content: ""; flex: none; display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+  background: var(--backdrop); border: 1px solid var(--rule); vertical-align: -1px; }
+[data-look="acme"] .pane:has(.approvals:not(:empty)) .pane-head::before { background: var(--accent); }
+[data-look="acme"] .bar h1 { font-size: 15px; letter-spacing: 0; }
+[data-look="acme"] .pane-tabs button { color: var(--muted); }
+[data-look="acme"] .pane-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--rule); background: var(--select); }
+[data-look="acme"] .pane-panel { background: var(--panel); }
+
+/* Words to click: framed, square, a tag's cyan; what is on or chosen in the selection's yellow. */
+[data-look="acme"] button, [data-look="acme"] details.menu > summary {
+  background: var(--tag); border: 1px solid var(--rule); color: var(--text); }
+[data-look="acme"] button:hover { background: var(--select); border-color: var(--rule); }
+[data-look="acme"] button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--rule); }
+[data-look="acme"] button.primary:hover { background: #2020b0; }
+[data-look="acme"] button.danger { color: var(--danger); }
+[data-look="acme"] button[aria-pressed="true"], [data-look="acme"] .view-switch button[aria-pressed="true"],
+[data-look="acme"] .layout button[aria-pressed="true"], [data-look="acme"] .quick-tabs button[aria-pressed="true"],
+[data-look="acme"] .filter-bar button[aria-pressed="true"] { background: var(--select); color: var(--text); border-color: var(--rule); }
+[data-look="acme"] .main-nav button, [data-look="acme"] .nav-head, [data-look="acme"] .nav-entry,
+[data-look="acme"] .filter-bar button, [data-look="acme"] .pane-tabs button, [data-look="acme"] .menu-items button,
+[data-look="acme"] .session .pin, [data-look="acme"] .session .tag-edit, [data-look="acme"] .view-switch button {
+  background: transparent; border-color: transparent; }
+[data-look="acme"] .main-nav button { color: var(--text); font-weight: 400; }
+[data-look="acme"] .main-nav button[aria-current="page"] { color: var(--text); background: var(--select); box-shadow: none; outline: 1px solid var(--rule); }
+[data-look="acme"] .view-switch { border-color: var(--rule); }
+[data-look="acme"] .nav-entry:hover, [data-look="acme"] .nav-head:hover, [data-look="acme"] .menu-items button:hover,
+[data-look="acme"] .main-nav button:hover { background: var(--select); }
+[data-look="acme"] .nav-entry.selected { background: var(--select); outline: 1px solid var(--rule); outline-offset: -1px; }
+[data-look="acme"] .menu-items, [data-look="acme"] dialog { background: var(--panel); border: 1px solid var(--rule); }
+[data-look="acme"] dialog::backdrop { background: rgb(136 136 204 / .55); }
+[data-look="acme"] input, [data-look="acme"] select, [data-look="acme"] textarea,
+[data-look="acme"] #new-form input, [data-look="acme"] #new-form select, [data-look="acme"] #new-form textarea,
+[data-look="acme"] #mission-form input, [data-look="acme"] #mission-form select, [data-look="acme"] #mission-form textarea,
+[data-look="acme"] .card-reply input, [data-look="acme"] .login-form input {
+  background: #ffffff; border: 1px solid var(--rule); color: var(--text); }
+[data-look="acme"] .palette input { background: var(--tag); border-bottom: 1px solid var(--rule); }
+[data-look="acme"] .palette li.chosen, [data-look="acme"] .session.open, [data-look="acme"] .session.marked,
+[data-look="acme"] #session-list.table > li.open { background: var(--select); }
+
+/* Sessions, cards and states: rows on yellow, states as words in square frames. */
+[data-look="acme"] .session, [data-look="acme"] .card, [data-look="acme"] .missions-list li,
+[data-look="acme"] .needs-attention, [data-look="acme"] .toast, [data-look="acme"] .login-form {
+  background: var(--panel); border-color: var(--rule); }
+[data-look="acme"] .card.focused { outline: 2px solid var(--accent); outline-offset: -2px; }
+[data-look="acme"] #session-list.table > li { border-bottom-color: var(--line); }
+[data-look="acme"] #session-list.table > li:hover, [data-look="acme"] .attention-list li:hover { background: var(--select); }
+[data-look="acme"] .badge { background: none; border-color: currentColor; font-weight: 400; padding: 0 6px; }
+[data-look="acme"] .badge.needs-you { background: var(--select); font-weight: 600; }
+[data-look="acme"] .phase { font-weight: 400; }
+[data-look="acme"] .usage .meter { background: var(--panel); outline: 1px solid var(--rule); height: 6px; }
+[data-look="acme"] .usage .meter-fill { background: var(--backdrop); }
+[data-look="acme"] .mission-progress { background: var(--panel); outline: 1px solid var(--rule); }
+[data-look="acme"] .approvals { background: var(--select); border-bottom: 1px solid var(--rule); }
+[data-look="acme"] .keys { background: var(--tag); border-top: 1px solid var(--rule); }
+
+/* What shows a terminal outside one: the same yellow, black type. */
+[data-look="acme"] .card-screen, [data-look="acme"] .peek, [data-look="acme"] .pane-message,
+[data-look="acme"] .pane-message.boot { background: var(--term); color: var(--text); border: 1px solid var(--line); }
+[data-look="acme"] .pane-message { border: 0; }
+[data-look="acme"] .peek { border-color: var(--rule); }
+[data-look="acme"] .boot-log { color: var(--text); }
+[data-look="acme"] .boot-mark, [data-look="acme"] .boot-line.done .boot-mark { color: var(--finished); }
+[data-look="acme"] .boot-line.done, [data-look="acme"] .boot-time { color: var(--muted); }
+[data-look="acme"] .boot-line.failed, [data-look="acme"] .boot-line.failed .boot-mark, [data-look="acme"] .boot-note { color: var(--failed); }
+[data-look="acme"] .boot-cursor { background: var(--text); }
+[data-look="acme"] pre.plain, [data-look="acme"] pre.diff { background: #ffffff; border: 1px solid var(--line); }
+[data-look="acme"] .xterm .xterm-viewport { background-color: var(--term) !important; }
+@media (max-width: 700px) {
+  [data-look="acme"] .app { padding: 0; gap: 0; }
+  [data-look="acme"] .rail { border: 0; }
+}

@@ -351,6 +351,10 @@ async function showSettings() {
             el("button", {onclick: showHosts}, "Network…")),
     section("Passkeys", "Log in to this GUI with a passkey instead of the password.",
             el("button", {onclick: showPasskeys}, "Passkeys…")),
+    section("Look", "How this browser shows multigr8: Quiet, or Acme, after Plan 9's editor.",
+            ...Object.entries(LOOKS).map(([look, name]) => el("button", {
+              "data-look": look, "aria-pressed": String(currentLook() === look),
+              onclick: () => { setLook(look); showSettings(); }}, name))),
     el("p", {class: "muted"}, "Everything else is in the command palette: Ctrl+K (⌘K), or the ⌘K button, outside a terminal."),
   ]);
 }
@@ -465,6 +469,8 @@ function paletteItems() {
     {kind: "do", label: "Credentials…", detail: "GitHub and other tokens, brokered to sessions", run: showCredentials},
     {kind: "do", label: "Capacity", run: showCapacity},
     {kind: "do", label: "Health", run: showHealth},
+    ...Object.entries(LOOKS).filter(([look]) => look !== currentLook())
+      .map(([look, name]) => ({kind: "do", label: `Look: ${name}`, detail: "how this browser shows multigr8", run: () => setLook(look)})),
   ];
   for (const v of VIEWS) items.push({kind: "view", label: v.label, run: () => select({kind: "view", key: v.key})});
   for (const v of app.savedViews) items.push({kind: "view", label: v.name, detail: v.query, run: () => select({kind: "saved", key: v.name})});
@@ -1113,6 +1119,38 @@ function followMenus() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") for (const menu of document.querySelectorAll("details.menu[open]")) menu.open = false;
   });
+}
+
+// The look (multigr8-vqn): Quiet, or Acme, after Plan 9's editor: pale-yellow bodies
+// under pale-cyan tags on rio's periwinkle, black rules, square corners, one
+// monospace face. Chosen per browser; look.js applies it before the page paints.
+const LOOKS = {quiet: "Quiet", acme: "Acme"};
+const currentLook = () => (document.documentElement.dataset.look === "acme" ? "acme" : "quiet");
+function terminalLook(look = currentLook()) {
+  if (look !== "acme") {
+    return {fontFamily: "'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace", minimumContrastRatio: 1,
+            theme: {background: "#17181c", foreground: "#e8e6e1", cursor: "#8fadff", selectionBackground: "#2453d455"}};
+  }
+  // Agents draw for dark terminals: xterm raises any colour too faint on yellow.
+  return {fontFamily: "'Lucida Console', 'DejaVu Sans Mono', 'IBM Plex Mono', monospace", minimumContrastRatio: 4.5,
+          theme: {background: "#ffffea", foreground: "#000000", cursor: "#000000", cursorAccent: "#ffffea",
+                  selectionBackground: "#eeee9e", selectionInactiveBackground: "#eeee9e99",
+                  black: "#000000", red: "#a01010", green: "#2f6f2f", yellow: "#7a5c00", blue: "#000099",
+                  magenta: "#6a2a8a", cyan: "#006a77", white: "#454557",
+                  brightBlack: "#454557", brightRed: "#c02020", brightGreen: "#3a7a3a", brightYellow: "#8a6a00",
+                  brightBlue: "#2020b0", brightMagenta: "#7a3a9a", brightCyan: "#007a88", brightWhite: "#000000"}};
+}
+function setLook(look) {
+  if (look === "acme") document.documentElement.dataset.look = "acme";
+  else delete document.documentElement.dataset.look;
+  remember("multigr8.look", look);
+  $('meta[name="theme-color"]')?.setAttribute("content", look === "acme" ? "#8888cc" : "#14161a");
+  const {theme, fontFamily, minimumContrastRatio} = terminalLook(look);
+  for (const pane of app.panes) {
+    if (!pane.term) continue;
+    Object.assign(pane.term.options, {theme, fontFamily, minimumContrastRatio});
+    try { pane.fit?.fit(); } catch (_) { /* not laid out */ }
+  }
 }
 
 function remember(key, value) {
@@ -2145,9 +2183,8 @@ function ensureTerminal(pane) {
   if (pane.term) return;
   const term = new Terminal({
     cursorBlink: true, fontSize: window.innerWidth < 700 ? 12 : 13, scrollback: 5000,
-    // IBM Plex Mono on deep graphite (multigr8-dmy.11); loaded before any pane opens.
-    fontFamily: "'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace",
-    theme: {background: "#17181c", foreground: "#e8e6e1", cursor: "#8fadff", selectionBackground: "#2453d455"},
+    // IBM Plex Mono on deep graphite (multigr8-dmy.11), or the Acme look's (multigr8-vqn).
+    ...terminalLook(),
     allowProposedApi: false,
   });
   const fit = new FitAddon.FitAddon();
