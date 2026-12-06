@@ -5,9 +5,10 @@
 ;;;; A Project (multigr8.gr8s.io/v1alpha1) sits beside the Missions in the sessions'
 ;;;; namespace: the first session on a repository makes its project, and New project
 ;;;; makes one without. The GUI reconciles each into its namespace (Pod Security
-;;;; restricted, a quota, a NetworkPolicy keeping it to itself and the sessions), a
+;;;; baseline, as VMs need; a quota, a NetworkPolicy keeping it to itself and the sessions), a
 ;;;; ServiceAccount, agent, and a RoleBinding to the install's ClusterRole
-;;;; multigr8-project-agent: namespace-admin less RBAC and less reading Secrets.
+;;;; multigr8-project-agent: namespace-admin less RBAC and less reading Secrets, and
+;;;; KubeVirt VMs.
 ;;;; Sessions stay in the sessions' namespace: in the project's, an agent could
 ;;;; exec into its siblings or read the stored logins. A finalizer takes the
 ;;;; namespace when the Project goes.
@@ -113,8 +114,10 @@ holds another person's work (multigr8-ejs)."
                                 "annotations" (obj "gr8.gr8s.io/gr8runs-from" (sessions-namespace))
                                 "labels" (obj +label-managed+ "multigr8" +label-project+ name
                                               +label-install+ (sessions-namespace)
-                                              "pod-security.kubernetes.io/enforce" "restricted"
-                                              "pod-security.kubernetes.io/warn" "restricted"))))
+                                              ;; Baseline, not restricted: KubeVirt's launcher
+                                              ;; Pod needs it, so agents can run VMs (multigr8-617).
+                                              "pod-security.kubernetes.io/enforce" "baseline"
+                                              "pod-security.kubernetes.io/warn" "baseline"))))
      (list (ns-path namespace "serviceaccounts" "agent")
            (obj "apiVersion" "v1" "kind" "ServiceAccount"
                 "metadata" (obj "name" "agent" "namespace" namespace "labels" labels)

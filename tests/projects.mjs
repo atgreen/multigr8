@@ -1,6 +1,6 @@
 // Projects (docs/prd.md, Phase 11; multigr8-kdw.1): the first session on a
 // repository makes its project, which the GUI reconciles into a namespace of its
-// own (restricted, a quota, a NetworkPolicy), a ServiceAccount and a RoleBinding
+// own (baseline, a quota, a NetworkPolicy), a ServiceAccount and a RoleBinding
 // to multigr8-project-agent; New project makes one without a repository; Archive
 // stops its sessions and scales its workloads to zero; Delete lists what goes and
 // takes the namespace with it.
@@ -29,7 +29,7 @@ check(made.status === 201, "a session on atgreen/cl-tuition");
 check(await until(async () => (await project("atgreen-cl-tuition"))?.phase === "Active", 10), "makes project atgreen-cl-tuition, and it becomes Active");
 const ns = "mg8-atgreen-cl-tuition";
 const namespace = it.fake.other(`/api/v1/namespaces/${ns}`);
-check(namespace?.metadata.labels["pod-security.kubernetes.io/enforce"] === "restricted", "its namespace is restricted");
+check(namespace?.metadata.labels["pod-security.kubernetes.io/enforce"] === "baseline", "its namespace is baseline, as VMs need");
 check(it.fake.other(`/api/v1/namespaces/${ns}/serviceaccounts/agent`)?.automountServiceAccountToken === false, "it has a ServiceAccount, agent, whose token isn't mounted");
 check(it.fake.other(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ns}/rolebindings/agent`)?.roleRef.name === "multigr8-project-agent",
       "bound to multigr8-project-agent");

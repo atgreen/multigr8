@@ -74,9 +74,12 @@ address you will open, and expose the GUI on a private network only; see
 
 **Projects.** The first session on a repository makes its project (*New project…*
 in the palette makes one without). Each project owns a namespace, `mg8-NAME`, with
-Pod Security `restricted`, a quota and a NetworkPolicy keeping it to itself and the
-sessions, and a ServiceAccount, `agent`, bound to the ClusterRole
-`multigr8-project-agent`: workloads, no RBAC, no reading Secrets. Sessions stay in
+Pod Security `baseline` (KubeVirt's launcher Pod needs it), a quota and a
+NetworkPolicy keeping it to itself and the sessions, and a ServiceAccount, `agent`,
+bound to the ClusterRole `multigr8-project-agent`: workloads and KubeVirt VMs, no
+RBAC, no reading Secrets. A VM counts against the quota with KubeVirt's overhead: a
+2-CPU, 2Gi guest takes about 0.2 CPU and 2.4Gi of requests, 2 CPUs and 4.6Gi of
+limits. Sessions stay in
 the sessions' namespace, and act in their project's as its ServiceAccount: with gr8s
 egress, each session's Gr8Run names the namespace, which grants it
 (`gr8.gr8s.io/gr8runs-from`), gr8s puts the account's token on the session's requests

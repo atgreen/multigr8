@@ -138,7 +138,8 @@ roleRef:
   name: multigr8-capacity
 ---
 # What a project's agents may do in its namespace, mg8-NAME (multigr8-kdw.1): its
-# ServiceAccount, agent, is bound to this there. Namespace-admin for workloads, less
+# ServiceAccount, agent, is bound to this there. Namespace-admin for workloads and
+# KubeVirt VMs (multigr8-617; rules for a group the cluster lacks grant nothing), less
 # RBAC (no granting itself more) and less reading Secrets (it may make and remove
 # them, so a workload can use one, but not read the ones it didn't make). No
 # NetworkPolicies: the GUI's keeps the namespace to itself and the sessions.
@@ -163,6 +164,29 @@ rules:
   - apiGroups: ["batch"]
     resources: ["jobs", "cronjobs"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines", "virtualmachineinstances", "virtualmachineinstancereplicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["instancetype.kubevirt.io"]
+    resources: ["virtualmachineinstancetypes", "virtualmachinepreferences"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["snapshot.kubevirt.io"]
+    resources: ["virtualmachinesnapshots", "virtualmachinerestores"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: ["subresources.kubevirt.io"]
+    resources: ["virtualmachineinstances/console", "virtualmachineinstances/vnc",
+                "virtualmachineinstances/portforward", "virtualmachineinstances/guestosinfo",
+                "virtualmachineinstances/filesystemlist", "virtualmachineinstances/userlist",
+                "virtualmachines/portforward", "virtualmachines/expand-spec"]
+    verbs: ["get"]
+  - apiGroups: ["subresources.kubevirt.io"]
+    resources: ["virtualmachines/start", "virtualmachines/stop", "virtualmachines/restart",
+                "virtualmachineinstances/pause", "virtualmachineinstances/unpause",
+                "virtualmachineinstances/softreboot", "virtualmachineinstances/reset"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["resourcequotas", "limitranges"]
+    verbs: ["get", "list", "watch"]
 ---
 # The GUI makes each project's namespace and what it holds of the GUI's: the
 # namespace, the ServiceAccount, a RoleBinding to multigr8-project-agent (bind, so

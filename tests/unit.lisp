@@ -595,7 +595,8 @@
       (destructuring-bind ((ns-path namespace) (sa-path sa) (rb-path binding) (q-path quota) (np-path policy)) objects
         (declare (ignore sa-path q-path np-path))
         (is (equal "/api/v1/namespaces/mg8-notes" ns-path))
-        (is (equal "restricted" (multigr8::jget namespace "metadata" "labels" "pod-security.kubernetes.io/enforce")))
+        ;; baseline: restricted refuses KubeVirt's launcher Pod (multigr8-617).
+        (is (equal "baseline" (multigr8::jget namespace "metadata" "labels" "pod-security.kubernetes.io/enforce")))
         (is (equal "notes" (multigr8::jget namespace "metadata" "labels" "multigr8.gr8s.io/project")))
         ;; Gr8Runs from the sessions' namespace may act as its ServiceAccount (kdw.2).
         (is (equal "agents" (multigr8::jget namespace "metadata" "annotations" "gr8.gr8s.io/gr8runs-from")))
