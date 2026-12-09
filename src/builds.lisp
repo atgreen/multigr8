@@ -173,14 +173,16 @@ one. The token goes to OWNER's path alone."
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
        "stringData" (obj "token" (getf credential :token))))
 
-(defun builder-pod (build session spec request image env)
+(defun builder-pod (build session spec request image env &key claim)
   "BUILD's Pod: REQUEST's directory of SESSION's volume built into IMAGE and pushed;
-ENV, the registry's stand-in."
+ENV, the registry's stand-in. Owned by the session's CLAIM, as its Gr8Run and Secret are, so
+a session's end takes its build Pods with it instead of leaving them behind."
   (let ((fenced (eq (config-egress *config*) :gr8s))
         (size (find-size (jget spec "size"))))
     (obj "apiVersion" "v1" "kind" "Pod"
          "metadata" (obj "name" build "labels" (build-labels build session)
-                         "annotations" (obj (note "image") image))
+                         "annotations" (obj (note "image") image)
+                         "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
          "spec"
          (obj "restartPolicy" "Never"
               "imagePullSecrets" (image-pull-secrets)
@@ -260,7 +262,7 @@ ENV, the registry's stand-in."
           (kube-request "POST" (ns-path (sessions-namespace) "pods")
                         :body (builder-pod build session spec
                                          (list* :user (getf credential :user) request)
-                                         image env))))
+                                         image env :claim claim))))
       (updating (record session)
         (timeline-add record "build" (format nil "building ~A (~A)" image build)))
       (log-info "session ~A: build ~A of ~A" session build image)

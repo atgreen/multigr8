@@ -2165,6 +2165,21 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
                (multigr8::build-image (multigr8::obj "project" "") "s-a" "myapp" "latest"))
         "a session in no project, its own path")))
 
+(test builder-pod-is-owned-by-its-sessions-claim
+  (with-builds ()
+    (let* ((claim (multigr8::obj "metadata" (multigr8::obj "name" "s-a" "uid" "claim-uid")))
+           (pod (multigr8::builder-pod "s-a-build-xyzab" "s-a" (multigr8::obj "project" "p" "agent" "claude")
+                                     (multigr8::build-request (multigr8::obj "context" "app" "name" "myapp" "tag" "dev"))
+                                     "registry.example:5000/p/myapp:dev" nil :claim claim))
+           (owner (multigr8::jget pod "metadata" "ownerReferences" 0)))
+      (is (equal "PersistentVolumeClaim" (multigr8::jget owner "kind")))
+      (is (equal "s-a" (multigr8::jget owner "name")))
+      (is (equal "claim-uid" (multigr8::jget owner "uid")))
+      (is (equalp (multigr8::jget (multigr8::build-gr8run "s-a-build-xyzab" "s-a" nil nil claim)
+                                  "metadata" "ownerReferences" 0)
+                  owner)
+          "the same owner as its Gr8Run"))))
+
 (test builder-pod
   (with-builds ()
     (let* ((request (multigr8::build-request (multigr8::obj "context" "work/app" "name" "myapp" "tag" "dev"
@@ -2177,6 +2192,8 @@ Signature=bfd37654cf73a9b2ed5000301a30acd8c0d4a7e51db34e76a38b6b4169ff5824")
            (context (multigr8::jget container "securityContext"))
            (mounts (coerce (multigr8::jget container "volumeMounts") 'list))
            (labels (multigr8::jget pod "metadata" "labels")))
+      ;; Without a claim it names no owner.
+      (is (null (multigr8::jget pod "metadata" "ownerReferences")))
       ;; Its own user namespace: root in it is no one on the node.
       (is (eq nil (multigr8::jget spec "hostUsers")))
       (is (eql 0 (multigr8::jget context "runAsUser")))
