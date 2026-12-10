@@ -1,5 +1,6 @@
 // Before the first sessions snapshot (multigr8-154), the page says it is loading,
-// or reconnecting, instead of showing zero sessions.
+// or reconnecting, instead of showing zero sessions. A pane restored before it
+// says loading, not that its session was deleted (multigr8-c9t).
 //
 //   node tests/loading.mjs
 //
@@ -37,6 +38,19 @@ check(seen.empty === "Reconnecting to the server…", `cut off before it, the li
 await evaluate(`(() => { app.selection = {kind: "inbox", key: ""}; renderRail(); })()`);
 const inbox = await evaluate(`document.querySelector("#inbox .inbox-zero")?.textContent`);
 check(inbox === "Reconnecting to the server…", `the inbox doesn't say "Nothing needs you." yet: ${JSON.stringify(inbox)}`);
+
+// A pane open before the snapshot: its session isn't known yet, not gone.
+const pane = () => evaluate(`(() => { const p = app.panes[0]; renderPane(p); return {
+  badge: p.element.querySelector(".badge").textContent,
+  message: p.element.querySelector(".pane-message").hidden ? null : p.element.querySelector(".pane-message").textContent}; })()`);
+const name = await evaluate(`[...app.sessions.keys()][0]`);
+await evaluate(`(() => { app.loaded = true; openInPane(${JSON.stringify(name)}); })()`);
+await evaluate(`(() => { app.loaded = false; app.sessions.clear(); })()`);
+let shown = await pane();
+check(shown.message === "Loading…" && shown.badge !== "Gone", `before the snapshot, a restored pane says ${JSON.stringify(shown)}`);
+await evaluate(`app.loaded = true`);
+shown = await pane();
+check(shown.message === "This session was deleted." && shown.badge === "Gone", `after it, a missing session is gone: ${JSON.stringify(shown)}`);
 
 chrome.close();
 console.log(failures ? `\n${failures} failed` : "\nall passed");

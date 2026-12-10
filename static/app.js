@@ -1911,6 +1911,14 @@ function renderPane(pane) {
   const session = app.sessions.get(pane.name);
   const element = pane.element;
   const badge = $(".badge", element);
+  // Before the first snapshot a restored pane's session isn't known yet, not gone (multigr8-c9t).
+  if (!session && !app.loaded) {
+    badge.className = "badge";
+    badge.textContent = "…";
+    $(".pane-title", element).textContent = pane.name;
+    showMessage(pane, "Loading…");
+    return;
+  }
   if (!session) {
     badge.className = "badge stopped";
     badge.textContent = "Gone";
