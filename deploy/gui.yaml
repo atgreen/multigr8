@@ -23,6 +23,8 @@ spec:
       labels: {app.kubernetes.io/name: multigr8}
     spec:
       serviceAccountName: multigr8
+      # No service links: the Service multigr8 would set MULTIGR8_PORT=tcp://… (multigr8-39v).
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
