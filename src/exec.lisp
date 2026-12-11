@@ -131,9 +131,9 @@ message, or NIL when the command succeeded."
       (error () nil))
     failure))
 
-(defun exec-run (namespace pod container command &key input (kube *kube*) (max (* 32 1024 1024)))
+(defun exec-run (namespace pod container command &key input (kube *kube*) (max (* 32 1024 1024)) octets)
   "Run COMMAND to completion; (values output failure), OUTPUT a string of its
-stdout and stderr, FAILURE NIL on success."
+stdout and stderr, or with OCTETS their bytes, FAILURE NIL on success."
   (let ((exec (open-exec namespace pod container command :stdin (and input t) :kube kube))
         (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
     (unwind-protect
@@ -144,5 +144,5 @@ stdout and stderr, FAILURE NIL on success."
            (let ((failure (exec-pump exec (lambda (data)
                                             (when (< (length out) max)
                                               (loop for b across data do (vector-push-extend b out)))))))
-             (values (from-utf8 out) failure)))
+             (values (if octets (coerce out '(simple-array (unsigned-byte 8) (*))) (from-utf8 out)) failure)))
       (exec-close exec))))

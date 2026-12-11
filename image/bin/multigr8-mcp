@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// multigr8-mcp: the session's MCP server (multigr8-cub), on stdio, for its agent.
+// Its tools ask the multigr8 GUI to hand the user a file, show the user an image,
+// ask the user a question and wait for the answer, or say how far along the work
+// is. A request goes to the GUI's hook port with this session's token, or with no
+// MULTIGR8_HOOK_URL as a line in MULTIGR8_HOOK_FILE (multigr8-hook mcp), and the
+// GUI writes its answer under /tmp/multigr8-mcp. Settings come from the
+// environment, or ~/.multigr8/mcp.env, which multigr8-hooks writes at every start,
+// for an agent that starts its MCP servers with an environment of its own.
+"use strict";
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const {spawnSync} = require("node:child_process");
+
+const settings = (() => {
+  const keys = ["MULTIGR8_SESSION", "MULTIGR8_HOOK_URL", "MULTIGR8_HOOK_TOKEN", "MULTIGR8_HOOK_FILE"];
+  const found = {};
+  try {
+    for (const line of fs.readFileSync(path.join(os.homedir(), ".multigr8", "mcp.env"), "utf8").split("\n")) {
+      const at = line.indexOf("=");
+      if (at > 0 && keys.includes(line.slice(0, at))) found[line.slice(0, at)] = line.slice(at + 1);
+    }
+  } catch (_) { /* none written: the environment has them */ }
+  for (const key of keys) if (process.env[key]) found[key] = process.env[key];
+  return found;
+})();
+const replies = process.env.MULTIGR8_MCP_REPLIES || "/tmp/multigr8-mcp";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One request to the GUI; its JSON answer, or an Error with what went wrong.
+async function request(tool, args, id = crypto.randomBytes(10).toString("hex")) {
+  const body = JSON.stringify({id, tool, args});
+  if (settings.MULTIGR8_HOOK_URL) {
+    const response = await fetch(`${settings.MULTIGR8_HOOK_URL}/hook/${settings.MULTIGR8_SESSION}/mcp`, {
+      method: "POST", body,
+      headers: {"Authorization": `Bearer ${settings.MULTIGR8_HOOK_TOKEN || ""}`, "Content-Type": "application/json"},
+    });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(answer.error || `multigr8 answered ${response.status}`);
+    return answer;
+  }
+  if (!settings.MULTIGR8_HOOK_FILE) throw new Error("this session has no way to reach multigr8");
+  const reply = path.join(replies, `${id}.json`);
+  const hook = spawnSync("multigr8-hook", ["mcp"], {input: body, env: {...process.env, ...settings}});
+  if (hook.error) throw new Error(`multigr8-hook: ${hook.error.message}`);
+  for (let waited = 0; waited < 60000; waited += 500) {
+    const text = (() => { try { return fs.readFileSync(reply, "utf8"); } catch (_) { return ""; } })();
+    if (text) {
+      fs.rmSync(reply, {force: true});
+      const answer = JSON.parse(text);
+      if (answer.error) throw new Error(answer.error);
+      return answer;
+    }
+    await sleep(500);
+  }
+  throw new Error("multigr8 didn't answer");
+}
+
+// The answer to question ID within SECONDS, or null.
+async function awaitAnswer(id, seconds, ask) {
+  const deadline = Date.now() + seconds * 1000;
+  while (Date.now() < deadline) {
+    if (settings.MULTIGR8_HOOK_URL) {
+      const response = await fetch(`${settings.MULTIGR8_HOOK_URL}/hook/${settings.MULTIGR8_SESSION}/mcp/${id}`, {
+        headers: {"Authorization": `Bearer ${settings.MULTIGR8_HOOK_TOKEN || ""}`},
+      }).catch(() => null);
+      if (response?.status === 200) return (await response.json()).answer;
+      // The GUI restarted and forgot it: ask again, as the same question.
+      if (response?.status === 404 && ask) await ask().catch(() => {});
+      if (!response) await sleep(2000);
+    } else {
+      const file = path.join(replies, `${id}.answer.json`);
+      try {
+        const answer = JSON.parse(fs.readFileSync(file, "utf8")).answer;
+        fs.rmSync(file, {force: true});
+        return answer;
+      } catch (_) { await sleep(1000); }
+    }
+  }
+  return null;
+}
+
+const resolvePath = (p) => {
+  if (typeof p !== "string" || !p) throw new Error("path is required");
+  const full = path.resolve(p);
+  const stat = fs.statSync(full, {throwIfNoEntry: false});
+  if (!stat) throw new Error(`${full} doesn't exist`);
+  if (!stat.isFile()) throw new Error(`${full} isn't a file`);
+  return {full, size: stat.size};
+};
+const clampWait = (s) => Math.max(1, Math.min(Number.isFinite(s) ? s : 600, 3000));
+
+const tools = [
+  {
+    name: "offer_file",
+    description: "Hand the user a file from this session: it appears in the multigr8 page with a Download button, and the user takes it when they choose. Use for anything the user should have on their own machine: a build, a tarball, a report.",
+    inputSchema: {type: "object", required: ["path"], properties: {
+      path: {type: "string", description: "The file, absolute or relative to the working directory."},
+      note: {type: "string", description: "One line on what it is, shown beside it."}}},
+    run: async ({path: p, note}) => {
+      const {full, size} = resolvePath(p);
+      await request("offer_file", {path: full, ...(note ? {note} : {})});
+      return `Offered ${full} (${size} bytes) to the user; they can download it from the multigr8 page.`;
+    },
+  },
+  {
+    name: "show_image",
+    description: "Show the user an image from this session in the multigr8 page: a screenshot, plot or diagram. PNG, JPEG, GIF or WebP, up to 10 MB; SVG isn't shown.",
+    inputSchema: {type: "object", required: ["path"], properties: {
+      path: {type: "string", description: "The image file, absolute or relative to the working directory."},
+      caption: {type: "string", description: "One line shown with it."}}},
+    run: async ({path: p, caption}) => {
+      const {full} = resolvePath(p);
+      await request("show_image", {path: full, ...(caption ? {note: caption} : {})});
+      return `Showing ${full} to the user in the multigr8 page.`;
+    },
+  },
+  {
+    name: "ask_user",
+    description: "Ask the user a question and wait for the answer. It reaches them in multigr8's inbox, on their phone too, with the options as buttons; they may also answer in their own words. Use it instead of stopping to wait when you need a decision. If no answer comes within wait_seconds, call check_answer with the id to keep waiting.",
+    inputSchema: {type: "object", required: ["question"], properties: {
+      question: {type: "string", description: "The question, with what the user needs to decide it."},
+      options: {type: "array", items: {type: "string"}, maxItems: 6, description: "Up to 6 short answers to offer as buttons."},
+      wait_seconds: {type: "number", description: "How long to wait for the answer; 600 if not given, at most 3000."}}},
+    run: async ({question, options, wait_seconds}) => {
+      const id = crypto.randomBytes(10).toString("hex");
+      const args = {question, ...(options ? {options} : {})};
+      const ask = () => request("ask_user", args, id);
+      await ask();
+      const answer = await awaitAnswer(id, clampWait(wait_seconds), ask);
+      return answer === null
+        ? `No answer yet. The question is still waiting in the user's inbox; call check_answer with id "${id}" to keep waiting.`
+        : `The user answered: ${answer}`;
+    },
+  },
+  {
+    name: "check_answer",
+    description: "Keep waiting for the answer to a question ask_user asked.",
+    inputSchema: {type: "object", required: ["id"], properties: {
+      id: {type: "string", description: "The id ask_user gave."},
+      wait_seconds: {type: "number", description: "How long to wait; 600 if not given, at most 3000."}}},
+    run: async ({id, wait_seconds}) => {
+      if (!/^[a-z0-9]{8,40}$/.test(id || "")) throw new Error("that isn't a question's id");
+      const answer = await awaitAnswer(id, clampWait(wait_seconds));
+      return answer === null ? `No answer yet to "${id}".` : `The user answered: ${answer}`;
+    },
+  },
+  {
+    name: "set_status",
+    description: "Say in a line what you are doing and how far along you are, for the user's view of this session, e.g. \"running the tests\" with done 3 of total 7. An empty text clears it.",
+    inputSchema: {type: "object", required: ["text"], properties: {
+      text: {type: "string"}, done: {type: "integer", minimum: 0}, total: {type: "integer", minimum: 0}}},
+    run: async ({text, done, total}) => {
+      await request("set_status", {text: text || "", ...(Number.isInteger(done) ? {done} : {}), ...(Number.isInteger(total) ? {total} : {})});
+      return text ? "Status set." : "Status cleared.";
+    },
+  },
+];
+
+// MCP over stdio: JSON-RPC 2.0, a message per line.
+const send = (message) => process.stdout.write(JSON.stringify({jsonrpc: "2.0", ...message}) + "\n");
+async function handle(message) {
+  const {id, method, params} = message;
+  if (id === undefined) return;   // a notification: nothing to answer
+  switch (method) {
+    case "initialize":
+      return send({id, result: {protocolVersion: params?.protocolVersion || "2025-06-18",
+                                capabilities: {tools: {}}, serverInfo: {name: "multigr8", version: "0.1.0"}}});
+    case "ping": return send({id, result: {}});
+    case "tools/list":
+      return send({id, result: {tools: tools.map(({name, description, inputSchema}) => ({name, description, inputSchema}))}});
+    case "tools/call": {
+      const tool = tools.find((t) => t.name === params?.name);
+      if (!tool) return send({id, error: {code: -32602, message: `no tool ${params?.name}`}});
+      try {
+        return send({id, result: {content: [{type: "text", text: await tool.run(params.arguments || {})}]}});
+      } catch (error) {
+        return send({id, result: {content: [{type: "text", text: error.message}], isError: true}});
+      }
+    }
+    default: return send({id, error: {code: -32601, message: `no method ${method}`}});
+  }
+}
+
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let newline;
+  while ((newline = buffer.indexOf("\n")) >= 0) {
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (!line) continue;
+    let message;
+    try { message = JSON.parse(line); } catch (_) { send({id: null, error: {code: -32700, message: "not JSON"}}); continue; }
+    handle(message).catch((error) => send({id: message.id ?? null, error: {code: -32603, message: error.message}}));
+  }
+});

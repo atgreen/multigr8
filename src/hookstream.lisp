@@ -12,7 +12,7 @@
 (in-package #:multigr8)
 
 (defparameter +hook-event-states+
-  (append +hook-states+ '("activity" "doing" "screen" "spend" "usage" "build"))
+  (append +hook-states+ '("activity" "doing" "screen" "spend" "usage" "build" "mcp"))
   "What a line's STATE may be: the hook port's states, and build, a request the
 hook port takes at its own path (multigr8-9j9.1).")
 
@@ -108,13 +108,19 @@ find what it missed, by id, so nothing is applied twice."
                                                (cond ((null id) (note-hook-line-dropped))
                                                      ((> id last-id)
                                                       (setf last-id id pause 1)
-                                                      (if (string= state "build")
-                                                          (bt:make-thread (lambda ()
-                                                                            (handler-case (build-from-events name body)
-                                                                              (error (e) (log-warn "session ~A: a build: ~A" name e))))
-                                                                          :name (format nil "build for ~A" name))
-                                                          (handler-case (apply-hook-event name state body)
-                                                            (error () (note-hook-line-dropped)))))))))
+                                                      (cond ((string= state "build")
+                                                             (bt:make-thread (lambda ()
+                                                                               (handler-case (build-from-events name body)
+                                                                                 (error (e) (log-warn "session ~A: a build: ~A" name e))))
+                                                                             :name (format nil "build for ~A" name)))
+                                                            ;; A tool's request (multigr8-cub), answered in its container.
+                                                            ((string= state "mcp")
+                                                             (bt:make-thread (lambda ()
+                                                                               (handler-case (tool-from-events name body)
+                                                                                 (error (e) (log-warn "session ~A: a tool: ~A" name e))))
+                                                                             :name (format nil "tool for ~A" name)))
+                                                            (t (handler-case (apply-hook-event name state body)
+                                                                 (error () (note-hook-line-dropped))))))))))
                                           :idle-seconds 5
                                           :on-idle (lambda ()
                                                      (unless (and *running* (session-running-p name))

@@ -40,7 +40,11 @@
   ;; written to its claim.
   (spend nil) (spend-saved 0)
   ;; Hosts whose refusal its terminal was told of, as (host . time).
-  (explained '()))
+  (explained '())
+  ;; What its agent asked of the GUI through multigr8-mcp (multigr8-cub): the files
+  ;; and images it offered, newest first; its open questions, oldest first; the
+  ;; answers given, as (id . answer), until it takes them; and its own status line.
+  (shared-items '()) (questions '()) (answers '()) (tool-status nil))
 
 (defvar *sessions* (make-hash-table :test 'equal))
 (defvar *state-lock* (bt:make-recursive-lock "multigr8 state"))
@@ -207,6 +211,7 @@ the last), failed when it can't start or exits badly."
           ((equal phase "Succeeded") "stopped")
           ((not (equal phase "Running")) "starting")
           ((session-approvals record) "needs-you")
+          ((session-questions record) "needs-you")
           ;; Reported by any agent's session when the agent exits; for an agent
           ;; without hooks, finished means only that.
           ((equal (session-hook-state record) "failed") "failed")
@@ -362,6 +367,11 @@ when given."
          "approvals" (coerce (loop for (host . time) in (session-approvals record)
                                    collect (obj "host" host "time" (iso-time time)))
                              'vector)
+         ;; What its agent asked through multigr8-mcp (multigr8-cub).
+         "questions" (coerce (mapcar #'question-json (session-questions record)) 'vector)
+         "toolStatus" (session-status-json record)
+         "shared" (length (session-shared-items record))
+         "sharedLatest" (or (getf (first (session-shared-items record)) :id) :null)
          "tmux" (coerce (session-tmux) 'vector)
          "boot" (if (equal (session-state record) "starting") (coerce (boot-steps claim pod) 'vector) :null))))
 
@@ -406,10 +416,11 @@ when given."
 
 (defparameter +timeline-limit+ 200 "How many events a session's timeline keeps.")
 
-(defun timeline-add (record kind text)
-  "Note on RECORD's timeline that KIND happened, described by TEXT."
+(defun timeline-add (record kind text &optional ref)
+  "Note on RECORD's timeline that KIND happened, described by TEXT; REF, what it
+refers to, such as an offered file's id."
   (with-state
-    (let ((events (cons (list (get-universal-time) kind text) (session-events record))))
+    (let ((events (cons (list (get-universal-time) kind text ref) (session-events record))))
       (setf (session-events record) (subseq events 0 (min (length events) +timeline-limit+))))))
 
 (defun session-timeline (name)
@@ -417,8 +428,10 @@ when given."
 the history store, each as {time, kind, text}."
   (let* ((record (session-record name))
          (own (and record (mapcar (lambda (event)
-                                    (destructuring-bind (time kind text) event
-                                      (obj "time" (iso-time time) "kind" kind "text" text)))
+                                    (destructuring-bind (time kind text &optional ref) event
+                                      (let ((json (obj "time" (iso-time time) "kind" kind "text" text)))
+                                        (when ref (setf (gethash "ref" json) ref))
+                                        json)))
                                   (reverse (with-state (session-events record))))))
          (flows (map 'list (lambda (flow)
                              (obj "time" (or (jget flow "time") "") "kind" "network"

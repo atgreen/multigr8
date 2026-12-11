@@ -854,7 +854,7 @@ function renderReview() {
 // on leaves until its session's state changes again.
 const inbox = {cards: new Map(), handled: new Map(), focus: null};
 
-const inboxKey = (s) => `${s.state}|${s.since}|${(s.approvals || []).map((a) => a.host).join(",")}`;
+const inboxKey = (s) => `${s.state}|${s.since}|${(s.approvals || []).map((a) => a.host).join(",")}|${(s.questions || []).map((q) => q.id).join(",")}`;
 
 function inboxSessions() {
   return [...app.sessions.values()]
@@ -875,6 +875,10 @@ function handled(name) {
   scheduleRail();
 }
 
+function answerQuestion(name, id, answer) {
+  return act(name, "POST", `/questions/${encodeURIComponent(id)}`, {answer}, `Answered ${titleOf(app.sessions.get(name) || {name})}`);
+}
+
 async function act(name, method, path, body, done) {
   try {
     await api(method, `/api/sessions/${encodeURIComponent(name)}${path}`, body);
@@ -892,8 +896,12 @@ function inboxCardBody(s) {
   if (a) why.push(el("p", {class: `card-why kind-${a.kind}`}, a.kind === "stuck" ? `No change for a while${s.lastLine ? `; last: ${s.lastLine}` : ""}` : a.reason));
   if (a?.kind === "stuck") why.push(el("pre", {class: "card-screen"}, ""));
   // A question is answered in the reply box below: no Answer button on the card.
-  const actions = (a?.actions || []).filter((x) => !(a.kind === "question" && x.label === "Answer"))
-    .map((x) => button(x.label, x.key, x.go, x.cls));
+  const actions = (a?.actions || []).filter((x) => !(a.kind === "question" && !a.asked && x.label === "Answer"))
+    .map((x) => {
+      const b = button(x.label, x.key, x.go, x.cls);
+      if (x.option) b.dataset.option = x.key;
+      return b;
+    });
   actions.push(button("Open", "o", () => openDecision(s.name)),
                button("Changes", "", () => openOnTab(s.name, "changes")),
                button("Activity", "", () => openOnTab(s.name, "activity")),
@@ -910,7 +918,10 @@ function inboxCard(s) {
     const text = reply.reply.value.trim();
     if (!text) return;
     reply.reply.value = "";
-    act(s.name, "POST", "/input", {text, enter: true}, `Answered ${titleOf(s)}`);
+    // An agent's own question takes the answer; else it is typed to its terminal.
+    const asked = app.sessions.get(s.name)?.questions?.[0];
+    if (asked) answerQuestion(s.name, asked.id, text);
+    else act(s.name, "POST", "/input", {text, enter: true}, `Answered ${titleOf(s)}`);
   });
   const element = el("article", {class: "card", tabindex: "0", "data-name": s.name},
     el("header", {class: "card-head"}), el("div", {class: "card-info"}), reply, el("div", {class: "card-actions"}));
@@ -981,6 +992,8 @@ function inboxKeys(event) {
     case "o": press("open"); break;
     case "s": press("skip"); break;
     case "x": press("stop"); break;
+    case "1": case "2": case "3": case "4": case "5": case "6":
+      card?.element.querySelector(`[data-option="${event.key}"]`)?.click(); break;
     default: return;
   }
   event.preventDefault();
@@ -1386,6 +1399,13 @@ function attention(s) {
                                                                      `${a.host} allowed for every session`)),
               run(`Refuse ${a.host}`, i ? "" : "d", () => act(s.name, "POST", "/approvals", {host: a.host, allow: false}, `${a.host} refused`))])};
   }
+  // A question its agent asked through multigr8-mcp (multigr8-cub): its options are
+  // the answers, by number too, and the reply box takes any other.
+  if (s.questions?.length) {
+    const q = s.questions[0];
+    return {kind: "question", how, reason: q.text, asked: q,
+            actions: q.options.map((o, i) => ({...run(o, String(i + 1), () => answerQuestion(s.name, q.id, o), i ? "" : "primary"), option: true}))};
+  }
   // A refused login is no question to answer: the agent needs logging in again.
   if (["needs-you", "stuck", "failed"].includes(s.state) && LOGIN_REFUSED.test(said) && agentNames[s.agent] !== "Bash shell") {
     return {kind: "login", how, reason: `Its login was refused: ${(s.detail || s.lastLine || "").split("\n")[0]}`,
@@ -1428,6 +1448,11 @@ setInterval(() => {
   scheduleRail();
 }, 60000);
 
+// What its agent says it is doing, through multigr8-mcp's set_status (multigr8-cub).
+function toolStatusText(status) {
+  return status.total != null ? `${status.text} · ${status.done ?? 0}/${status.total}` : status.text;
+}
+
 function railRowContent(session) {
   const children = [
     stateBadge(session),
@@ -1447,6 +1472,8 @@ function railRowContent(session) {
   if (next) children.push(el("button", {class: `row-action ${next.cls}`, title: next.label}, next.label));
   if (note) {
     children.push(el("span", {class: "session-note"}, note));
+  } else if (session.toolStatus && session.state === "working") {
+    children.push(el("span", {class: "session-note doing"}, toolStatusText(session.toolStatus)));
   } else if (session.detail && session.state !== "working") {
     children.push(el("span", {class: "session-note"}, session.detail));
   } else if (session.doing || session.lastLine) {
@@ -1932,7 +1959,8 @@ function renderPane(pane) {
   // Where it works, then what it runs and where its workspace is (multigr8-dmy.6).
   $(".pane-meta", element).textContent = [[repoShort(session.repo), session.branch].filter(Boolean).join(" @ ") || null, session.agent,
                                           session.workspaceState ? `workspace ${(workspaceStateLabels[session.workspaceState] || session.workspaceState).toLowerCase()}` : null,
-                                          session.node].filter(Boolean).join(" · ");
+                                          session.node,
+                                          session.toolStatus ? toolStatusText(session.toolStatus) : null].filter(Boolean).join(" · ");
   const running = session.phase === "Running";
   $('[data-action="stop"]', element).hidden = !(running || session.state === "starting");
   $('[data-action="start"]', element).hidden = running || session.state === "starting";
@@ -2524,9 +2552,20 @@ async function showTimeline(name, all = false, into = null) {
         : [el("span", {class: "timeline-text"}, e.text)]),
       // A finished turn's snapshot: start a new session from there (multigr8-uuz.6).
       ...(e.kind === "snapshot" ? [el("button", {class: "rewind", "data-snapshot": e.text,
-                                                  onclick: () => rewindSession(name, e.text)}, "Rewind here")] : [])))), toggle);
+                                                  onclick: () => rewindSession(name, e.text)}, "Rewind here")] : []),
+      // What its agent handed over (multigr8-cub): a download, and an image shown.
+      ...(["file", "image"].includes(e.kind) && e.ref ? [sharedLinks(name, e)] : [])))), toggle);
   const list = $("#drawer-body .timeline");
   if (list) list.lastElementChild?.scrollIntoView({block: "end"});
+}
+
+function sharedLinks(name, e) {
+  const url = `/api/sessions/${encodeURIComponent(name)}/shared/${encodeURIComponent(e.ref)}`;
+  const download = el("a", {class: "shared-download", href: url, download: ""}, "Download");
+  if (e.kind !== "image") return el("div", {class: "shared"}, download);
+  const image = el("img", {class: "shared-image", src: `${url}/view`, alt: e.text, loading: "lazy"});
+  image.addEventListener("error", () => image.replaceWith(el("span", {class: "muted"}, " (not an image it can show)")));
+  return el("div", {class: "shared"}, el("a", {href: `${url}/view`, target: "_blank", rel: "noopener"}, image), download);
 }
 
 // What gr8s decided about a flow, and what came of it, told apart (multigr8-dmy.7): a
@@ -2825,6 +2864,9 @@ function followMissionDialog() {
 
 function applySession(session) {
   const before = app.sessions.get(session.name);
+  if (before && session.sharedLatest && session.sharedLatest !== before.sharedLatest) {
+    toast(`${titleOf(session)} handed you a file`, "info", {label: "Show", run: () => openOnTab(session.name, "activity")});
+  }
   if (!before || before.state !== session.state || before.mission !== session.mission) rail.order = null;
   app.sessions.set(session.name, session);
   for (const pane of app.panes) if (pane.name === session.name) renderPane(pane);

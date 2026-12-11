@@ -332,6 +332,10 @@ body.login { display: grid; place-items: center; }
 .toast button { margin-left: 8px; font-size: 12px; padding: 1px 8px; }
 
 .timeline button.rewind { font-size: 11px; padding: 0 8px; margin-left: 6px; }
+/* What an agent handed over (multigr8-cub). */
+.timeline .shared-download { font-size: 11px; margin-left: 6px; }
+.timeline .shared { grid-column: 2 / -1; }
+.timeline .shared-image { display: block; max-width: 100%; max-height: 320px; margin: 4px 0; border: 1px solid var(--line); border-radius: 4px; background: var(--panel, transparent); }
 
 .credential-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .credential-form input, .credential-form select { flex: 1 1 180px; min-width: 0; }

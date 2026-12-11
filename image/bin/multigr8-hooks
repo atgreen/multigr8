@@ -6,13 +6,26 @@
 # doing now, for the GUI's live line), and a status line that reports what the
 # session has spent (multigr8-statusline), unless one is set. Codex: notify, run
 # when a turn completes.
-# Other agents get nothing here; the GUI falls back to watching their terminal
-# for silence. Existing settings are kept: each hook is added once, beside
-# whatever the user configured, so a session made before one existed gets it.
+# Both get multigr8's own MCP server, multigr8-mcp (multigr8-cub), and the
+# settings it needs in ~/.multigr8/mcp.env, written afresh at every start, since a
+# fork's session has a token of its own. Other agents get nothing here; the GUI
+# falls back to watching their terminal for silence. Existing settings are kept:
+# each hook is added once, beside whatever the user configured, so a session made
+# before one existed gets it.
 set -eu
 agent=${1:?usage: multigr8-hooks AGENT}
 hook=$(command -v multigr8-hook)
 home=${HOME:-/home/agent}
+mcp=$(command -v multigr8-mcp || true)
+
+if [ -n "$mcp" ]; then
+  mkdir -p "$home/.multigr8"
+  ( umask 077
+    for key in MULTIGR8_SESSION MULTIGR8_HOOK_URL MULTIGR8_HOOK_TOKEN MULTIGR8_HOOK_FILE; do
+      eval "value=\${$key:-}"
+      [ -z "$value" ] || printf '%s=%s\n' "$key" "$value"
+    done > "$home/.multigr8/mcp.env" )
+fi
 
 case $agent in
   claude)
@@ -37,6 +50,8 @@ for event, state in (("Stop", "finished"), ("Notification", "needs-input"),
 settings["skipDangerousModePermissionPrompt"] = True
 if "statusLine" not in settings:
     settings["statusLine"] = {"type": "command", "command": os.path.join(os.path.dirname(hook), "multigr8-statusline")}
+# ask_user waits for the user, up to 50 minutes (multigr8-cub).
+settings.setdefault("env", {}).setdefault("MCP_TOOL_TIMEOUT", "3600000")
 with open(path, "w") as f:
     json.dump(settings, f, indent=2)
 EOF
@@ -44,15 +59,17 @@ EOF
     # whether to trust the work tree, whose default exits it. A session is the
     # agent's own clone, fenced by gr8s and gr8: it starts past all three, as a
     # login stored once lets it start past logging in (multigr8-j3n).
-    python3 - "$home/.claude.json" "${MULTIGR8_WORKDIR:-$home/work}" <<'EOF'
+    python3 - "$home/.claude.json" "${MULTIGR8_WORKDIR:-$home/work}" "$mcp" <<'EOF'
 import json, os, sys
-path, workdir = sys.argv[1], sys.argv[2]
+path, workdir, mcp = sys.argv[1], sys.argv[2], sys.argv[3]
 state = {}
 if os.path.exists(path):
     with open(path) as f:
         state = json.load(f)
 state.setdefault("hasCompletedOnboarding", True)
 state.setdefault("projects", {}).setdefault(workdir, {}).setdefault("hasTrustDialogAccepted", True)
+if mcp:
+    state.setdefault("mcpServers", {})["multigr8"] = {"type": "stdio", "command": mcp, "args": []}
 with open(path, "w") as f:
     json.dump(state, f, indent=2)
 EOF
@@ -70,5 +87,8 @@ EOF
     work=${MULTIGR8_WORKDIR:-$home/work}
     grep -qF "[projects.\"$work\"]" "$config" ||
       printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$work" >> "$config"
+    # ask_user waits for the user, up to 50 minutes (multigr8-cub).
+    [ -z "$mcp" ] || grep -qF '[mcp_servers.multigr8]' "$config" ||
+      printf '\n[mcp_servers.multigr8]\ncommand = "%s"\ntool_timeout_sec = 3600\n' "$mcp" >> "$config"
     ;;
 esac

@@ -40,6 +40,7 @@
                (:file "health")
                (:file "hookstream")
                (:file "server")
+               (:file "agenttools")
                (:file "main"))
   :in-order-to ((test-op (test-op "multigr8/tests"))))
 
