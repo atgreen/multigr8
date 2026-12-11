@@ -932,6 +932,7 @@ if [ -d \"$HOME/work/.git\" ]; then
   git update-ref \"refs/multigr8/snapshots/$stamp\" \"$commit\"
 fi
 [ -d \"$HOME/.claude/projects\" ] && cp -a \"$HOME/.claude/projects\" \"$dir/$stamp/claude-projects\"
+[ -d \"$HOME/.codex/sessions\" ] && cp -a \"$HOME/.codex/sessions\" \"$dir/$stamp/codex-sessions\"
 # The oldest go past 20.
 ls -1 \"$dir\" | sort | head -n -20 | while read old; do
   rm -rf \"$dir/$old\"
@@ -956,6 +957,11 @@ if [ -d \"$home/.multigr8/snapshots/$stamp/claude-projects\" ]; then
   rm -rf \"$home/.claude/projects\"
   mkdir -p \"$home/.claude\"
   cp -a \"$home/.multigr8/snapshots/$stamp/claude-projects\" \"$home/.claude/projects\"
+fi
+if [ -d \"$home/.multigr8/snapshots/$stamp/codex-sessions\" ]; then
+  rm -rf \"$home/.codex/sessions\"
+  mkdir -p \"$home/.codex\"
+  cp -a \"$home/.multigr8/snapshots/$stamp/codex-sessions\" \"$home/.codex/sessions\"
 fi
 echo \"restored $stamp\""
   "Run by a fork's copier, as sh -c SCRIPT restore STAMP HOME.")

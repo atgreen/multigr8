@@ -1294,6 +1294,33 @@
       (is (member "20261201-100000" command :test #'equal))
       (is (some (lambda (arg) (search "refs/multigr8/snapshots" arg)) command)))))
 
+(test rewind-restores-each-agents-conversation
+  ;; The snapshot and restore scripts, run in a scratch home: a rewound session's
+  ;; conversation is as it was, Codex's as well as Claude's (multigr8-bnp).
+  (let ((home (format nil "~Amultigr8-rewind-~D/" (uiop:native-namestring (uiop:temporary-directory))
+                      (random 1000000000 (make-random-state t)))))
+    (flet ((write-file (path text)
+             (ensure-directories-exist (merge-pathnames path home))
+             (with-open-file (out (merge-pathnames path home) :direction :output :if-exists :supersede)
+               (write-string text out)))
+           (read-file (path)
+             (and (probe-file (merge-pathnames path home)) (uiop:read-file-string (merge-pathnames path home))))
+           (sh (&rest args)
+             (uiop:run-program (list* "env" (format nil "HOME=~A" home) "sh" "-c" args) :output :string)))
+      (unwind-protect
+           (progn
+             (write-file ".claude/projects/-home-agent-work/a.jsonl" "claude turn 1")
+             (write-file ".codex/sessions/2026/12/11/rollout-a.jsonl" "codex turn 1")
+             (sh multigr8::+snapshot-script+ "snapshot" "20261211-100000")
+             (write-file ".claude/projects/-home-agent-work/a.jsonl" "claude turn 2")
+             (write-file ".codex/sessions/2026/12/11/rollout-a.jsonl" "codex turn 2")
+             (write-file ".codex/sessions/2026/12/11/rollout-b.jsonl" "a later codex conversation")
+             (sh multigr8::+restore-script+ "restore" "20261211-100000" home)
+             (is (equal "claude turn 1" (read-file ".claude/projects/-home-agent-work/a.jsonl")))
+             (is (equal "codex turn 1" (read-file ".codex/sessions/2026/12/11/rollout-a.jsonl")))
+             (is (null (read-file ".codex/sessions/2026/12/11/rollout-b.jsonl"))))
+        (uiop:delete-directory-tree (uiop:ensure-directory-pathname home) :validate t)))))
+
 (test passkey-primitives
   ;; What a passkey login checks (multigr8-uss): ES256 over libcrypto, CBOR, the
   ;; authenticator's data, and the browser's client data.
