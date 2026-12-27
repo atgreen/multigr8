@@ -121,7 +121,7 @@ CA
     if ! grep -qs "gr8s-egress-ca" "$home/.ssh/config"; then
       { printf '%s\n' "# multigr8: trust gr8s's egress SSH bastion, whose host certificates the egress CA signs" \
                       "UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/gr8s-egress-ca" ""
-        cat "$home/.ssh/config" 2>/dev/null; } > "$home/.ssh/config.new"
+        if [ -f "$home/.ssh/config" ]; then cat "$home/.ssh/config"; fi; } > "$home/.ssh/config.new"
       mv "$home/.ssh/config.new" "$home/.ssh/config"
       chmod 600 "$home/.ssh/config"
     fi
