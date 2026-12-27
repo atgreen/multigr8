@@ -448,7 +448,11 @@ configured one, or names the host it was sent to."
 
 (defun handle-request (request &key hooks-only)
   (handler-case (if hooks-only (dispatch-hooks request) (dispatch request))
-    (bad-request (e) (respond-error request 400 (bad-request-message e)))
+    ;; Said in the log too, by its reason alone (never the body, which may hold a
+    ;; token or key), so a refusal the page showed only in a toast can be found later.
+    (bad-request (e)
+      (log-warn "~A ~A refused: ~A" (request-method request) (request-path request) (bad-request-message e))
+      (respond-error request 400 (bad-request-message e)))
     (not-found () (respond-error request 404 "no such session"))
     (kube-error (e)
       (log-warn "~A ~A: ~A" (request-method request) (request-path request) e)
