@@ -43,6 +43,10 @@ A git token is keyed git-HOST; see GIT-CREDENTIAL.")
 
 (defvar *warned-refused-credentials* '())
 
+(defvar *ssh-hosts-cache* nil
+  "Each SSH server (ssh.lisp), without its key, (:host :projects), and when they were
+read; what changes them clears it.")
+
 (defun warn-refused-credentials (tokens)
   "Say once for each API key in TOKENS that sessions won't get it; the keys newly said."
   (loop for key in +refused-credential-keys+
@@ -90,6 +94,10 @@ the GUI doesn't set."
         ((and (starts-with-p "ecr-" key) (cluster-name-p (subseq key 4)))
          (list :label (format nil "AWS key for cluster ~A's ECR pulls (ACCESS_KEY_ID:SECRET)" (subseq key 4))
                :hosts '()))
+        ;; A private key gr8s's bastion logs in to the server with; set with
+        ;; SET-SSH-SERVER, which keeps its known_hosts and scope beside it.
+        ((and (starts-with-p "ssh-" key) (ssh-host-p (subseq key 4)))
+         (list :label (format nil "SSH to ~A" (subseq key 4)) :hosts (list (subseq key 4)) :ssh t))
         ;; USER:PASSWORD multigr8-build pushes with (multigr8-9ko).
         ((and (starts-with-p "registry-" key) (valid-hostname-p (subseq key 9)))
          (list :label (format nil "image registry ~A (USER:PASSWORD)" (subseq key 9))
@@ -98,6 +106,8 @@ the GUI doesn't set."
 (defun credential-patch (key token now)
   "The merge patch setting credential KEY to TOKEN in the credentials Secret, noting NOW."
   (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
+  (when (getf (credential-kind key) :ssh)
+    (bad-request "an SSH server is set with its known_hosts, at /api/ssh/HOST"))
   (unless (and (stringp token) (< 0 (length token) 8192)
                (every (lambda (c) (and (graphic-char-p c) (char/= c #\Space))) token))
     (bad-request "a token is one word of printable characters"))
@@ -111,8 +121,19 @@ set, and whether sessions ignore it; never a value."
         (annotations (or (jget secret "metadata" "annotations") (obj))))
     (coerce (sort (loop for key being the hash-keys of data
                         for kind = (credential-kind key)
+                        for ssh = (and (getf kind :ssh) (parse-ssh-settings (gethash (note key) annotations)))
                         collect (obj "key" key
                                      "label" (if kind (getf kind :label) key)
+                                     ;; What isn't secret about an SSH server, to edit.
+                                     "ssh" (if ssh
+                                               (obj "host" (subseq key 4)
+                                                    "knownHosts" (getf ssh :known-hosts)
+                                                    "user" (or (getf ssh :user) :null)
+                                                    "port" (getf ssh :port)
+                                                    "projects" (if (getf ssh :projects)
+                                                                   (coerce (getf ssh :projects) 'vector)
+                                                                   :null))
+                                               :omit)
                                      "hosts" (coerce (getf kind :hosts) 'vector)
                                      "setAt" (or (gethash (note (format nil "set-~A" key)) annotations) :null)
                                      "ignored" (and (member key +refused-credential-keys+ :test #'string=) t)))
@@ -131,30 +152,36 @@ set, and whether sessions ignore it; never a value."
            "brokered" (eq (config-egress *config*) :gr8s)
            "credentials" (if secret (credentials-from-secret secret) #())))))
 
+(defun patch-credentials-secret (patch)
+  "Apply the merge PATCH to the credentials Secret, making it if it isn't there."
+  (handler-case (kube-merge-patch (credentials-path) patch)
+    (kube-error (e)
+      (unless (eql 404 (kube-error-status e)) (error e))
+      (kube-request "POST" (ns-path (car *credentials-source*) "secrets")
+                    :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
+                               "metadata" (obj "name" (cdr *credentials-source*)
+                                               "labels" (obj +label-managed+ "multigr8")
+                                               "annotations" (jget patch "metadata" "annotations"))
+                               "data" (jget patch "data"))))))
+
 (defun set-credential (key token)
   "Write TOKEN as credential KEY, making the credentials Secret if it isn't there."
   (with-home
     (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
-    (let ((patch (credential-patch key token (iso-time))))
-      (handler-case (kube-merge-patch (credentials-path) patch)
-        (kube-error (e)
-          (unless (eql 404 (kube-error-status e)) (error e))
-          (kube-request "POST" (ns-path (car *credentials-source*) "secrets")
-                        :body (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
-                                   "metadata" (obj "name" (cdr *credentials-source*)
-                                                   "labels" (obj +label-managed+ "multigr8")
-                                                   "annotations" (jget patch "metadata" "annotations"))
-                                   "data" (jget patch "data")))))
-      (log-info "credential ~A set from the browser" key)
-      (obj "key" key "set" t))))
+    (patch-credentials-secret (credential-patch key token (iso-time)))
+    (log-info "credential ~A set from the browser" key)
+    (obj "key" key "set" t)))
 
 (defun remove-credential (key)
   (with-home
     (unless (credential-kind key) (bad-request "~S is not a credential multigr8 sets" key))
     (unless (credentials-path) (bad-request "no credentials Secret: set MULTIGR8_CREDENTIALS"))
     (kube-merge-patch (credentials-path)
-                      (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) :null))
+                      ;; And what goes with it, for an SSH server.
+                      (obj "metadata" (obj "annotations" (obj (note (format nil "set-~A" key)) :null
+                                                              (note key) :null))
                            "data" (obj key :null)))
+    (setf *ssh-hosts-cache* nil)
     (log-info "credential ~A removed from the browser" key)
     (obj "key" key "set" nil)))
 
@@ -205,7 +232,9 @@ for the whole host."
                      :header "authorization" :template "Bearer {{ .Token }}" :prefix ""
                      :paths (git-credential-rule-paths repo)
                      ;; Reading the account, as gh auth status does, but never changing it.
-                     :read-paths (and (equal host "github.com") '("=/user")))))))))
+                     :read-paths (and (equal host "github.com") '("=/user"))))))
+     ;; The servers it may log in to, for every session or its project's.
+     (ssh-credentials (read-ssh-servers) spec))))
 
 ;;; Objects
 
@@ -218,6 +247,8 @@ for the whole host."
              (and repo-host (list repo-host))
              (and (equal repo-host "github.com") '("api.github.com" "codeload.github.com"))
              (jlist spec "hosts")
+             ;; The SSH servers it may log in to.
+             (session-ssh-hosts spec)
              ;; Its project's bucket (multigr8-kdw.12).
              (and (plusp (length (or (jget spec "project") ""))) (s3-session-host)
                   (list (s3-session-host)))
@@ -237,7 +268,10 @@ for the whole host."
        "metadata" (obj "name" (credential-secret-name session (getf credential :key))
                        "labels" (obj +label-managed+ "multigr8" +label-session+ session)
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
-       "stringData" (obj "token" (getf credential :token))))
+       "stringData" (if (equal (getf credential :kind) "sshKey")
+                        (obj "ssh-privatekey" (getf credential :token)
+                             "known_hosts" (getf credential :known-hosts))
+                        (obj "token" (getf credential :token)))))
 
 (defun gr8run-credential (session credential)
   "CREDENTIAL as a Gr8Run's policy has it: a stored login by its Secret, whose hosts and
@@ -246,6 +280,16 @@ refresh are the login's; a token with where it goes and how, and the Secret hold
     (return-from gr8run-credential
       (obj "login" (getf credential :login)
            "secretRef" (obj "name" (login-secret-name (getf credential :login))))))
+  ;; gr8s's bastion logs in with the key once the server's key is a known one.
+  (when (equal (getf credential :kind) "sshKey")
+    (return-from gr8run-credential
+      (let ((name (credential-secret-name session (getf credential :key))))
+        (obj "kind" "sshKey"
+             "secretRef" (obj "name" name "key" "ssh-privatekey")
+             "knownHostsSecretRef" (obj "name" name "key" "known_hosts")
+             "hosts" (coerce (getf credential :hosts) 'vector)
+             "user" (or (getf credential :user) :omit)
+             "ports" (coerce (getf credential :ports) 'vector)))))
   (obj "secretRef" (obj "name" (credential-secret-name session (getf credential :key)) "key" "token")
        "hosts" (coerce (getf credential :hosts) 'vector)
        "env" (getf credential :env)
@@ -280,7 +324,9 @@ It goes with the session's CLAIM."
 (defun gr8run-stand-in-env (run)
   "The environment variables RUN's Pod gets, from the stand-ins gr8s published in its
 status, and whether they are all there (with none asked for, they are)."
-  (let* ((wanted (length (or (jget run "spec" "policy" "credentials") #())))
+  ;; Only a token has a stand-in: a key's sandbox holds nothing.
+  (let* ((wanted (count-if-not (lambda (c) (jget c "kind"))
+                               (or (jget run "spec" "policy" "credentials") #())))
          (published (coerce (or (jget run "status" "credentials") #()) 'list))
          (env (loop for credential in (sort (copy-list published) #'< :key (lambda (c) (jget c "index")))
                     for name = (jget credential "env")
@@ -346,7 +392,7 @@ the environment variables that carry its stand-ins (and how git finds them)."
             (kube-request "POST" (ns-path (sessions-namespace) "secrets")
                           :body (credential-secret session credential claim))))
         (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
-        (wait-for-stand-ins session)))))
+        (append (wait-for-stand-ins session) (ssh-servers-env credentials))))))
 
 (defun release-credentials (session)
   (with-session-cluster (session)

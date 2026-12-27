@@ -95,6 +95,12 @@ AWSCONFIG
   s3_context="
 - Object storage: this session's project has its own S3 bucket, $MULTIGR8_BUCKET, on the user's cluster, shared with the project's other sessions, at $MULTIGR8_S3_ENDPOINT. aws s3, the AWS SDKs and rclone (remote s3:) use it with no setup: the endpoint and keys are configured, and keys renew themselves. The key reaches this bucket only; you can't make or see other buckets. Keep what the project needs between sessions there: data sets, build outputs, results."
 fi
+# SSH servers the operator chose: gr8s's bastion logs in with a key this session
+# never holds, once the server's host key matches the one the operator gave.
+if [ -n "${MULTIGR8_SSH_SERVERS:-}" ]; then
+  ssh_context="
+- SSH: you may run commands on these servers, each [USER@]HOST:PORT: $MULTIGR8_SSH_SERVERS. Run ssh -p PORT HOST 'COMMAND', with no -t; the login user is the one the operator set, whatever user you name. You hold no key and need none: gr8s's egress bastion logs in for you with the operator's key, after checking the server's host key, and its host certificate is already trusted here. It relays commands only: an interactive shell, a pty, sftp and port forwarding are refused, so copy files with rsync -e 'ssh -p PORT' or scp -O -P PORT (scp's legacy protocol), or by piping through ssh HOST 'cat > FILE'. Every command is logged on the cluster. These are real machines the operator owns: change only what your task asks for, and ask before anything you can't undo."
+fi
 # What the container may use (multigr8-dmy.23): from its cgroup and its volume, as
 # the kernel enforces them, so the agent paces its work instead of being killed.
 cpus=$(awk '$1 != "max" { printf "%g", $1 / $2 }' /sys/fs/cgroup/cpu.max 2>/dev/null)
@@ -104,7 +110,7 @@ if [ -n "$cpus$memory$disk" ]; then
   resource_context="
 - Resources: this session's container has${cpus:+ $cpus CPUs,}${memory:+ $memory of memory,}${disk:+ and a $disk home volume,} shared by you (the agent), your tools and everything you start. Past the memory limit the kernel kills a process, often the largest, which may be you: the session then ends with exit 137. So run memory-heavy work (builds, package managers, test suites) a few at a time, not one per item in parallel, and watch /sys/fs/cgroup/memory.current against memory.max. Keep the home volume for the work: clean up downloads and build outputs you no longer need. If the task needs more than this, say so: the user can restart the session with a larger size."
 fi
-context="${GR8_AGENT_CONTEXT:-}${project_context:-}${build_context:-}${s3_context:-}${resource_context:-}"
+context="${GR8_AGENT_CONTEXT:-}${project_context:-}${build_context:-}${s3_context:-}${ssh_context:-}${resource_context:-}"
 
 # Under gr8 --in-pod (multigr8-1uy.7), gr8 says what its sandbox allows in
 # GR8_AGENT_CONTEXT; the agent is told it as gr8 tells one it starts itself, with

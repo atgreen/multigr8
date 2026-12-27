@@ -140,6 +140,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
       if (!store.secrets.has(c.secretRef?.name)) { refused.push(`credentials[${i}]: Secret ${c.secretRef?.name} is not in namespace ${namespace}`); return; }
       // A stored login: gr8s refreshes it in place, so there is no stand-in to publish.
       if (c.login) { credentials.push({index: i, login: c.login}); return; }
+      // A key (sshKey, clientCertificate, signingKey): the sandbox holds nothing, so no stand-in.
+      if (c.kind) return;
       const standIn = kept.find((k) => k.index === i)?.standIn || `${c.prefix || ""}gr8_${crypto.randomBytes(16).toString("hex")}`;
       credentials.push({index: i, standIn, ...(c.env ? {env: c.env} : {})});
     });

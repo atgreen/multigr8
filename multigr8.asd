@@ -19,6 +19,7 @@
                (:file "exec")
                (:file "sessions")
                (:file "egress")
+               (:file "ssh")
                (:file "state")
                (:file "clusters")
                (:file "registries")

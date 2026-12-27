@@ -553,6 +553,158 @@
     (is (multigr8::jget (find "anthropic-api-key" (coerce listed 'list) :key (lambda (c) (multigr8::jget c "key")) :test #'equal)
                         "ignored"))))
 
+;; SSH servers: a key gr8s's bastion logs in with, which sessions never hold, and
+;; beside it what isn't secret, the server's known_hosts and which sessions get it.
+
+(defun fake-openssh-key (cipher)
+  "A private key file in openssh-key-v1 form, encrypted with CIPHER: enough to read its cipher."
+  (let* ((magic (multigr8::utf8 (format nil "openssh-key-v1~C" (code-char 0))))
+         (name (multigr8::utf8 cipher))
+         (n (length name))
+         (blob (concatenate '(vector (unsigned-byte 8)) magic
+                            (vector (ldb (byte 8 24) n) (ldb (byte 8 16) n) (ldb (byte 8 8) n) (ldb (byte 8 0) n))
+                            name (multigr8::utf8 "rest-of-the-key"))))
+    (format nil "-----BEGIN OPENSSH PRIVATE KEY-----~%~A~%-----END OPENSSH PRIVATE KEY-----~%"
+            (multigr8::base64-encode (coerce blob '(simple-array (unsigned-byte 8) (*)))))))
+
+(defparameter *known* "build.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample")
+
+(test ssh-servers-are-checked
+  (is (equal "SSH to build.example.com" (getf (multigr8::credential-kind "ssh-build.example.com") :label)))
+  (is (null (multigr8::credential-kind "ssh-*.example.com")))
+  ;; Set with its known_hosts, never as a bare token.
+  (signals multigr8::bad-request (multigr8::credential-patch "ssh-build.example.com" "x" "t"))
+  (is (equal "none" (multigr8::openssh-key-cipher (fake-openssh-key "none"))))
+  (is (equal (fake-openssh-key "none") (multigr8::check-ssh-private-key (fake-openssh-key "none"))))
+  ;; Pasted with Windows line ends and no final newline, it is still the file.
+  (is (equal (fake-openssh-key "none")
+             (multigr8::check-ssh-private-key
+              (string-right-trim '(#\Newline)
+                                 (multigr8::ssh-text (fake-openssh-key "none"))))))
+  (signals multigr8::bad-request (multigr8::check-ssh-private-key (fake-openssh-key "aes256-ctr")))
+  (signals multigr8::bad-request (multigr8::check-ssh-private-key
+                                  (format nil "-----BEGIN RSA PRIVATE KEY-----~%Proc-Type: 4,ENCRYPTED~%x~%-----END RSA PRIVATE KEY-----")))
+  (signals multigr8::bad-request (multigr8::check-ssh-private-key "ssh-ed25519 AAAA public@key"))
+  (signals multigr8::bad-request (multigr8::check-ssh-private-key ""))
+  ;; known_hosts must name the server, on its port.
+  (is (multigr8::check-known-hosts *known* "build.example.com" 22))
+  (is (multigr8::check-known-hosts (format nil "# from ssh-keyscan~%other.example,build.example.com ssh-ed25519 AAAA~%")
+                                   "build.example.com" 22))
+  (is (multigr8::check-known-hosts "|1|c2FsdA==|aGFzaA== ssh-ed25519 AAAA" "build.example.com" 22))
+  (is (multigr8::check-known-hosts "[build.example.com]:2222 ssh-ed25519 AAAA" "build.example.com" 2222))
+  (signals multigr8::bad-request (multigr8::check-known-hosts *known* "build.example.com" 2222))
+  (signals multigr8::bad-request (multigr8::check-known-hosts *known* "other.example.com" 22))
+  (signals multigr8::bad-request (multigr8::check-known-hosts "" "build.example.com" 22))
+  (signals multigr8::bad-request (multigr8::check-known-hosts "build.example.com ssh-ed25519" "build.example.com" 22))
+  (is (= 22 (multigr8::check-ssh-port nil)))
+  (is (= 2222 (multigr8::check-ssh-port "2222")))
+  (signals multigr8::bad-request (multigr8::check-ssh-port 70000))
+  (is (null (multigr8::check-ssh-user "")))
+  (is (equal "deploy" (multigr8::check-ssh-user "deploy")))
+  (signals multigr8::bad-request (multigr8::check-ssh-user "-oProxyCommand=x"))
+  (is (null (multigr8::check-ssh-projects :null)))
+  (is (equal '("web") (multigr8::check-ssh-projects #("web" "web"))))
+  (signals multigr8::bad-request (multigr8::check-ssh-projects #()))
+  (signals multigr8::bad-request (multigr8::check-ssh-projects #("Not A Project"))))
+
+(test ssh-servers-are-set-and-listed-never-shown
+  (let* ((key (fake-openssh-key "none"))
+         (body (multigr8::obj "key" key "knownHosts" *known* "user" "deploy" "port" 22
+                              "projects" #("web")))
+         (patch (multigr8::ssh-server-patch "build.example.com" body "2026-12-26T00:00:00Z"))
+         (settings (multigr8::jget patch "metadata" "annotations" "multigr8.gr8s.io/ssh-build.example.com")))
+    (is (equal (multigr8::base64-encode (multigr8::utf8 key)) (multigr8::jget patch "data" "ssh-build.example.com")))
+    (is (not (search "OPENSSH" settings)))
+    ;; The key may be left out to change the rest, once one is set; not before.
+    (signals multigr8::bad-request
+      (multigr8::ssh-server-patch "build.example.com" (multigr8::obj "knownHosts" *known*) "t"))
+    (let ((kept (multigr8::ssh-server-patch "build.example.com" (multigr8::obj "knownHosts" *known* "projects" :null)
+                                            "t" :key-set t)))
+      (is (null (multigr8::jget kept "data" "ssh-build.example.com"))))
+    (signals multigr8::bad-request (multigr8::ssh-server-patch "*.example.com" body "t"))
+    (let* ((secret (multigr8::obj "metadata" (multigr8::obj "annotations" (multigr8::jget patch "metadata" "annotations"))
+                                  "data" (multigr8::jget patch "data")))
+           (listed (multigr8::credentials-from-secret secret))
+           (entry (aref listed 0))
+           (servers (multigr8::ssh-servers-from-secret secret)))
+      ;; The browser sees what it can edit, never the key.
+      (is (not (search (multigr8::base64-encode (multigr8::utf8 key)) (multigr8::to-json listed))))
+      (is (not (search "OPENSSH" (multigr8::to-json listed))))
+      (is (equal "build.example.com" (multigr8::jget entry "ssh" "host")))
+      (is (equal "deploy" (multigr8::jget entry "ssh" "user")))
+      (is (equalp #("web") (multigr8::jget entry "ssh" "projects")))
+      (is (equal (format nil "~A~%" *known*) (multigr8::jget entry "ssh" "knownHosts")))
+      (is (= 1 (length servers)))
+      (is (equal "build.example.com" (getf (first servers) :host)))
+      (is (equal '("web") (getf (first servers) :projects)))
+      (is (= 22 (getf (first servers) :port))))))
+
+(test ssh-servers-go-to-the-sessions-they-are-for
+  (with-config (:egress :gr8s)
+    (let* ((servers (list (list :host "everyone.example.com" :key "KEY-A" :known-hosts "kh-a" :user nil
+                                :port 22 :projects nil)
+                          (list :host "web.example.com" :key "KEY-B" :known-hosts "kh-b" :user "deploy"
+                                :port 2222 :projects '("web"))))
+           (web (multigr8::ssh-credentials servers (multigr8::obj "agent" "claude" "project" "web")))
+           (other (multigr8::ssh-credentials servers (multigr8::obj "agent" "claude" "project" "api")))
+           (none (multigr8::ssh-credentials servers (multigr8::obj "agent" "claude"))))
+      (is (equal '("ssh-everyone.example.com" "ssh-web.example.com") (mapcar (lambda (c) (getf c :key)) web)))
+      (is (equal '("ssh-everyone.example.com") (mapcar (lambda (c) (getf c :key)) other)))
+      (is (equal '("ssh-everyone.example.com") (mapcar (lambda (c) (getf c :key)) none)))
+      (let* ((credential (second web))
+             (claim (multigr8::obj "metadata" (multigr8::obj "name" "s-x" "uid" "u-1")))
+             (run (multigr8::session-gr8run "s-x" (multigr8::obj "agent" "claude") '("web.example.com")
+                                            (list credential) claim))
+             (wanted (multigr8::jget run "spec" "policy" "credentials" 0))
+             (secret (multigr8::credential-secret "s-x" credential claim)))
+        ;; The Gr8Run names the Secret, never the key, in the shape gr8s's sshKey takes.
+        (is (equal "sshKey" (multigr8::jget wanted "kind")))
+        (is (equal "s-x-ssh-web.example.com" (multigr8::jget wanted "secretRef" "name")))
+        (is (equal "ssh-privatekey" (multigr8::jget wanted "secretRef" "key")))
+        (is (equal "known_hosts" (multigr8::jget wanted "knownHostsSecretRef" "key")))
+        (is (equalp #("web.example.com") (multigr8::jget wanted "hosts")))
+        (is (equal "deploy" (multigr8::jget wanted "user")))
+        (is (equalp #(2222) (multigr8::jget wanted "ports")))
+        (is (null (multigr8::jget wanted "env")))
+        (is (null (multigr8::jget wanted "header")))
+        (is (not (search "KEY-B" (multigr8::to-json run))))
+        (is (equal (format nil "KEY-B~%") (multigr8::jget secret "stringData" "ssh-privatekey")))
+        (is (equal "kh-b" (multigr8::jget secret "stringData" "known_hosts")))
+        (is (null (multigr8::jget secret "stringData" "token"))))
+      ;; A server left without a user is the bastion's default.
+      (is (null (multigr8::jget (multigr8::gr8run-credential "s-x" (first web)) "user")))
+      ;; The agent is told where it may log in.
+      (is (equal "everyone.example.com:22 deploy@web.example.com:2222"
+                 (multigr8::jget (first (multigr8::ssh-servers-env web)) "value")))
+      (is (null (multigr8::ssh-servers-env (list (list :key "git-github.com"))))))))
+
+(test ssh-servers-are-reachable-from-their-sessions
+  (with-config (:egress :gr8s)
+    (let ((multigr8::*ssh-hosts-cache*
+            (cons (list (list :host "everyone.example.com" :projects nil)
+                        (list :host "web.example.com" :projects '("web")))
+                  (get-universal-time)))
+          (multigr8::*global-hosts-cache* (cons '() (get-universal-time))))
+      (let ((web (multigr8::session-hosts (multigr8::obj "agent" "claude" "project" "web")))
+            (api (multigr8::session-hosts (multigr8::obj "agent" "claude" "project" "api"))))
+        (is (member "everyone.example.com" web :test #'string=))
+        (is (member "web.example.com" web :test #'string=))
+        (is (member "everyone.example.com" api :test #'string=))
+        (is (not (member "web.example.com" api :test #'string=)))))))
+
+(test ssh-keys-have-no-stand-in
+  ;; gr8s publishes stand-ins for tokens only: a session with a key isn't kept waiting for one.
+  (let ((run (multigr8::obj "spec" (multigr8::obj "policy" (multigr8::obj "credentials"
+                                                                        (vector (multigr8::obj "env" "GIT_TOKEN")
+                                                                                (multigr8::obj "kind" "sshKey"))))
+                            "status" (multigr8::obj "credentials"
+                                                    (vector (multigr8::obj "index" 0 "standIn" "gr8_b" "env" "GIT_TOKEN"))))))
+    (is (eq t (nth-value 1 (multigr8::gr8run-stand-in-env run)))))
+  (is (eq t (nth-value 1 (multigr8::gr8run-stand-in-env
+                           (multigr8::obj "spec" (multigr8::obj "policy" (multigr8::obj "credentials"
+                                                                                       (vector (multigr8::obj "kind" "sshKey"))))
+                                          "status" (multigr8::obj)))))))
+
 ;;; Projects (multigr8-kdw.1): each owns a namespace its sessions' agents act in.
 
 (test project-names

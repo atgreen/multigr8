@@ -278,6 +278,8 @@ configured one, or names the host it was sent to."
         ((route "GET" "api" "credentials") (respond-json request (credentials-json)))
         ((route "PUT" "api" "credentials" '*)
          (respond-json request (set-credential (third parts) (jget (body-json request) "token"))))
+        ((route "PUT" "api" "ssh" '*)
+         (respond-json request (set-ssh-server (third parts) (body-json request))))
         ((route "DELETE" "api" "credentials" '*)
          (respond-json request (remove-credential (third parts))))
         ((route "GET" "api" "logins") (respond-json request (logins-json)))

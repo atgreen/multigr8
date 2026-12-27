@@ -341,7 +341,7 @@ async function showSettings() {
     ...(l.available && l.stored ? others.map((c) => el("button", {onclick: () => { $("#drawer").close(); startLogin(l.agent, c); }}, `Log in on ${c}`)) : []),
     l.stored ? el("button", {class: "danger", onclick: async () => { await forgetLogin(l.agent); showSettings(); }}, "Forget") : ""));
   openDrawer("Settings", [
-    section("Credentials", "Tokens sessions use without holding them: GitHub (GH_TOKEN), other git hosts, a Claude subscription token.",
+    section("Credentials", "Tokens and keys sessions use without holding them: GitHub (GH_TOKEN), other git hosts, a Claude subscription token, SSH servers.",
             el("button", {class: "primary", onclick: showCredentials}, "Credentials…")),
     el("section", {class: "settings-section"}, el("h3", {}, "Logins"),
        el("p", {class: "muted"}, logins.some((l) => l.available)
@@ -403,7 +403,7 @@ async function showCredentials() {
       showCredentials();
     } catch (error) { toast(error.message, "error"); }
   };
-  const rows = state.credentials.map((c) => el("tr", {"data-credential": c.key},
+  const rows = state.credentials.filter((c) => !c.ssh).map((c) => el("tr", {"data-credential": c.key},
     el("td", {}, c.label), el("td", {class: "muted"}, (c.hosts || []).join(", ") || c.key),
     el("td", {class: "muted"}, c.ignored ? "ignored: subscriptions only" : (c.setAt || "").slice(0, 10)),
     el("td", {}, c.ignored ? "" : el("button", {class: "danger", onclick: async () => {
@@ -417,8 +417,87 @@ async function showCredentials() {
       : "Sessions get these only with gr8s egress (MULTIGR8_EGRESS=gr8s), as stand-ins; this GUI runs without it."),
     rows.length ? el("table", {class: "flows"}, el("tbody", {}, ...rows)) : el("p", {class: "muted"}, "None set yet."),
     el("form", {class: "credential-form", onsubmit: save}, kind, host, token, el("button", {class: "primary"}, "Save")),
+    ...sshServersSection(state),
     el("p", {class: "muted"}, `Kept in the Secret ${state.secret}.`),
   ]);
+}
+
+// SSH servers: agents run ssh HOST COMMAND, and gr8s's bastion logs in with a key
+// they never hold, once the server's host key is the one given here. Each is for
+// every session, or for the sessions of the projects chosen.
+function sshServersSection(state) {
+  const servers = state.credentials.filter((c) => c.ssh);
+  const field = (name, attributes) => el("input", {name, autocomplete: "off", spellcheck: "false", ...attributes});
+  const host = field("ssh-host", {placeholder: "build.example.com"});
+  const port = field("ssh-port", {placeholder: "22", inputmode: "numeric", class: "ssh-port"});
+  const user = field("ssh-user", {placeholder: "user to log in as (optional)"});
+  const key = el("textarea", {name: "ssh-key", rows: "5", spellcheck: "false", autocomplete: "off",
+                              placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----\n… a key made for this alone, with no passphrase"});
+  const known = el("textarea", {name: "ssh-known-hosts", rows: "3", spellcheck: "false",
+                                placeholder: "known_hosts: what ssh-keyscan HOST prints, checked against the server"});
+  const everyone = el("input", {type: "radio", name: "ssh-scope", value: "all", checked: true});
+  const some = el("input", {type: "radio", name: "ssh-scope", value: "projects"});
+  // Live from the event stream, a project with no sessions yet too; one an edited
+  // server names stays offered even while it is being deleted.
+  const projects = [...app.projects.values()].filter((p) => !p.deleting)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const boxes = projects.map((p) => el("label", {class: "ssh-project"},
+    el("input", {type: "checkbox", name: "ssh-project", value: p.name}), " ", p.title || p.name));
+  const choices = el("div", {class: "ssh-projects", hidden: true},
+    ...(boxes.length ? boxes : [el("span", {class: "muted"}, "No projects yet: make one with New project…")]));
+  const scope = () => { choices.hidden = !some.checked; };
+  everyone.addEventListener("change", scope);
+  some.addEventListener("change", scope);
+  let editing = null;
+  const edit = (server) => {
+    editing = server.host;
+    host.value = server.host; host.readOnly = true;
+    port.value = server.port === 22 ? "" : String(server.port);
+    user.value = server.user || "";
+    known.value = server.knownHosts;
+    key.value = "";
+    key.placeholder = "the key set already is kept; paste one to replace it";
+    some.checked = !!server.projects; everyone.checked = !server.projects;
+    for (const box of choices.querySelectorAll("input")) box.checked = (server.projects || []).includes(box.value);
+    scope();
+    host.scrollIntoView({block: "center"});
+  };
+  const save = async (event) => {
+    event.preventDefault();
+    const name = host.value.trim().toLowerCase();
+    const chosen = [...choices.querySelectorAll("input:checked")].map((box) => box.value);
+    if (some.checked && !chosen.length) { toast("Choose a project, or every session", "error"); return; }
+    try {
+      await api("PUT", `/api/ssh/${encodeURIComponent(name)}`, {
+        key: key.value, knownHosts: known.value, user: user.value.trim(),
+        port: port.value.trim() || 22, projects: some.checked ? chosen : null});
+      toast(`${editing ? "Changed" : "Set"} SSH to ${name}: new sessions ${some.checked ? `of ${chosen.join(", ")} ` : ""}get it`);
+      showCredentials();
+    } catch (error) { toast(error.message, "error"); }
+  };
+  const rows = servers.map((c) => el("tr", {"data-credential": c.key},
+    el("td", {}, `${c.ssh.user ? `${c.ssh.user}@` : ""}${c.ssh.host}${c.ssh.port === 22 ? "" : `:${c.ssh.port}`}`),
+    el("td", {class: "muted"}, c.ssh.projects ? `projects ${c.ssh.projects.join(", ")}` : "every session"),
+    el("td", {class: "muted"}, (c.setAt || "").slice(0, 10)),
+    el("td", {}, el("button", {onclick: () => edit(c.ssh)}, "Edit"),
+       el("button", {class: "danger", onclick: async () => {
+         if (!confirm(`Remove SSH to ${c.ssh.host}? New sessions won't get it.`)) return;
+         try { await api("DELETE", `/api/credentials/${encodeURIComponent(c.key)}`); showCredentials(); }
+         catch (error) { toast(error.message, "error"); }
+       }}, "Remove"))));
+  return [
+    el("h3", {}, "SSH servers"),
+    el("p", {class: "muted"}, state.brokered
+      ? "Agents run commands on these with ssh HOST COMMAND; gr8s's bastion logs in with the key, which sessions never hold, after checking the server's host key against known_hosts. Commands only: no interactive shell, sftp or forwarding. Use a key made for this alone, and limit it on the server in authorized_keys."
+      : "Sessions reach these only with gr8s egress (MULTIGR8_EGRESS=gr8s)."),
+    rows.length ? el("table", {class: "flows ssh-servers"}, el("tbody", {}, ...rows)) : el("p", {class: "muted"}, "No SSH servers yet."),
+    el("form", {class: "ssh-form", onsubmit: save},
+      el("div", {class: "credential-form"}, host, port, user), key, known,
+      el("div", {class: "ssh-scope"},
+        el("label", {}, everyone, " Every session"), el("label", {}, some, " Only sessions of these projects:")),
+      choices,
+      el("button", {class: "primary"}, "Save server")),
+  ];
 }
 
 async function useTemplate(t) {
@@ -466,7 +545,7 @@ function paletteItems() {
     {kind: "do", label: "Spend by day", run: showSpend},
     {kind: "do", label: "Add a passkey", run: addPasskey},
     {kind: "do", label: "Passkeys…", run: showPasskeys},
-    {kind: "do", label: "Credentials…", detail: "GitHub and other tokens, brokered to sessions", run: showCredentials},
+    {kind: "do", label: "Credentials…", detail: "GitHub and other tokens, SSH servers, brokered to sessions", run: showCredentials},
     {kind: "do", label: "Capacity", run: showCapacity},
     {kind: "do", label: "Health", run: showHealth},
     ...Object.entries(LOOKS).filter(([look]) => look !== currentLook())

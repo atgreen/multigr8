@@ -68,6 +68,19 @@ and to GitHub's GraphQL API, which `gh pr create` and most of `gh pr` and
 egress proxy can't keep it to one: there the token's own scope is the limit.
 Make it a fine-grained token for just the repositories agents work on.
 
+**SSH servers.** Agents can run commands on servers you choose, with a key they never
+hold. In *Credentials…*, under *SSH servers*, give the server's name, port and login
+user, a private key with no passphrase, and its `known_hosts` (what `ssh-keyscan HOST`
+prints, checked against the server). Make each one available to every session, or only
+to the sessions of the projects you choose. The key goes into the credentials Secret as
+`ssh-HOST`, and the rest goes in an annotation beside it. A session it is for gets a Gr8Run
+credential of kind `sshKey`, and its agent runs `ssh -p PORT HOST 'COMMAND'`. gr8s's
+egress bastion checks the server's host key against your `known_hosts`, logs in with
+the key, and relays the command. It relays commands only, with no shell, sftp or port
+forwarding. That lets `rsync -e ssh` and `scp -O` through, but not plain `scp`. This
+needs a gr8s whose Gr8Run takes `sshKey`. Use a key made for this alone, and restrict it
+on the server in `authorized_keys`. A change reaches new sessions, not running ones.
+
 Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
 address you will open, and expose the GUI on a private network only; see
 `deploy/gateway.yaml.example`. It hands out terminals.
@@ -328,6 +341,7 @@ node tests/gr8run.mjs                                # sessions under gr8: a Gr8
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
 node tests/projects.mjs                              # the first session on a repo makes its project and namespace; archive, delete; 100 sessions, 17 projects
+node tests/ssh.mjs                                   # SSH servers: set once for every session or some projects; sessions get an sshKey credential, never the key
 node tests/images.mjs                                # sessions start from the dialog's image, else the project's default, else the GUI's; the digest is kept
 node tests/boot.mjs                                  # a starting session prints its steps as they happen, then gives way to the terminal
 node tests/settings.mjs                              # the gear: credentials, logins and passkeys without the palette; fits a phone
