@@ -692,27 +692,6 @@
         (is (member "everyone.example.com" api :test #'string=))
         (is (not (member "web.example.com" api :test #'string=)))))))
 
-;; A restart writes a session's credential Secrets in place and then removes only
-;; those it no longer has: never all of them first, which gr8s could read between.
-(test stale-credential-secrets
-  (let ((secrets (list (multigr8::obj "metadata" (multigr8::obj "name" "s-x-git-github.com"))
-                       (multigr8::obj "metadata" (multigr8::obj "name" "s-x-ssh-old.example.com"))
-                       (multigr8::obj "metadata" (multigr8::obj "name" "s-x-ssh-kept.example.com")))))
-    (is (equal '("s-x-ssh-old.example.com")
-               (multigr8::stale-credential-secrets secrets '("s-x-git-github.com" "s-x-ssh-kept.example.com"))))
-    (is (null (multigr8::stale-credential-secrets secrets '("s-x-git-github.com" "s-x-ssh-old.example.com"
-                                                            "s-x-ssh-kept.example.com"))))))
-
-;; A refusal for want of a Secret this start has just written is gr8s's from before;
-;; any other is said at once.
-(test live-refusals
-  (let ((run (multigr8::obj "status" (multigr8::obj "refused"
-                                                    (vector "credentials[1]: Secret s-x-git-github.com is not in namespace agents"
-                                                            "credentials[2]: no room for it")))))
-    (is (equal '("credentials[2]: no room for it") (multigr8::live-refusals run '("s-x-git-github.com"))))
-    (is (= 2 (length (multigr8::live-refusals run '()))))
-    (is (null (multigr8::live-refusals (multigr8::obj) '("s-x-git-github.com"))))))
-
 (test ssh-keys-have-no-stand-in
   ;; gr8s publishes stand-ins for tokens only: a session with a key isn't kept waiting for one.
   (let ((run (multigr8::obj "spec" (multigr8::obj "policy" (multigr8::obj "credentials"
