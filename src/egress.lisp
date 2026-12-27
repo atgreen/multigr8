@@ -360,18 +360,29 @@ labelled with them too, and a replayed request isn't asked about again."
 (defun gr8run-path (&optional name)
   (group-path +gr8run-group+ +gr8run-version+ (sessions-namespace) "gr8runs" name))
 
-(defun wait-for-stand-ins (session)
-  "The stand-in environment of SESSION's Gr8Run, once gr8s has published it."
+(defun live-refusals (run written)
+  "RUN's refusals, but those for want of a Secret named in WRITTEN, which this start
+has written since gr8s looked."
+  (remove-if (lambda (refusal)
+               (some (lambda (name) (search (format nil "Secret ~A is not in namespace" name) refusal))
+                     written))
+             (jlist run "status" "refused")))
+
+(defun wait-for-stand-ins (session &optional written)
+  "The stand-in environment of SESSION's Gr8Run, once gr8s has published it. WRITTEN
+names the credential Secrets this start has written."
   (with-session-cluster (session)
     (let ((deadline (+ (get-internal-real-time) (* +stand-in-seconds+ internal-time-units-per-second)))
           (run nil))
       (loop
         (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
-        ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
-        (when (plusp (length (or (jget run "status" "refused") #())))
-          (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
+        ;; Refused, it won't be published, or not all of it: say why now, not after the
+        ;; wait. A refusal for want of a Secret this start has written is gr8s's from
+        ;; before it: wait for it to look again.
+        (when (live-refusals run written)
+          (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (live-refusals run written)))
         (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
-          (when ready (return env)))
+          (when (and ready (null (jlist run "status" "refused"))) (return env)))
         (when (> (get-internal-real-time) deadline)
           (error "gr8s published no stand-ins for ~A in ~D s~@[: ~{~A~^; ~}~]" session +stand-in-seconds+
                  (and run (coerce (or (jget run "status" "refused") #()) 'list))))
@@ -385,20 +396,54 @@ the environment variables that carry its stand-ins (and how git finds them)."
       (let* ((claim (get-claim session))
              (hosts (session-hosts spec (approved-hosts claim)))
              (credentials (session-credentials spec)))
-        (release-credentials session)
-        (dolist (credential credentials)
-          ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
-          (unless (getf credential :login)
-            (kube-request "POST" (ns-path (sessions-namespace) "secrets")
-                          :body (credential-secret session credential claim))))
-        (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
-        (append (wait-for-stand-ins session) (ssh-servers-env credentials))))))
+        ;; Written in place, never removed first: gr8s reads them as it reconciles the
+        ;; Gr8Run, and one gone for a moment refused the run (multigr8 restart race).
+        ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
+        (let ((secrets (loop for credential in credentials
+                             unless (getf credential :login)
+                               collect (credential-secret session credential claim))))
+          (dolist (secret secrets) (put-credential-secret secret))
+          (release-credentials session :keep (mapcar #'object-name secrets))
+          (let ((run (session-gr8run session spec hosts credentials claim)))
+            ;; Changed at each start, so gr8s looks at it again, with the Secrets there.
+            (setf (jget run "metadata" "annotations") (obj (note "started") (iso-time)))
+            (kube-apply (gr8run-path session) run))
+          (append (wait-for-stand-ins session (mapcar #'object-name secrets))
+                  (ssh-servers-env credentials)))))))
 
-(defun release-credentials (session)
+(defun put-credential-secret (secret)
+  "Make SECRET, or bring the one of its name to it."
+  (handler-case (kube-request "POST" (ns-path (sessions-namespace) "secrets") :body secret)
+    (kube-error (e)
+      (unless (eql 409 (kube-error-status e)) (error e))
+      (kube-merge-patch (ns-path (sessions-namespace) "secrets" (object-name secret))
+                        (obj "metadata" (obj "labels" (jget secret "metadata" "labels")
+                                             "ownerReferences" (or (jget secret "metadata" "ownerReferences") :null))
+                             ;; As data, which a merge patch sets key by key.
+                             "data" (let ((data (obj)))
+                                      (maphash (lambda (key value) (setf (gethash key data) (base64-encode (utf8 value))))
+                                               (jget secret "stringData"))
+                                      data))))))
+
+(defun stale-credential-secrets (secrets keep)
+  "The names among SECRETS, a Secret list's items, that aren't in KEEP."
+  (loop for secret in secrets
+        for name = (object-name secret)
+        unless (member name keep :test #'string=) collect name))
+
+(defun release-credentials (session &key keep)
+  "Delete SESSION's credential Secrets but those named in KEEP."
   (with-session-cluster (session)
     (ignore-errors
-     (kube-request "DELETE" (ns-path (sessions-namespace) "secrets")
-                   :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session)))))))
+     (let ((selector (format nil "~A,~A=~A" +selector+ +label-session+ session)))
+       (if (null keep)
+           (kube-request "DELETE" (ns-path (sessions-namespace) "secrets") :query `(("labelSelector" . ,selector)))
+           (dolist (name (stale-credential-secrets
+                          (jlist (kube-request "GET" (ns-path (sessions-namespace) "secrets")
+                                               :query `(("labelSelector" . ,selector)))
+                                 "items")
+                          keep))
+             (kube-request "DELETE" (ns-path (sessions-namespace) "secrets" name) :not-found nil)))))))
 
 (defun release-egress (session)
   "Remove SESSION's Gr8Run, so gr8s takes what it built, and its credentials, as its Pod goes."
