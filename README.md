@@ -341,6 +341,7 @@ node tests/login.mjs                                 # password login in a real 
 node tests/passkeys.mjs                              # add a passkey, then log in with it (Chrome's virtual authenticator)
 node tests/webpush.mjs                               # Web Push: VAPID-signed, RFC 8291-encrypted, checked by Node's crypto
 node tests/gr8run.mjs                                # sessions under gr8: a Gr8Run, stand-ins from gr8s, gr8 copied in by an init container
+node tests/attach-busy.mjs                           # a terminal attach waits out an API server busy for a moment, then says why
 node tests/usage.mjs                                 # the subscription's 5h/7d usage in the header, from 100 sessions' reports
 node tests/logins.mjs                                # log claude in once; later sessions use the stored login and hold no token
 node tests/projects.mjs                              # the first session on a repo makes its project and namespace; archive, delete; 100 sessions, 17 projects

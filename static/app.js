@@ -2437,6 +2437,8 @@ function connect(pane) {
     const session = app.sessions.get(pane.name);
     if (app.panes.includes(pane) && session && session.phase === "Running") {
       const delay = Math.min(10000, 500 * 2 ** pane.retry++);
+      // Say it goes on trying, so a refusal on screen doesn't read as the end (multigr8-bb1).
+      if (pane.term && pane.retry > 1) pane.term.write(`\x1b[2m[trying again in ${Math.round(delay / 1000)} s]\x1b[0m\r\n`);
       setTimeout(() => { if (!pane.socket && app.panes.includes(pane)) renderPane(pane); }, delay);
     }
   };

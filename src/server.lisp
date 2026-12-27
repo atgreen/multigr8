@@ -535,6 +535,25 @@ configured one, or names the host it was sent to."
                   ("Sec-WebSocket-Protocol" . ,protocol)))
     (force-output (request-stream request))))
 
+(defparameter *attach-patience-seconds* 20
+  "How long an attach waits out an API server that is busy for a moment.")
+
+(defun attach-terminal (name)
+  "An exec of `tmux attach` in session NAME's Pod. A 503 or 429 is an API server
+busy for a moment, as gr8s's is while it checkpoints its store: try again, for up
+to *ATTACH-PATIENCE-SECONDS*, before saying so to the pane (multigr8-bb1)."
+  (let ((deadline (+ (get-internal-real-time) (* *attach-patience-seconds* internal-time-units-per-second))))
+    (loop
+      (handler-case
+          (return (open-exec (sessions-namespace) name "agent"
+                             (append (session-tmux) '("attach-session" "-t" "main"))
+                             :tty t))
+        (kube-error (e)
+          (unless (and (member (kube-error-status e) '(429 503))
+                       (< (get-internal-real-time) deadline))
+            (error e))
+          (sleep 1))))))
+
 (defun serve-terminal (request name)
   "Relay the browser's WebSocket to `tmux attach` in session NAME's Pod."
   (with-session-cluster (name)
@@ -549,11 +568,9 @@ configured one, or names the host it was sent to."
              (finish ()
                (setf done t)
                (when exec (exec-close exec))))
-        (handler-case
-            (setf exec (open-exec (sessions-namespace) name "agent"
-                                  (append (session-tmux) '("attach-session" "-t" "main"))
-                                  :tty t))
+        (handler-case (setf exec (attach-terminal name))
           (error (e)
+            (log-warn "terminal on ~A refused: ~A" name e)
             (send +ws-text+ (to-json (obj "type" "error" "message" (princ-to-string e))))
             (ws-close browser :code 1011)
             (return-from serve-terminal)))
