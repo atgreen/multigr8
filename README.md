@@ -70,16 +70,19 @@ Make it a fine-grained token for just the repositories agents work on.
 
 **SSH servers.** Agents can run commands on servers you choose, with a key they never
 hold. In *Credentials…*, under *SSH servers*, give the server's name, port and login
-user, a private key with no passphrase, and its `known_hosts` (what `ssh-keyscan HOST`
-prints, checked against the server). Make each one available to every session, or only
-to the sessions of the projects you choose. The key goes into the credentials Secret as
-`ssh-HOST`, and the rest goes in an annotation beside it. A session it is for gets a Gr8Run
-credential of kind `sshKey`, and its agent runs `ssh -p PORT HOST 'COMMAND'`. gr8s's
-egress bastion checks the server's host key against your `known_hosts`, logs in with
-the key, and relays the command. It relays commands only, with no shell, sftp or port
-forwarding. That lets `rsync -e ssh` and `scp -O` through, but not plain `scp`. This
-needs a gr8s whose Gr8Run takes `sshKey`. Use a key made for this alone, and restrict it
-on the server in `authorized_keys`. A change reaches new sessions, not running ones.
+user, a private key with no passphrase, and its `known_hosts`: `ssh-keygen -F HOST`
+from a machine that has logged in, or what `ssh-keyscan HOST` prints, checked against
+the server. Make each one available to every session, or only to the sessions of the
+projects you choose. The key goes into the credentials Secret as `ssh-HOST`, and the
+rest goes in an annotation beside it. A session it is for gets a Gr8Run credential of
+kind `sshKey`, and `ssh HOST COMMAND` from it goes through gr8s's egress bastion. The
+bastion checks the server's host key against your `known_hosts`, logs in with the key,
+and relays the command; from gr8s v1.38.0-gr8s.2 it also gives `ssh HOST` an
+interactive shell with a terminal. It forwards nothing: no ports, agent or sftp, so
+`rsync -e ssh` and `scp -O` copy files but plain `scp` doesn't. The session trusts the
+bastion's host certificates through `~/.ssh/gr8s-egress-ca`, which `~/.ssh/config`
+names. Use a key made for this alone, and restrict it on the server in
+`authorized_keys`. A change reaches new sessions, not running ones.
 
 Set `MULTIGR8_ORIGIN` and `MULTIGR8_PUBLIC_URL` in `deploy/gui.yaml` to the
 address you will open, and expose the GUI on a private network only; see

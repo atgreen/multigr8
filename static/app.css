@@ -344,6 +344,8 @@ body.login { display: grid; place-items: center; }
 .ssh-form .credential-form { margin: 0; }
 .ssh-form .ssh-port { flex: 0 1 80px; }
 .ssh-form textarea { font-family: var(--mono, monospace); font-size: 12px; }
+.ssh-field { display: flex; flex-direction: column; gap: 4px; }
+.ssh-field > span { font-size: 12px; color: var(--muted, inherit); }
 .ssh-scope, .ssh-projects { display: flex; gap: 12px; flex-wrap: wrap; }
 .ssh-servers button + button { margin-left: 6px; }
 .hosts-list { width: 100%; box-sizing: border-box; font: 13px/1.5 var(--mono, monospace); }

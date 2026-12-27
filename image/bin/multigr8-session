@@ -96,10 +96,40 @@ AWSCONFIG
 - Object storage: this session's project has its own S3 bucket, $MULTIGR8_BUCKET, on the user's cluster, shared with the project's other sessions, at $MULTIGR8_S3_ENDPOINT. aws s3, the AWS SDKs and rclone (remote s3:) use it with no setup: the endpoint and keys are configured, and keys renew themselves. The key reaches this bucket only; you can't make or see other buckets. Keep what the project needs between sessions there: data sets, build outputs, results."
 fi
 # SSH servers the operator chose: gr8s's bastion logs in with a key this session
-# never holds, once the server's host key matches the one the operator gave.
-if [ -n "${MULTIGR8_SSH_SERVERS:-}" ]; then
+# never holds, once the server's host key matches the one the operator gave. It
+# answers with a host certificate from the egress CA, which ssh here must trust: gr8
+# --in-pod doesn't yet, so the CA goes in ~/.ssh/gr8s-egress-ca, named by
+# ~/.ssh/config beside known_hosts, where removing known_hosts doesn't lose it.
+egress_ca=/run/multigr8/trust/egress-ca.pem
+if [ -n "${MULTIGR8_SSH_SERVERS:-}" ] && [ -s "$egress_ca" ]; then
+  mkdir -p -m 700 "$home/.ssh"
+  if python3 -I - "$egress_ca" > "$home/.ssh/gr8s-egress-ca.new" <<'CA'
+import base64, re, struct, sys
+pem = open(sys.argv[1]).read()
+der = base64.b64decode("".join(re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", pem, re.S).group(1).split()))
+at = der.find(bytes.fromhex("06072a8648ce3d0201" "06082a8648ce3d030107"))  # ECDSA, P-256
+start = der.find(b"\x03\x42\x00\x04", at) if at >= 0 else -1
+if start < 0:
+    sys.exit("multigr8-session: the egress CA is not an ECDSA P-256 certificate")
+string = lambda b: struct.pack(">I", len(b)) + b
+key = string(b"ecdsa-sha2-nistp256") + string(b"nistp256") + string(der[start + 3:start + 68])
+print("@cert-authority * ecdsa-sha2-nistp256 " + base64.b64encode(key).decode() + " gr8s egress CA")
+CA
+  then
+    mv "$home/.ssh/gr8s-egress-ca.new" "$home/.ssh/gr8s-egress-ca"
+    # First, so it is the value ssh takes; a config of the agent's own is kept below.
+    if ! grep -qs "gr8s-egress-ca" "$home/.ssh/config"; then
+      { printf '%s\n' "# multigr8: trust gr8s's egress SSH bastion, whose host certificates the egress CA signs" \
+                      "UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/gr8s-egress-ca" ""
+        cat "$home/.ssh/config" 2>/dev/null; } > "$home/.ssh/config.new"
+      mv "$home/.ssh/config.new" "$home/.ssh/config"
+      chmod 600 "$home/.ssh/config"
+    fi
+  else
+    rm -f "$home/.ssh/gr8s-egress-ca.new"
+  fi
   ssh_context="
-- SSH: you may run commands on these servers, each [USER@]HOST:PORT: $MULTIGR8_SSH_SERVERS. Run ssh -p PORT HOST 'COMMAND', with no -t; the login user is the one the operator set, whatever user you name. You hold no key and need none: gr8s's egress bastion logs in for you with the operator's key, after checking the server's host key, and its host certificate is already trusted here. It relays commands only: an interactive shell, a pty, sftp and port forwarding are refused, so copy files with rsync -e 'ssh -p PORT' or scp -O -P PORT (scp's legacy protocol), or by piping through ssh HOST 'cat > FILE'. Every command is logged on the cluster. These are real machines the operator owns: change only what your task asks for, and ask before anything you can't undo."
+- SSH: you may log in to these servers, each [USER@]HOST:PORT: $MULTIGR8_SSH_SERVERS. Run ssh -p PORT HOST 'COMMAND'. Where a server names a USER, that is who you log in as whatever user you give; where it names none, give the one you need as USER@HOST. You hold no key and need none: gr8s's egress bastion logs in for you with the operator's key, after checking the server's real host key, and the bastion's own host certificate is trusted here (~/.ssh/gr8s-egress-ca, named in ~/.ssh/config: keep both). If ssh says the host key changed, or asks to trust one, stop and say so; don't answer yes or remove those files. sftp and port forwarding are refused, so copy files with rsync -e 'ssh -p PORT' or scp -O -P PORT (scp's legacy protocol), or by piping through ssh HOST 'cat > FILE'. Run each command non-interactively: your tools have no terminal. These are real machines the operator owns: change only what your task asks for, and ask before anything you can't undo."
 fi
 # What the container may use (multigr8-dmy.23): from its cgroup and its volume, as
 # the kernel enforces them, so the agent paces its work instead of being killed.

@@ -434,7 +434,7 @@ function sshServersSection(state) {
   const key = el("textarea", {name: "ssh-key", rows: "5", spellcheck: "false", autocomplete: "off",
                               placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----\n… a key made for this alone, with no passphrase"});
   const known = el("textarea", {name: "ssh-known-hosts", rows: "3", spellcheck: "false",
-                                placeholder: "known_hosts: what ssh-keyscan HOST prints, checked against the server"});
+                                placeholder: "build.example.com ssh-ed25519 AAAA…"});
   const everyone = el("input", {type: "radio", name: "ssh-scope", value: "all", checked: true});
   const some = el("input", {type: "radio", name: "ssh-scope", value: "projects"});
   // Live from the event stream, a project with no sessions yet too; one an edited
@@ -492,7 +492,11 @@ function sshServersSection(state) {
       : "Sessions reach these only with gr8s egress (MULTIGR8_EGRESS=gr8s)."),
     rows.length ? el("table", {class: "flows ssh-servers"}, el("tbody", {}, ...rows)) : el("p", {class: "muted"}, "No SSH servers yet."),
     el("form", {class: "ssh-form", onsubmit: save},
-      el("div", {class: "credential-form"}, host, port, user), key, known,
+      el("div", {class: "credential-form"}, host, port, user),
+      el("label", {class: "ssh-field"}, el("span", {}, "Private key"), key),
+      el("label", {class: "ssh-field"},
+         el("span", {}, "known_hosts — the server's host keys: ssh-keygen -F HOST from a machine that has logged in, or ssh-keyscan HOST checked against the server"),
+         known),
       el("div", {class: "ssh-scope"},
         el("label", {}, everyone, " Every session"), el("label", {}, some, " Only sessions of these projects:")),
       choices,
