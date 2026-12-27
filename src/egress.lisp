@@ -256,7 +256,16 @@ for the whole host."
              approved)
      :test #'string-equal :from-end t)))
 
-(defun credential-secret-name (session key) (format nil "~A-~A" session key))
+(defun credential-secret-name (session key &optional start)
+  "The Secret holding SESSION's credential KEY, as the start START wrote it."
+  (format nil "~A-~A~@[-~A~]" session key start))
+
+(defparameter +label-start+ "multigr8.gr8s.io/start"
+  "Which start of a session wrote a credential Secret: a later start makes its own,
+and removes the earlier ones only once its Gr8Run names the new.")
+
+(defun credential-secret-ref (session credential)
+  (credential-secret-name session (getf credential :key) (getf credential :start)))
 
 (defun owner-reference (claim)
   (obj "apiVersion" "v1" "kind" "PersistentVolumeClaim" "name" (object-name claim)
@@ -265,8 +274,11 @@ for the whole host."
 (defun credential-secret (session credential claim)
   "The Secret holding CREDENTIAL's real token, for SESSION's Gr8Run to name."
   (obj "apiVersion" "v1" "kind" "Secret" "type" "Opaque"
-       "metadata" (obj "name" (credential-secret-name session (getf credential :key))
-                       "labels" (obj +label-managed+ "multigr8" +label-session+ session)
+       "metadata" (obj "name" (credential-secret-ref session credential)
+                       "labels" (let ((labels (obj +label-managed+ "multigr8" +label-session+ session)))
+                                  (when (getf credential :start)
+                                    (setf (gethash +label-start+ labels) (getf credential :start)))
+                                  labels)
                        "ownerReferences" (if claim (arr (owner-reference claim)) :omit))
        "stringData" (if (equal (getf credential :kind) "sshKey")
                         (obj "ssh-privatekey" (getf credential :token)
@@ -283,14 +295,14 @@ refresh are the login's; a token with where it goes and how, and the Secret hold
   ;; gr8s's bastion logs in with the key once the server's key is a known one.
   (when (equal (getf credential :kind) "sshKey")
     (return-from gr8run-credential
-      (let ((name (credential-secret-name session (getf credential :key))))
+      (let ((name (credential-secret-ref session credential)))
         (obj "kind" "sshKey"
              "secretRef" (obj "name" name "key" "ssh-privatekey")
              "knownHostsSecretRef" (obj "name" name "key" "known_hosts")
              "hosts" (coerce (getf credential :hosts) 'vector)
              "user" (or (getf credential :user) :omit)
              "ports" (coerce (getf credential :ports) 'vector)))))
-  (obj "secretRef" (obj "name" (credential-secret-name session (getf credential :key)) "key" "token")
+  (obj "secretRef" (obj "name" (credential-secret-ref session credential) "key" "token")
        "hosts" (coerce (getf credential :hosts) 'vector)
        "env" (getf credential :env)
        "prefix" (getf credential :prefix)
@@ -360,6 +372,12 @@ labelled with them too, and a replayed request isn't asked about again."
 (defun gr8run-path (&optional name)
   (group-path +gr8run-group+ +gr8run-version+ (sessions-namespace) "gr8runs" name))
 
+(defun gr8run-status-current-p (run)
+  "True when gr8s's status on RUN is for its spec as it is now, not an earlier one."
+  (let ((observed (jget run "status" "observedGeneration"))
+        (generation (jget run "metadata" "generation")))
+    (or (null observed) (null generation) (>= observed generation))))
+
 (defun wait-for-stand-ins (session)
   "The stand-in environment of SESSION's Gr8Run, once gr8s has published it."
   (with-session-cluster (session)
@@ -367,11 +385,13 @@ labelled with them too, and a replayed request isn't asked about again."
           (run nil))
       (loop
         (setf run (kube-request "GET" (gr8run-path session) :not-found nil))
-        ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
-        (when (plusp (length (or (jget run "status" "refused") #())))
-          (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
-        (multiple-value-bind (env ready) (and run (gr8run-stand-in-env run))
-          (when ready (return env)))
+        ;; A status from before this start's spec says nothing of it: wait for gr8s.
+        (when (and run (gr8run-status-current-p run))
+          ;; Refused, it won't be published, or not all of it: say why now, not after the wait.
+          (when (plusp (length (or (jget run "status" "refused") #())))
+            (error "gr8s refused ~A's Gr8Run: ~{~A~^; ~}" session (coerce (jget run "status" "refused") 'list)))
+          (multiple-value-bind (env ready) (gr8run-stand-in-env run)
+            (when ready (return env))))
         (when (> (get-internal-real-time) deadline)
           (error "gr8s published no stand-ins for ~A in ~D s~@[: ~{~A~^; ~}~]" session +stand-in-seconds+
                  (and run (coerce (or (jget run "status" "refused") #()) 'list))))
@@ -384,21 +404,32 @@ the environment variables that carry its stand-ins (and how git finds them)."
     (when (eq (config-egress *config*) :gr8s)
       (let* ((claim (get-claim session))
              (hosts (session-hosts spec (approved-hosts claim)))
-             (credentials (session-credentials spec)))
-        (release-credentials session)
+             ;; This start's Secrets have names of their own, so the Gr8Run never
+             ;; names one that is gone: gr8s, reconciling it meanwhile, refused the
+             ;; run for a Secret deleted to be written again (multigr8-d6q).
+             (start (random-suffix 6))
+             (credentials (mapcar (lambda (credential)
+                                    (if (getf credential :login) credential (list* :start start credential)))
+                                  (session-credentials spec))))
         (dolist (credential credentials)
           ;; A stored login's Secret is the namespace's, shared; a token's is the session's.
           (unless (getf credential :login)
             (kube-request "POST" (ns-path (sessions-namespace) "secrets")
                           :body (credential-secret session credential claim))))
         (kube-apply (gr8run-path session) (session-gr8run session spec hosts credentials claim))
+        ;; The Gr8Run names this start's Secrets now: the earlier starts' can go.
+        (release-credentials session :except start)
         (append (wait-for-stand-ins session) (ssh-servers-env credentials))))))
 
-(defun release-credentials (session)
+(defun release-credentials (session &key except)
+  "Delete SESSION's credential Secrets, but those the start EXCEPT wrote.
+Deleted by label, as a collection: the GUI may not read Secrets here."
   (with-session-cluster (session)
     (ignore-errors
      (kube-request "DELETE" (ns-path (sessions-namespace) "secrets")
-                   :query `(("labelSelector" . ,(format nil "~A,~A=~A" +selector+ +label-session+ session)))))))
+                   :query `(("labelSelector"
+                             . ,(format nil "~A,~A=~A~@[,~A!=~A~]" +selector+ +label-session+ session
+                                        (and except +label-start+) except)))))))
 
 (defun release-egress (session)
   "Remove SESSION's Gr8Run, so gr8s takes what it built, and its credentials, as its Pod goes."

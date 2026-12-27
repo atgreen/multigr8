@@ -299,7 +299,14 @@
         (is (equal "ghp_real" (multigr8::jget secret "stringData" "token")))
         (is (equal "s-x-git-github.com" (multigr8::jget secret "metadata" "name")))
         ;; gr8s mints the stand-in now.
-        (is (null (multigr8::jget secret "metadata" "annotations")))))
+        (is (null (multigr8::jget secret "metadata" "annotations"))))
+      ;; A start's own Secret: named and labelled for it, and the Gr8Run names that one.
+      (let* ((started (list* :start "abc123" credential))
+             (secret (multigr8::credential-secret "s-x" started claim)))
+        (is (equal "s-x-git-github.com-abc123" (multigr8::jget secret "metadata" "name")))
+        (is (equal "abc123" (multigr8::jget secret "metadata" "labels" multigr8::+label-start+)))
+        (is (equal "s-x-git-github.com-abc123"
+                   (multigr8::jget (multigr8::gr8run-credential "s-x" started) "secretRef" "name")))))
     (is (not (fboundp 'multigr8::session-network-policy)))
     (is (not (fboundp 'multigr8::session-security-profile)))))
 
@@ -2691,3 +2698,12 @@ CALLS as (server method path)."
           (is (search "RoleArn=arn%3Aaws%3Aiam%3A%3A123%3Arole%2Fmultigr8-session" (fourth mint)))
           (is (search "DurationSeconds=3600" (fourth mint)))
           (is (search "acme-mg8-p" (multigr8::from-utf8 (multigr8::utf8 (fourth mint))))))))))
+
+(test gr8run-status-current
+  ;; A status gr8s wrote for an earlier spec says nothing of this start's (multigr8-d6q).
+  (flet ((gr8run (generation observed)
+           (multigr8::obj "metadata" (multigr8::obj "generation" generation)
+                          "status" (multigr8::obj "observedGeneration" observed))))
+    (is (multigr8::gr8run-status-current-p (gr8run 2 2)))
+    (is (not (multigr8::gr8run-status-current-p (gr8run 3 2))))
+    (is (multigr8::gr8run-status-current-p (multigr8::obj "metadata" (multigr8::obj))))))

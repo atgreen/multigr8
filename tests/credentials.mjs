@@ -48,7 +48,7 @@ const made = await (await fetch(`${it.base}/api/sessions`, {method: "POST", head
   body: JSON.stringify({agent: "bash", title: "Pushes", repo: "https://github.com/atgreen/cl-tuition"})})).json();
 check(await until(async () => !!(await get(api(`pods/${made.name}`))), 15), "a new session starts");
 const run = await get(runs(made.name));
-check((run?.spec.policy.credentials || []).some((c) => c.secretRef?.name === `${made.name}-git-github.com`), "its Gr8Run names the token's Secret");
+check((run?.spec.policy.credentials || []).some((c) => c.secretRef?.name.startsWith(`${made.name}-git-github.com-`)), "its Gr8Run names the token's Secret");
 const pod = await get(api(`pods/${made.name}`));
 const env = Object.fromEntries(pod.spec.containers[0].env.map((e) => [e.name, e.value]));
 check(/^gr8_[0-9a-f]{32}$/.test(env.GIT_TOKEN || "") && env.GH_TOKEN === env.GIT_TOKEN, "GIT_TOKEN and GH_TOKEN are its stand-in");

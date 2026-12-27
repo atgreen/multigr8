@@ -86,12 +86,12 @@ const inProject = await session({title: "In the project", project: "web"});
 const ssh = (inProject.run?.spec.policy.credentials || []).filter((c) => c.kind === "sshKey");
 check(ssh.length === 2, `a session of the project gets both servers (${ssh.length})`);
 const web = ssh.find((c) => c.hosts?.[0] === "web.example.com");
-check(web?.secretRef?.name === `${inProject.made.name}-ssh-web.example.com` && web.knownHostsSecretRef?.key === "known_hosts"
+check(web?.secretRef?.name.startsWith(`${inProject.made.name}-ssh-web.example.com-`) && web.knownHostsSecretRef?.key === "known_hosts"
       && web.user === "deploy" && web.ports?.[0] === 2222, "as sshKey credentials naming its Secret, with user and port");
 check(["everyone.example.com", "web.example.com"].every((h) => inProject.run.spec.policy.hosts.includes(h)), "and may reach them");
 check(inProject.env.MULTIGR8_SSH_SERVERS === "deploy@everyone.example.com:22 deploy@web.example.com:2222",
       `it is told where it may log in (${inProject.env.MULTIGR8_SSH_SERVERS})`);
-const perSession = await get(api(`secrets/${inProject.made.name}-ssh-web.example.com`));
+const perSession = await get(api(`secrets/${web?.secretRef?.name}`));
 const held = {...perSession?.data, ...perSession?.stringData};   // the fake keeps stringData as given
 check(!!held["ssh-privatekey"] && !!held["known_hosts"], "its Secret holds the key and known_hosts, for gr8s");
 check(!JSON.stringify(inProject.pod).includes("U0hTRUNSRVRLRVk") && !JSON.stringify(inProject.pod).includes("BEGIN OPENSSH"),

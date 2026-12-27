@@ -39,8 +39,10 @@ check(run?.spec.pod === name && run?.spec.command === "claude", "for its Pod and
 check(["api.anthropic.com", "github.com", "example.com"].every((h) => run?.spec.policy.hosts.includes(h)),
       `with its hosts (${run?.spec.policy.hosts.join(" ")})`);
 const refs = (run?.spec.policy.credentials || []).map((c) => c.secretRef.name).sort();
-check(JSON.stringify(refs) === JSON.stringify([`${name}-claude-oauth-token`, `${name}-git-github.com`]),
-      `and its credentials by Secret (${refs.join(" ")})`);
+const start = refs[0]?.split("-").at(-1);
+check(/^[a-z0-9]{6}$/.test(start || "") &&
+      JSON.stringify(refs) === JSON.stringify([`${name}-claude-oauth-token-${start}`, `${name}-git-github.com-${start}`]),
+      `and its credentials by this start's Secrets (${refs.join(" ")})`);
 check(!JSON.stringify(run).includes("REAL"), "the Gr8Run holds no token");
 // Its project's namespace, as the project's ServiceAccount (multigr8-kdw.2).
 check(run?.spec.cluster?.namespace === "mg8-atgreen-gr8" && run.spec.cluster.serviceAccount === "agent",
@@ -88,6 +90,23 @@ check(secrets.includes("multigr8-credentials"), "but not the real tokens' own Se
 // Started again, the run is declared again before the Pod.
 await call("POST", `/api/sessions/${name}/start`);
 check(await until(async () => !!(await get(api(`pods/${name}`))) && !!(await get(runs(name))), 20), "start declares it again");
+// Each start writes Secrets of its own, then removes the others, so the Gr8Run never
+// names one that is gone (multigr8-d6q).
+const ownSecrets = async () => (await get(api("secrets"))).items.map((s) => s.metadata.name).filter((s) => s.startsWith(name)).sort();
+const named = async () => (await get(runs(name))).spec.policy.credentials.map((c) => c.secretRef.name).sort();
+const first = await named();
+check(JSON.stringify(await ownSecrets()) === JSON.stringify(first), `its Secrets are those its Gr8Run names (${first.join(" ")})`);
+check((await call("POST", `/api/sessions/${name}/stop`)).status < 300 &&
+      await until(async () => !(await get(api(`pods/${name}`))), 20), "stop it once more");
+// As a restart that kept its Gr8Run: earlier Secrets are still there when it starts.
+it.fake.putUnseen("secrets", {apiVersion: "v1", kind: "Secret", data: {},
+  metadata: {name: `${name}-git-github.com-old111`, namespace: it.fake.namespace,
+             labels: {"app.kubernetes.io/managed-by": "multigr8", "multigr8.gr8s.io/session": name}}});
+await call("POST", `/api/sessions/${name}/start`);
+check(await until(async () => !!(await get(api(`pods/${name}`))), 20), "and start it again");
+const second = await named();
+check(second.every((s, i) => s !== first[i]), `the new start names new Secrets (${second.join(" ")})`);
+check(JSON.stringify(await ownSecrets()) === JSON.stringify(second), `and only those are left (${(await ownSecrets()).join(" ")})`);
 
 // A Gr8Run gr8s refuses fails the start at once, saying why, as JSON the page can show.
 it.fake.refuseGr8Runs("credentials[0]: no room for it");

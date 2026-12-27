@@ -198,6 +198,8 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   }
 
   const labelsMatch = (object, selector) => !selector || selector.split(",").every((term) => {
+    const unlike = term.match(/^([^!=]+)!=(.*)$/);
+    if (unlike) return object.metadata.labels?.[unlike[1]] !== unlike[2];
     const [key, value] = term.split("=");
     return object.metadata.labels?.[key] === value;
   });
@@ -400,6 +402,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
   // the status channel, and a close. Each command is kept for tests to look at.
   const execs = [];
   let execOutput = () => "";   // what an exec prints, for tests that stand in for a command
+  let busyExecs = 0;           // how many execs to come are refused with a 503
   const frame = (payload) => {
     const length = payload.length;
     const head = length < 126 ? Buffer.from([0x82, length])
@@ -413,6 +416,14 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
     const match = /^\/api\/v1\/namespaces\/[^/]+\/pods\/([^/]+)\/exec$/.exec(url.pathname);
     if (!match || !store.pods.has(match[1])) { socket.end("HTTP/1.1 404 Not Found\r\n\r\n"); return; }
     count("exec");
+    // An API server busy for a moment, as gr8s's is while it checkpoints its store.
+    if (busyExecs > 0) {
+      busyExecs--;
+      const body = JSON.stringify({kind: "Status", code: 503, reason: "ServiceUnavailable",
+                                   message: "Application restore is blocking store access"});
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
+      return;
+    }
     const entry = {pod: match[1], command: url.searchParams.getAll("command")};
     execs.push(entry);
     const out = execOutput(entry) || "";
@@ -453,6 +464,7 @@ export function startFakeKube({sessions = 100, running = sessions, port = 0, nam
         secret: (name, data) => store.secrets.set(name, {apiVersion: "v1", kind: "Secret", metadata: meta(name),
           data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Buffer.from(v).toString("base64")]))}),
         onExec: (f) => { execOutput = f; },
+        busyExecs: (n) => { busyExecs = n; },
         // A flow, as gr8s streams them; resolves to how many watchers got it.
         flow: (flow) => { for (const r of flowWatchers) r.write(JSON.stringify(flow) + "\n"); return flowWatchers.size; },
         // The running sessions, with their agents.
